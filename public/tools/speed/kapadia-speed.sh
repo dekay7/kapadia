@@ -2,217 +2,813 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # kapadia-speed - network speed test via curl
 #
+# Matches https://kapadia.org/speed/ in methodology, theme, and layout.
 # Requires: curl, awk, dd  (pre-installed on macOS and most Linux distros)
-# Usage:    sh kapadia-speed.sh
-# Source:   https://kapadia.org/tools/speed/
+# Usage:    sh kapadia-speed.sh [--no-color]
+# Source:   https://kapadia.org/speed/
 # ─────────────────────────────────────────────────────────────────────────────
 
-# ── Config ────────────────────────────────────────────────────────────────────
-PING_COUNT=10
-DL_MB=25          # MB per parallel download stream (4 streams = 100 MB total)
-UL_MB=10          # MB per parallel upload stream   (4 streams = 40 MB total)
-PARALLEL=4        # number of concurrent connections
+set -u
 
-# ── Argument parsing ──────────────────────────────────────────────────────────
+HOST='https://speed.cloudflare.com'
+REFERER='https://kapadia.org/'
+INFO_URL='https://kapadia.org/api/info'
+
+PINGS=20
+SLOW_PINGS=10
+WARMUP=3
+STREAMS=4
+PHASE_MS=10000
+GRACE_MS=10000
+MIN_DL=262144       # 256 KB
+MAX_DL=26214400     # 25 MB
+MIN_UL=32768        # 32 KB
+MAX_UL=26214400     # 25 MB
+TARGET_CHUNK_MS=600
+
+NO_COLOR_FLAG=0
+
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help)
-      printf "Usage: sh kapadia-speed.sh\n"
+      printf "Usage: sh kapadia-speed.sh [--no-color]\n"
       exit 0 ;;
-    *) printf "Unknown option: %s\n" "$1" >&2; exit 1 ;;
+    --no-color)
+      NO_COLOR_FLAG=1 ;;
+    *)
+      printf "error: unknown option: %s\n" "$1" >&2
+      exit 1 ;;
   esac
+  shift
 done
 
-# ── Dependency check ──────────────────────────────────────────────────────────
 for dep in curl awk dd; do
   command -v "$dep" >/dev/null 2>&1 || {
-    printf "Error: '%s' is required but not found.\n" "$dep" >&2; exit 1
+    printf "error: '%s' is required but not found.\n" "$dep" >&2
+    exit 1
   }
 done
 
-# ── ANSI colours (TTY only) ───────────────────────────────────────────────────
+# ── Theme (matches kapadia.org dark ramp: amber -> orange -> crimson, green) ──
+IS_TTY=0
 if [ -t 1 ]; then
-  RST='\033[0m'; BOLD='\033[1m'; DIM='\033[2m'
-  GRN='\033[32m'; CYN='\033[36m'; YLW='\033[33m'; CLR='\033[K'
-else
-  RST=''; BOLD=''; DIM=''; GRN=''; CYN=''; YLW=''; CLR=''
+  IS_TTY=1
 fi
 
-# ── Helpers ───────────────────────────────────────────────────────────────────
-# Bytes/sec (curl) -> Mbps string
-to_mbps() { awk "BEGIN { printf \"%.1f\", ($1) * 8 / 1000000 }"; }
+RST=''; BOLD=''; REV=''
+C_AMBER=''; C_ORANGE=''; C_CRIMSON=''; C_GREEN=''; C_DIM=''
 
-# Seconds (curl) -> ms integer string
-to_ms()   { awk "BEGIN { printf \"%.0f\", ($1) * 1000 }"; }
-
-# Greater of two awk-float values
-max_of()  { awk "BEGIN { print ($1 > $2) ? $1 : $2 }"; }
-
-# Overwrite current line with a dim status message
-status()  { printf "\r${CLR}  ${DIM}%s${RST}" "$1"; }
-
-# Count space-separated words in a string
-wcount()  { printf "%s" "$1" | awk '{print NF}'; }
-
-# Report a failed measurement and stop
-fail()    { printf "\r${CLR}  error: %s\n" "$1" >&2; exit 1; }
-
-tmpdir=""; tmpdir2=""
-trap 'rm -rf $tmpdir $tmpdir2' EXIT
-
-# ── Header ────────────────────────────────────────────────────────────────────
-printf "\n  ${BOLD}kapadia-speed v2${RST}  ${DIM}testing against speed.cloudflare.com${RST}\n\n"
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Phase 1: Ping
-# ─────────────────────────────────────────────────────────────────────────────
-rtt_list=""; loss=0; pop=""; i=0
-
-# First request: capture headers to extract CF-Ray PoP
-first_headers=$(curl -fsI "https://speed.cloudflare.com/__down?bytes=0" 2>/dev/null)
-pop=$(printf "%s" "$first_headers" | awk '
-  tolower($1) == "cf-ray:" {
-    n = split($2, a, "-")
-    v = a[n]; gsub(/[[:space:]\r\n]/, "", v); print v; exit
-  }')
-
-while [ "$i" -lt "$PING_COUNT" ]; do
-  status "ping $((i + 1))/$PING_COUNT"
-  # Request sent to first byte back, so DNS, TCP and TLS setup are not counted.
-  if out=$(curl -fs -o /dev/null -w "%{http_code} %{time_pretransfer} %{time_starttransfer}" \
-    "https://speed.cloudflare.com/__down?bytes=0&r=$i" 2>/dev/null); then
-    rtt=$(printf "%s" "$out" | awk '{ printf "%.6f", $3 - $2 }')
-    rtt_list="$rtt_list $rtt"
-  else
-    # curl exits 22 on an HTTP error status: a refusal, not packet loss.
-    [ $? -eq 22 ] && fail "ping refused with HTTP ${out%% *}"
-    loss=$((loss + 1))
-  fi
-  i=$((i + 1))
-done
-
-[ -z "$rtt_list" ] && fail "could not reach speed.cloudflare.com"
-
-# Feed rtt_list as a single line so awk sees NF = total sample count
-ping_stats=$(printf "%s" "$rtt_list" | awk '{
-  n = NF; if (n == 0) { print "0 0"; exit }
-  sum = 0; for (i=1;i<=n;i++) sum += $i
-  mean = sum / n; var = 0
-  for (i=1;i<=n;i++) var += (($i - mean)^2)
-  printf "%.3f %.3f\n", mean * 1000, sqrt(var / (n > 1 ? n : 1)) * 1000
-}')
-ping_ms=$(printf "%s" "$ping_stats" | awk 'NR==1 {printf "%.0f", $1; exit}')
-jitter_ms=$(printf "%s" "$ping_stats" | awk 'NR==1 {printf "%.1f", $2; exit}')
-loss_pct=$(awk "BEGIN { printf \"%.0f\", $loss / $PING_COUNT * 100 }")
-
-printf "\r${CLR}"
-printf "  ${GRN}ping${RST}      %s ms" "$ping_ms"
-printf "   ${DIM}jitter %s ms   loss %s%%${RST}" "$jitter_ms" "$loss_pct"
-[ -n "$pop" ] && printf "   ${DIM}PoP %s${RST}" "$pop"
-printf "\n"
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Phase 2: Download
-# ─────────────────────────────────────────────────────────────────────────────
-printf "\n"
-dl_total_s=""; dl_ttfb_ms=""; i=0
-
-# Start all download streams in parallel, each writing elapsed+bytes to a temp file
-tmpdir=$(mktemp -d)
-for i in $(seq 1 $PARALLEL); do
-  (
-    if result=$(curl -fs -o /dev/null \
-      -w "%{speed_download} %{time_starttransfer} %{http_code}" \
-      "https://speed.cloudflare.com/__down?bytes=$((DL_MB * 1048576))&r=${i}" 2>/dev/null)
-    then printf "%s" "$result" > "${tmpdir}/dl${i}"
-    else printf "%s" "${result##* }" > "${tmpdir}/err${i}"
-    fi
-  ) &
-done
-
-# Show spinner while waiting
-spinner=0
-while kill -0 $(jobs -p) 2>/dev/null; do
-  case $((spinner % 4)) in
-    0) s='-';; 1) s='\\';; 2) s='|';; 3) s='/';;
+if [ "$IS_TTY" -eq 1 ] && [ -z "${NO_COLOR:-}" ] && [ "$NO_COLOR_FLAG" -eq 0 ]; then
+  RST='\033[0m'
+  BOLD='\033[1m'
+  REV='\033[7m'
+  case "${COLORTERM:-}" in
+    truecolor|24bit)
+      C_AMBER='\033[38;2;236;134;23m'
+      C_ORANGE='\033[38;2;226;97;26m'
+      C_CRIMSON='\033[38;2;240;80;60m'
+      C_GREEN='\033[38;2;61;220;132m'
+      C_DIM='\033[38;2;155;147;140m' ;;
+    *)
+      case "${TERM:-}" in
+        *256color*)
+          C_AMBER='\033[38;5;214m'
+          C_ORANGE='\033[38;5;202m'
+          C_CRIMSON='\033[38;5;203m'
+          C_GREEN='\033[38;5;78m'
+          C_DIM='\033[38;5;246m' ;;
+        *)
+          C_AMBER='\033[33m'
+          C_ORANGE='\033[33m'
+          C_CRIMSON='\033[31m'
+          C_GREEN='\033[32m'
+          C_DIM='\033[2m' ;;
+      esac ;;
   esac
-  status "downloading ${PARALLEL}x${DL_MB} MB  ${s}"
-  spinner=$((spinner + 1))
+fi
+
+BAR_W=20
+if [ "$IS_TTY" -eq 1 ]; then
+  cols="${COLUMNS:-}"
+  if [ -z "$cols" ] && command -v tput >/dev/null 2>&1; then
+    cols=$(tput cols 2>/dev/null || true)
+  fi
+  case "$cols" in
+    ''|*[!0-9]*) ;;
+    *) [ "$cols" -lt 55 ] && BAR_W=10 ;;
+  esac
+fi
+
+# ── Portable millisecond clock ────────────────────────────────────────────────
+TIME_MODE=sec
+case "$(date +%s%3N 2>/dev/null || true)" in
+  *[!0-9]*|'')
+    if command -v perl >/dev/null 2>&1; then
+      TIME_MODE=perl
+    elif command -v python3 >/dev/null 2>&1; then
+      TIME_MODE=py
+    fi ;;
+  *)
+    TIME_MODE=date ;;
+esac
+
+now_ms() {
+  case "$TIME_MODE" in
+    date) date +%s%3N ;;
+    perl) perl -MTime::HiRes=time -e 'printf "%.0f\n", time*1000' ;;
+    py)   python3 -c 'import time; print(int(time.time()*1000))' ;;
+    *)    printf '%s000\n' "$(date +%s)" ;;
+  esac
+}
+
+# ── State ─────────────────────────────────────────────────────────────────────
+tmpdir=$(mktemp -d)
+PIDS=''
+DRAWN_LINES=0
+
+STATUS='testing ping...'
+STATUS_ERR=0
+FINISHED=0
+
+INFO_LOADED=0
+INFO_IP=''
+INFO_NET=''
+INFO_LOC=''
+INFO_COLO=''
+
+PING_VAL=''
+PING_PROG='0'
+DOWN_VAL=''
+DOWN_PROG='0'
+UP_VAL=''
+UP_PROG='0'
+JITTER_VAL=''
+LOSS_VAL=''
+EDGE_VAL=''
+TTFB_VAL=''
+DNS_VAL=''
+TLS_VAL=''
+
+kill_workers() {
+  if [ -n "$PIDS" ]; then
+    # shellcheck disable=SC2086
+    kill $PIDS 2>/dev/null || true
+    # shellcheck disable=SC2086
+    wait $PIDS 2>/dev/null || true
+    PIDS=''
+  fi
+}
+
+cleanup() {
+  kill_workers
+  [ "$IS_TTY" -eq 1 ] && printf '\033[?25h'
+  rm -rf "$tmpdir"
+}
+
+on_interrupt() {
+  kill_workers
+  STATUS='stopped'
+  STATUS_ERR=0
+  draw 1
+  exit 130
+}
+
+trap cleanup EXIT
+trap on_interrupt INT TERM
+
+# ── Formatting & rating helpers (exact thresholds from speed.js) ──────────────
+rate_info() {
+  awk -v kind="$1" -v val="$2" 'BEGIN {
+    v = val + 0
+    if (kind == "download") {
+      cls = (v >= 100) ? "good" : (v >= 25) ? "mid" : "bad"
+      tag = (v >= 500) ? "BLAZING" : (v >= 100) ? "FAST" : (v >= 25) ? "FAIR" : "SLOW"
+    } else if (kind == "upload") {
+      cls = (v >= 50) ? "good" : (v >= 10) ? "mid" : "bad"
+      tag = (v >= 250) ? "BLAZING" : (v >= 50) ? "FAST" : (v >= 10) ? "FAIR" : "SLOW"
+    } else if (kind == "ping") {
+      cls = (v <= 30) ? "good" : (v <= 80) ? "mid" : "bad"
+      tag = (v <= 15) ? "BLAZING" : (v <= 30) ? "FAST" : (v <= 80) ? "FAIR" : "SLOW"
+    } else if (kind == "jitter") {
+      cls = (v <= 10) ? "good" : (v <= 30) ? "mid" : "bad"
+      tag = (v <= 10) ? "GOOD" : (v <= 30) ? "FAIR" : "POOR"
+    } else if (kind == "loss") {
+      cls = (v == 0) ? "good" : (v <= 2) ? "mid" : "bad"
+      tag = (v == 0) ? "GOOD" : (v <= 2) ? "FAIR" : "POOR"
+    }
+    print cls, tag
+  }'
+}
+
+color_for() {
+  case "$1" in
+    good) printf '%s' "$C_GREEN" ;;
+    mid)  printf '%s' "$C_ORANGE" ;;
+    bad)  printf '%s' "$C_CRIMSON" ;;
+    *)    printf '' ;;
+  esac
+}
+
+fmt_ms() {
+  awk -v v="$1" 'BEGIN {
+    n = v + 0
+    if (n < 1) printf "<1 ms"
+    else printf "%.0f ms", n
+  }'
+}
+
+fmt_speed() {
+  awk -v v="$1" 'BEGIN {
+    n = v + 0
+    if (n < 1) printf "%.2f Mbps", n
+    else printf "%.1f Mbps", n
+  }'
+}
+
+fmt_bar() {
+  awk -v p="$1" -v w="$BAR_W" 'BEGIN {
+    r = p + 0
+    if (r < 0) r = 0
+    if (r > 1) r = 1
+    f = int(r * w + 0.5)
+    pct = int(r * 100 + 0.5)
+    filled = ""; empty = ""
+    for (i = 0; i < f; i++) filled = filled "█"
+    for (i = f; i < w; i++) empty = empty "░"
+    printf "%s|%s|%d", filled, empty, pct
+  }'
+}
+
+load_info() {
+  [ "$INFO_LOADED" -eq 1 ] && return
+  [ -s "$tmpdir/info.done" ] || return
+  INFO_LOADED=1
+  [ -s "$tmpdir/info.json" ] || return
+  parsed=$(awk '
+    function getstr(s, k,   pat, m) {
+      pat = "\"" k "\"[[:space:]]*:[[:space:]]*\"([^\"]*)\""
+      if (match(s, pat)) {
+        m = substr(s, RSTART, RLENGTH)
+        sub("^[^\"]*\"[^\"]*\"[[:space:]]*:[[:space:]]*\"", "", m)
+        sub("\"$", "", m)
+        return m
+      }
+      return ""
+    }
+    function getnum(s, k,   pat, m) {
+      pat = "\"" k "\"[[:space:]]*:[[:space:]]*[0-9]+"
+      if (match(s, pat)) {
+        m = substr(s, RSTART, RLENGTH)
+        sub("^.*:[[:space:]]*", "", m)
+        return m
+      }
+      return ""
+    }
+    {
+      ip = getstr($0, "ipv4")
+      if (ip == "") ip = getstr($0, "ipv6")
+      org = getstr($0, "asOrganization")
+      if (org == "") org = getnum($0, "asn")
+      city = getstr($0, "city")
+      country = getstr($0, "country")
+      loc = city
+      if (city != "" && country != "") loc = city ", " country
+      else if (country != "") loc = country
+      colo = getstr($0, "colo")
+      gsub(/\|/, "", org); gsub(/\|/, "", loc)
+      printf "%s|%s|%s|%s\n", ip, org, loc, colo
+    }
+  ' "$tmpdir/info.json")
+  IFS='|' read -r INFO_IP INFO_NET INFO_LOC INFO_COLO <<EOF
+$parsed
+EOF
+}
+
+# ── TUI Renderer (matches kapadia.org/speed/ kv layout) ───────────────────────
+fmt_badge() {
+  # $1=color $2=label
+  if [ -n "$REV" ]; then
+    printf "${1}${BOLD}${REV} %s ${RST}" "$2"
+  else
+    printf "[%s]" "$2"
+  fi
+}
+
+print_meter() {
+  label="$1"; kind="$2"; raw="$3"; text="$4"; prog="$5"; bcol="$6"
+  if [ -z "$text" ]; then
+    printf "${C_DIM}%-20s${RST}  ${C_DIM}waiting...${RST}\n" "$label"
+  else
+    ri=$(rate_info "$kind" "$raw")
+    cls="${ri%% *}"
+    badge="${ri#* }"
+    col=$(color_for "$cls")
+    printf "${C_DIM}%-20s${RST}  ${col}${BOLD}%s${RST} %s\n" "$label" "$text" "$(fmt_badge "$col" "$badge")"
+  fi
+  bp=$(fmt_bar "$prog")
+  IFS='|' read -r b_filled b_empty b_pct <<EOF
+$bp
+EOF
+  printf "%-20s  ${C_DIM}[${RST}${bcol}%s${RST}${C_DIM}%s] %d%%${RST}\n" "" "$b_filled" "$b_empty" "$b_pct"
+}
+
+print_rated() {
+  label="$1"; kind="$2"; raw="$3"; text="$4"; is_bold="$5"
+  ri=$(rate_info "$kind" "$raw")
+  cls="${ri%% *}"
+  badge="${ri#* }"
+  col=$(color_for "$cls")
+  b=''; [ "$is_bold" -eq 1 ] && b="$BOLD"
+  printf "${C_DIM}%-20s${RST}  ${col}${b}%s${RST} %s\n" "$label" "$text" "$(fmt_badge "$col" "$badge")"
+}
+
+print_kv() {
+  printf "${C_DIM}%-20s${RST}  %s\n" "$1" "$2"
+}
+
+draw() {
+  force="${1:-0}"
+  load_info
+  if [ "$IS_TTY" -eq 0 ] && [ "$force" -eq 0 ]; then
+    return
+  fi
+
+  if [ "$IS_TTY" -eq 1 ] && [ "$DRAWN_LINES" -gt 0 ]; then
+    printf '\033[%dA\r\033[J' "$DRAWN_LINES"
+  fi
+
+  n=0
+  if [ "$STATUS_ERR" -eq 1 ]; then
+    printf "${C_CRIMSON}%s${RST}\n\n" "$STATUS"
+  else
+    printf "${C_DIM}%s${RST}\n\n" "$STATUS"
+  fi
+  n=$((n + 2))
+
+  if [ -n "$INFO_IP" ]; then
+    print_kv "ip" "$INFO_IP"
+    n=$((n + 1))
+  fi
+
+  p_txt=''
+  [ -n "$PING_VAL" ] && p_txt=$(awk -v v="$PING_VAL" 'BEGIN { printf "%.0f ms", v + 0 }')
+  print_meter "ping" "ping" "$PING_VAL" "$p_txt" "$PING_PROG" "$C_AMBER"
+  n=$((n + 2))
+
+  d_txt=''
+  [ -n "$DOWN_VAL" ] && d_txt=$(fmt_speed "$DOWN_VAL")
+  print_meter "download" "download" "$DOWN_VAL" "$d_txt" "$DOWN_PROG" "$C_ORANGE"
+  n=$((n + 2))
+
+  u_txt=''
+  [ -n "$UP_VAL" ] && u_txt=$(fmt_speed "$UP_VAL")
+  print_meter "upload" "upload" "$UP_VAL" "$u_txt" "$UP_PROG" "$C_CRIMSON"
+  n=$((n + 2))
+
+  if [ -n "$JITTER_VAL" ]; then
+    j_txt=$(awk -v v="$JITTER_VAL" 'BEGIN { printf "%.1f ms", v + 0 }')
+    print_rated "jitter" "jitter" "$JITTER_VAL" "$j_txt" 1
+    n=$((n + 1))
+  fi
+
+  if [ -n "$LOSS_VAL" ]; then
+    l_txt=$(awk -v v="$LOSS_VAL" 'BEGIN { printf "%.1f%%", v + 0 }')
+    print_rated "packet loss" "loss" "$LOSS_VAL" "$l_txt" 0
+    n=$((n + 1))
+  fi
+
+  edge_show="$EDGE_VAL"
+  [ -z "$edge_show" ] && [ "$FINISHED" -eq 1 ] && edge_show="$INFO_COLO"
+  if [ -n "$edge_show" ]; then
+    print_kv "test server" "$edge_show"
+    n=$((n + 1))
+  fi
+
+  if [ -n "$TTFB_VAL" ]; then
+    print_kv "first byte (ttfb)" "$(fmt_ms "$TTFB_VAL")"
+    n=$((n + 1))
+  fi
+
+  if [ -n "$DNS_VAL" ]; then
+    print_kv "dns lookup" "$(fmt_ms "$DNS_VAL")"
+    n=$((n + 1))
+  fi
+
+  if [ -n "$TLS_VAL" ]; then
+    print_kv "encryption (tls)" "$(fmt_ms "$TLS_VAL")"
+    n=$((n + 1))
+  fi
+
+  if [ "$FINISHED" -eq 1 ] && [ -n "$INFO_NET" ]; then
+    print_kv "network" "$INFO_NET"
+    n=$((n + 1))
+  fi
+
+  if [ "$FINISHED" -eq 1 ] && [ -n "$INFO_LOC" ]; then
+    print_kv "location" "$INFO_LOC"
+    n=$((n + 1))
+  fi
+
+  DRAWN_LINES="$n"
+}
+
+fail() {
+  kill_workers
+  STATUS="error: $1"
+  STATUS_ERR=1
+  draw 1
+  exit 1
+}
+
+# ── Steady-state throughput math (matches uploadRate / steadyRate in speed.js) ─
+calc_rate() {
+  awk '
+    NF == 3 && $3 > 0 {
+      n++
+      s[n] = $1 + 0; e[n] = $2 + 0; b[n] = $3 + 0
+      if (n == 1 || s[n] < first) first = s[n]
+      if (n == 1 || e[n] > last)  last  = e[n]
+    }
+    function rate_over(from, to,   i, dur, lo, hi, ov, tot) {
+      if (to <= from) return 0
+      tot = 0
+      for (i = 1; i <= n; i++) {
+        dur = e[i] - s[i]
+        if (dur <= 0) continue
+        lo = (s[i] > from) ? s[i] : from
+        hi = (e[i] < to)   ? e[i] : to
+        ov = hi - lo
+        if (ov > 0) tot += b[i] * (ov / dur)
+      }
+      return (tot * 8) / (to - from) / 1000
+    }
+    END {
+      if (n == 0) exit
+      span = last - first
+      if (span <= 0) exit
+      if (span >= 3000) {
+        warm = span * 0.25
+        if (warm > 2000) warm = 2000
+        from = first + warm
+        if (last - from >= 500) {
+          steady = rate_over(from, last)
+          if (steady > 0) { printf "%.4f\n", steady; exit }
+        }
+      }
+      r = rate_over(first, last)
+      if (r > 0) printf "%.4f\n", r
+    }
+  ' "$1" 2>/dev/null
+}
+
+next_chunk() {
+  awk -v cur="$1" -v took="$2" -v lo="$3" -v hi="$4" -v target="$TARGET_CHUNK_MS" 'BEGIN {
+    if (took < target) {
+      t = (took < 1) ? 1 : took
+      scale = target / t
+      if (scale < 2) scale = 2
+      if (scale > 4) scale = 4
+      nxt = cur * scale
+      if (nxt > hi) nxt = hi
+    } else if (took > 2500) {
+      nxt = cur / 2
+      if (nxt < lo) nxt = lo
+    } else {
+      nxt = cur
+    }
+    blocks = int((nxt + 16384) / 32768)
+    if (blocks < 1) blocks = 1
+    out = blocks * 32768
+    if (out > hi) out = hi
+    printf "%.0f", out
+  }'
+}
+
+# ── Startup header & background /api/info ─────────────────────────────────────
+[ "$IS_TTY" -eq 1 ] && printf '\033[?25l'
+printf "${C_AMBER}kapadia.org/speed${RST} ${C_DIM}\$${RST}\n"
+printf "${C_DIM}# connects directly to speed.cloudflare.com, which sees your ip. nothing is logged by me.${RST}\n\n"
+
+(
+  curl -fsS --max-time 3 "$INFO_URL" > "$tmpdir/info.json" 2>/dev/null || true
+  printf '1\n' > "$tmpdir/info.done"
+) &
+
+draw
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Phase 1: Ping (up to 20 requests, 10 if >400ms, drop 3 warmup, -Server-Timing)
+# ─────────────────────────────────────────────────────────────────────────────
+rtt_file="$tmpdir/rtts"
+: > "$rtt_file"
+lost=0
+ok_count=0
+limit="$PINGS"
+i=0
+
+ping_stats() {
+  awk -v warmup="$WARMUP" -v lost="$lost" '
+    { a[++n] = $1 + 0 }
+    END {
+      if (n == 0) exit
+      start = (n > warmup) ? warmup + 1 : 1
+      m = 0
+      for (i = start; i <= n; i++) {
+        m++
+        used[m] = a[i]
+        sorted[m] = a[i]
+      }
+      for (i = 2; i <= m; i++) {
+        k = sorted[i]; j = i - 1
+        while (j >= 1 && sorted[j] > k) { sorted[j + 1] = sorted[j]; j-- }
+        sorted[j + 1] = k
+      }
+      mid = int(m / 2)
+      if (m % 2 == 1) ping = sorted[mid + 1]
+      else ping = (sorted[mid] + sorted[mid + 1]) / 2
+      dsum = 0
+      for (i = 2; i <= m; i++) {
+        d = used[i] - used[i - 1]
+        if (d < 0) d = -d
+        dsum += d
+      }
+      jitter = (m > 1) ? dsum / (m - 1) : 0
+      loss = (lost / (n + lost)) * 100
+      printf "%.4f %.4f %.4f\n", ping, jitter, loss
+    }
+  ' "$rtt_file"
+}
+
+while [ "$i" -lt "$limit" ]; do
+  hdr="$tmpdir/hdr_$i"
+  out=$(curl -fsS -e "$REFERER" --max-time 5 -D "$hdr" -o /dev/null \
+    -w "%{http_code} %{time_namelookup} %{time_connect} %{time_appconnect} %{time_pretransfer} %{time_starttransfer}" \
+    "${HOST}/__down?bytes=0&r=${i}" 2>/dev/null)
+  rc=$?
+
+  if [ "$rc" -eq 0 ]; then
+    # shellcheck disable=SC2086
+    set -- $out
+    code="$1"; t_dns="$2"; t_conn="$3"; t_tls="$4"; t_pre="$5"; t_ttfb="$6"
+
+    if [ -z "$DNS_VAL" ]; then
+      DNS_VAL=$(awk -v d="$t_dns" 'BEGIN { if (d+0 > 0) printf "%.3f", d * 1000 }')
+    fi
+    if [ -z "$TLS_VAL" ]; then
+      TLS_VAL=$(awk -v c="$t_conn" -v a="$t_tls" 'BEGIN { if (a+0 > c+0 && c+0 > 0) printf "%.3f", (a - c) * 1000 }')
+    fi
+    if [ -z "$EDGE_VAL" ]; then
+      EDGE_VAL=$(awk 'tolower($1) == "cf-ray:" {
+        n = split($2, a, "-"); v = a[n]; gsub(/[[:space:]\r\n]/, "", v); print toupper(v); exit
+      }' "$hdr")
+    fi
+
+    srv_ms=$(awk '
+      tolower($1) == "server-timing:" {
+        line = tolower($0)
+        if (match(line, /cfrequestduration;dur=[0-9.]+/)) {
+          v = substr(line, RSTART, RLENGTH); sub(/^.*=/, "", v); req = v + 0; has_req = 1
+        }
+        if (match(line, /cfspeededge;dur=[0-9.]+/)) {
+          v = substr(line, RSTART, RLENGTH); sub(/^.*=/, "", v); edge = v + 0
+        }
+        if (match(line, /cfspeedworker;dur=[0-9.]+/)) {
+          v = substr(line, RSTART, RLENGTH); sub(/^.*=/, "", v); wrk = v + 0
+        }
+      }
+      END {
+        if (has_req) printf "%.4f", req
+        else printf "%.4f", edge + wrk
+      }
+    ' "$hdr")
+
+    net_ms=$(awk -v pre="$t_pre" -v ttfb="$t_ttfb" -v srv="$srv_ms" 'BEGIN {
+      v = (ttfb - pre) * 1000 - srv
+      if (v < 0.5) v = 0.5
+      printf "%.4f", v
+    }')
+    printf '%s\n' "$net_ms" >> "$rtt_file"
+    ok_count=$((ok_count + 1))
+
+    stats=$(ping_stats)
+    # shellcheck disable=SC2086
+    set -- $stats
+    PING_VAL="$1"; JITTER_VAL="$2"
+    if [ "$i" -eq "$WARMUP" ]; then
+      is_slow=$(awk -v p="$PING_VAL" 'BEGIN { print (p + 0 > 400) ? 1 : 0 }')
+      [ "$is_slow" -eq 1 ] && limit="$SLOW_PINGS"
+    fi
+  elif [ "$rc" -eq 22 ]; then
+    code="${out%% *}"
+    fail "ping test failed: speed.cloudflare.com returned ${code:-error}"
+  else
+    lost=$((lost + 1))
+  fi
+
+  i=$((i + 1))
+  PING_PROG=$(awk -v a="$i" -v b="$limit" 'BEGIN { printf "%.4f", a / b }')
+  draw
+done
+
+[ "$ok_count" -eq 0 ] && fail "ping test failed: could not reach speed.cloudflare.com"
+stats=$(ping_stats)
+# shellcheck disable=SC2086
+set -- $stats
+PING_VAL="$1"; JITTER_VAL="$2"; LOSS_VAL="$3"; PING_PROG='1'
+draw
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Phase 2: Download (4 parallel adaptive streams for 10 seconds, steady-state)
+# ─────────────────────────────────────────────────────────────────────────────
+STATUS='testing download...'
+draw
+
+dl_log="$tmpdir/dl.log"
+: > "$dl_log"
+dl_start=$(now_ms)
+
+dl_worker() {
+  wid="$1"
+  size="$MIN_DL"
+  n=0
+  cpid=''
+  trap '[ -n "$cpid" ] && kill "$cpid" 2>/dev/null || true; exit 0' TERM INT
+  while [ ! -f "$tmpdir/stop_dl" ]; do
+    t0=$(now_ms)
+    rem_ms=$((dl_start + PHASE_MS + GRACE_MS - t0))
+    [ "$rem_ms" -le 200 ] && break
+    rem_s=$(awk -v m="$rem_ms" 'BEGIN { s = m / 1000; if (s < 1) s = 1; printf "%.1f", s }')
+    res_f="$tmpdir/dl_res_${wid}"
+
+    curl -fsS -e "$REFERER" --max-time "$rem_s" -o /dev/null \
+      -w "%{http_code} %{size_download} %{time_pretransfer} %{time_starttransfer}" \
+      "${HOST}/__down?bytes=${size}&w=${wid}&r=${n}" > "$res_f" 2>/dev/null &
+    cpid=$!
+    wait "$cpid"
+    rc=$?
+    cpid=''
+    t1=$(now_ms)
+    out=$(cat "$res_f" 2>/dev/null || true)
+
+    if [ "$rc" -eq 0 ] || [ "$rc" -eq 28 ]; then
+      # shellcheck disable=SC2086
+      set -- $out
+      bytes="${2:-0}"; t_pre="${3:-0}"; t_ttfb="${4:-0}"
+      if [ "${bytes:-0}" -gt 0 ] 2>/dev/null; then
+        printf '%d %d %s\n' "$((t0 - dl_start))" "$((t1 - dl_start))" "$bytes" >> "$dl_log"
+        if [ ! -f "$tmpdir/ttfb" ]; then
+          awk -v a="$t_pre" -v b="$t_ttfb" 'BEGIN { if (b+0 > a+0 && a+0 > 0) printf "%.3f\n", (b - a) * 1000 }' > "$tmpdir/ttfb"
+        fi
+        took=$((t1 - t0))
+        [ "$took" -lt 1 ] && took=1
+        size=$(next_chunk "$size" "$took" "$MIN_DL" "$MAX_DL")
+      fi
+      [ "$rc" -eq 28 ] && break
+    elif [ "$rc" -eq 22 ]; then
+      printf '%s\n' "${out%% *}" > "$tmpdir/dl.err"
+      break
+    else
+      sleep 0.3
+    fi
+    n=$((n + 1))
+  done
+}
+
+PIDS=''
+w=0
+while [ "$w" -lt "$STREAMS" ]; do
+  dl_worker "$w" &
+  PIDS="$PIDS $!"
+  w=$((w + 1))
+done
+
+while :; do
+  now=$(now_ms)
+  elapsed=$((now - dl_start))
+  DOWN_PROG=$(awk -v e="$elapsed" -v d="$PHASE_MS" 'BEGIN { p = e / d; if (p > 1) p = 1; printf "%.4f", p }')
+  r=$(calc_rate "$dl_log")
+  [ -n "$r" ] && DOWN_VAL="$r"
+  if [ -z "$TTFB_VAL" ] && [ -s "$tmpdir/ttfb" ]; then
+    TTFB_VAL=$(cat "$tmpdir/ttfb")
+  fi
+  draw
+
+  if [ -s "$tmpdir/dl.err" ]; then
+    fail "download test failed: speed.cloudflare.com returned $(cat "$tmpdir/dl.err")"
+  fi
+  if [ "$elapsed" -ge "$PHASE_MS" ]; then
+    if [ -s "$dl_log" ] || [ "$elapsed" -ge $((PHASE_MS + GRACE_MS)) ]; then
+      break
+    fi
+  fi
   sleep 0.2
 done
-wait
 
-# Aggregate: sum bytes/sec across streams (simultaneous so time is shared)
-total_bps=0
-for i in $(seq 1 $PARALLEL); do
-  f="${tmpdir}/dl${i}"
-  [ -f "$f" ] || fail "download failed (HTTP $(cat "${tmpdir}/err${i}" 2>/dev/null))"
-  bps=$(awk '{print $1}' < "$f")
-  ttfb=$(awk '{print $2}' < "$f")
-  total_bps=$(awk "BEGIN { print $total_bps + $bps }")
-  [ -z "$dl_ttfb_ms" ] && dl_ttfb_ms=$(to_ms "$ttfb")
-done
-dl_peak=$(to_mbps "$total_bps")
-rm -rf "$tmpdir"
+: > "$tmpdir/stop_dl"
+kill_workers
 
-printf "\r${CLR}  ${GRN}download${RST}  ${BOLD}%s Mbps${RST}  ${DIM}(%d parallel streams x %d MB)${RST}\n" \
-  "$dl_peak" "$PARALLEL" "$DL_MB"
+[ -s "$tmpdir/dl.err" ] && fail "download test failed: speed.cloudflare.com returned $(cat "$tmpdir/dl.err")"
+r=$(calc_rate "$dl_log")
+[ -z "$r" ] && fail "download test failed: no data received"
+DOWN_VAL="$r"
+DOWN_PROG='1'
+[ -z "$TTFB_VAL" ] && [ -s "$tmpdir/ttfb" ] && TTFB_VAL=$(cat "$tmpdir/ttfb")
+draw
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Phase 3: Upload
+# Phase 3: Upload (4 parallel adaptive streams for 10 seconds, steady-state)
 # ─────────────────────────────────────────────────────────────────────────────
-printf "\n"
-ul_total_bps=0
-tmpdir2=$(mktemp -d)
+STATUS='testing upload...'
+draw
 
-for i in $(seq 1 $PARALLEL); do
-  bytes=$((UL_MB * 1048576))
-  (
-    if result=$(dd if=/dev/zero bs=1048576 count="$UL_MB" 2>/dev/null \
-      | curl -fs -X POST \
+ul_log="$tmpdir/ul.log"
+: > "$ul_log"
+ul_start=$(now_ms)
+
+ul_worker() {
+  wid="$1"
+  size="$MIN_UL"
+  n=0
+  cpid=''
+  trap '[ -n "$cpid" ] && kill "$cpid" 2>/dev/null || true; exit 0' TERM INT
+  while [ ! -f "$tmpdir/stop_ul" ]; do
+    t0=$(now_ms)
+    rem_ms=$((ul_start + PHASE_MS + GRACE_MS - t0))
+    [ "$rem_ms" -le 200 ] && break
+    rem_s=$(awk -v m="$rem_ms" 'BEGIN { s = m / 1000; if (s < 1) s = 1; printf "%.1f", s }')
+    blocks=$((size / 32768))
+    [ "$blocks" -lt 1 ] && blocks=1
+    bytes=$((blocks * 32768))
+    res_f="$tmpdir/ul_res_${wid}"
+
+    dd if=/dev/zero bs=32768 count="$blocks" 2>/dev/null \
+      | curl -fsS -e "$REFERER" --max-time "$rem_s" -X POST \
           --data-binary @- \
           -H "Content-Type: application/octet-stream" \
           -H "Content-Length: $bytes" \
           -o /dev/null \
-          -w "%{speed_upload} %{http_code}" \
-          "https://speed.cloudflare.com/__up?r=${i}" 2>/dev/null)
-    then printf "%s" "${result%% *}" > "${tmpdir2}/ul${i}"
-    else printf "%s" "${result##* }" > "${tmpdir2}/err${i}"
+          -w "%{http_code}" \
+          "${HOST}/__up?w=${wid}&r=${n}" > "$res_f" 2>/dev/null &
+    cpid=$!
+    wait "$cpid"
+    rc=$?
+    cpid=''
+    t1=$(now_ms)
+    out=$(cat "$res_f" 2>/dev/null || true)
+
+    if [ "$rc" -eq 0 ]; then
+      printf '%d %d %d\n' "$((t0 - ul_start))" "$((t1 - ul_start))" "$bytes" >> "$ul_log"
+      took=$((t1 - t0))
+      [ "$took" -lt 1 ] && took=1
+      size=$(next_chunk "$size" "$took" "$MIN_UL" "$MAX_UL")
+    elif [ "$rc" -eq 22 ]; then
+      printf '%s\n' "$out" > "$tmpdir/ul.err"
+      break
+    elif [ "$rc" -eq 28 ]; then
+      break
+    else
+      sleep 0.5
     fi
-  ) &
+    n=$((n + 1))
+  done
+}
+
+PIDS=''
+w=0
+while [ "$w" -lt "$STREAMS" ]; do
+  ul_worker "$w" &
+  PIDS="$PIDS $!"
+  w=$((w + 1))
 done
 
-spinner=0
-while kill -0 $(jobs -p) 2>/dev/null; do
-  case $((spinner % 4)) in
-    0) s='-';; 1) s='\\';; 2) s='|';; 3) s='/';; esac
-  status "uploading ${PARALLEL}x${UL_MB} MB  ${s}"
-  spinner=$((spinner + 1))
+while :; do
+  now=$(now_ms)
+  elapsed=$((now - ul_start))
+  UP_PROG=$(awk -v e="$elapsed" -v d="$PHASE_MS" 'BEGIN { p = e / d; if (p > 1) p = 1; printf "%.4f", p }')
+  r=$(calc_rate "$ul_log")
+  [ -n "$r" ] && UP_VAL="$r"
+  draw
+
+  if [ -s "$tmpdir/ul.err" ]; then
+    fail "upload test failed: speed.cloudflare.com returned $(cat "$tmpdir/ul.err")"
+  fi
+  if [ "$elapsed" -ge "$PHASE_MS" ]; then
+    if [ -s "$ul_log" ] || [ "$elapsed" -ge $((PHASE_MS + GRACE_MS)) ]; then
+      break
+    fi
+  fi
   sleep 0.2
 done
-wait
 
-for i in $(seq 1 $PARALLEL); do
-  f="${tmpdir2}/ul${i}"
-  [ -f "$f" ] || fail "upload failed (HTTP $(cat "${tmpdir2}/err${i}" 2>/dev/null))"
-  bps=$(cat "$f")
-  ul_total_bps=$(awk "BEGIN { print $ul_total_bps + $bps }")
-done
-ul_peak=$(to_mbps "$ul_total_bps")
-rm -rf "$tmpdir2"
+: > "$tmpdir/stop_ul"
+kill_workers
 
-printf "\r${CLR}  ${GRN}upload${RST}    ${BOLD}%s Mbps${RST}  ${DIM}(%d parallel streams x %d MB)${RST}\n" \
-  "$ul_peak" "$PARALLEL" "$UL_MB"
+[ -s "$tmpdir/ul.err" ] && fail "upload test failed: speed.cloudflare.com returned $(cat "$tmpdir/ul.err")"
+r=$(calc_rate "$ul_log")
+[ -z "$r" ] && fail "upload test failed: no upload finished in time"
+UP_VAL="$r"
+UP_PROG='1'
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Summary
-# ─────────────────────────────────────────────────────────────────────────────
-printf "\n  ${DIM}──────────────────────────────${RST}\n"
-printf "  %-10s  ${BOLD}%-10s${RST} Mbps\n" "download"  "$dl_peak"
-printf "  %-10s  ${BOLD}%-10s${RST} Mbps\n" "upload"    "$ul_peak"
-printf "  %-10s  ${BOLD}%-10s${RST} ms\n"   "ping"      "$ping_ms"
-printf "  %-10s  ${BOLD}%-10s${RST} ms\n"   "jitter"    "$jitter_ms"
-printf "  %-10s  ${BOLD}%-10s${RST}%%\n"    "loss"      "$loss_pct"
-[ -n "$dl_ttfb_ms" ] && printf "  %-10s  ${BOLD}%-10s${RST} ms\n" "ttfb" "$dl_ttfb_ms"
-[ -n "$pop"        ] && printf "  %-10s  ${BOLD}%s${RST}\n"       "pop"  "$pop"
-printf "  ${DIM}──────────────────────────────${RST}\n\n"
+FINISHED=1
+STATUS='test complete'
+draw 1
