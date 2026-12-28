@@ -1,0 +1,248 @@
+/* The only stylesheet. Colours are sampled from the old profile picture:
+   #ec8617 amber, #d6550c orange, #c42a18 vermilion, #b00019 crimson on black.
+   Each theme leads with the end of that ramp that reads best on its background. */
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/jetbrains-mono.woff2') format('woff2');
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #fff;
+  --fg: #1c1512;
+  --dim: #6b625c;
+  --line: #ddd5cf;
+  --field: #f6f3f1;
+  --amber: #9a5200;
+  --orange: #b3450a;
+  --vermilion: #c42a18;
+  --crimson: #b00019;
+  --accent: var(--crimson);
+  --label: 18ch;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000;
+    --fg: #ece7e2;
+    --dim: #9b938c;
+    --line: #332c27;
+    --field: #120e0b;
+    --amber: #ec8617;
+    --orange: #e2611a;
+    --vermilion: #e8452f;
+    --crimson: #f0503c;
+    --accent: var(--amber);
+  }
+}
+
+/* ── Base ─────────────────────────────────────────────────────────────── */
+
+*, ::before, ::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  padding: clamp(1rem, 4vw, 2.5rem);
+  padding-left: max(clamp(1rem, 4vw, 2.5rem), env(safe-area-inset-left));
+  padding-right: max(clamp(1rem, 4vw, 2.5rem), env(safe-area-inset-right));
+  padding-bottom: max(3rem, env(safe-area-inset-bottom));
+  background: var(--bg);
+  color: var(--fg);
+  font: 400 0.9375rem/1.6 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+  font-variant-ligatures: none;
+}
+
+/* A terminal is 80 columns wide. */
+body > * { max-width: 80ch; }
+
+h1, h2, h3, p, ul, ol, dl, dd, pre, table, fieldset, figure { margin: 0; padding: 0; }
+h1, h2, h3 { font: inherit; }
+ul { list-style: none; }
+button, input, select, textarea { font: inherit; color: inherit; border-radius: 0; }
+fieldset { border: 0; min-width: 0; }
+[hidden] { display: none !important; }
+
+a { color: var(--accent); text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+::selection { background: var(--accent); color: var(--bg); }
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+
+/* ── Prompt ───────────────────────────────────────────────────────────── */
+
+.prompt { display: flex; align-items: baseline; }
+.prompt h1 { flex: none; white-space: pre; }
+.prompt h1 a { text-decoration: none; }
+.prompt h1 a:hover { text-decoration: underline; }
+.prompt h1 + span { flex: none; white-space: pre; color: var(--dim); }
+
+/* The suggestion and the input share one grid cell and one font, so the
+   suggestion always starts exactly where the typed text ends. */
+.prompt-line { display: grid; flex: 1; min-width: 0; }
+.prompt-line > * {
+  grid-area: 1 / 1; min-width: 0; margin: 0; padding: 0; border: 0;
+  font: inherit; letter-spacing: 0; white-space: pre; overflow: hidden;
+}
+.prompt-line input {
+  width: 100%; background: none; outline: none;
+  caret-color: var(--accent); caret-shape: underscore; -webkit-appearance: none; appearance: none;
+}
+.prompt-ghost { color: var(--dim); pointer-events: none; user-select: none; }
+.prompt-ghost span { visibility: hidden; }
+.prompt-ghost i { font-style: normal; }
+
+.prompt-menu, .prompt-log { min-height: 1.6em; }
+.prompt-menu { display: flex; gap: 2ch; overflow-x: auto; scrollbar-width: none; }
+.prompt-menu button {
+  flex: none; padding: 0; border: 0; background: none; color: var(--dim); cursor: pointer;
+}
+.prompt-menu button:hover, .prompt-menu button[aria-current] { color: var(--accent); }
+.prompt-log { white-space: pre-wrap; overflow-wrap: anywhere; }
+.prompt-log:empty { display: none; }
+
+@media (scripting: none) { .prompt-line, .prompt-menu { display: none; } }
+
+/* ── Listings ─────────────────────────────────────────────────────────── */
+
+/* The names are one column painted with the picture's gradient. */
+.ls {
+  background: linear-gradient(170deg, var(--amber) 5%, var(--orange) 40%, var(--vermilion) 70%, var(--crimson)) no-repeat 0 0 / 13ch 100%;
+  -webkit-background-clip: text; background-clip: text;
+}
+.ls a {
+  display: grid; grid-template-columns: 13ch 1fr;
+  color: transparent; text-decoration: none;
+}
+.ls a > span { color: var(--dim); }
+.ls a:hover > span, .ls a:focus-visible > span { color: var(--fg); }
+@media (forced-colors: active) { .ls { background: none; } .ls a { color: LinkText; } }
+
+/* ── Blocks ───────────────────────────────────────────────────────────── */
+
+main > * + *, .out > * + *, .sec > * + *, form > * + * { margin-top: 1.25rem; }
+.note { color: var(--dim); }
+.note a { color: inherit; }
+.note a:hover { color: var(--accent); }
+
+/* Section label: "# network" */
+.sec > h2 { color: var(--accent); }
+.sec > h2::before { content: '# '; color: var(--dim); }
+.sec > h2 + * { margin-top: 0.25rem; }
+.sec h3 { margin-top: 1rem; }
+
+#visitor { --label: 11ch; }
+
+/* Label and value rows. Used for nearly every result. */
+.kv { display: grid; grid-template-columns: var(--label) minmax(0, 1fr); column-gap: 2ch; }
+.kv dt { color: var(--dim); overflow-wrap: anywhere; }
+.kv dd { overflow-wrap: anywhere; white-space: pre-wrap; }
+
+.big { font-size: 1.5rem; line-height: 1.3; font-weight: 600; }
+
+/* Severity. The word is always printed, colour only reinforces it. */
+.critical, .bad, .err { color: var(--crimson); }
+.high { color: var(--vermilion); }
+.medium, .warn { color: var(--orange); }
+.low { color: var(--amber); }
+.critical, .high { font-weight: 700; }
+.info, .none, .dim { color: var(--dim); }
+.ok { color: var(--fg); }
+
+/* Findings: fixed severity column, free text after it. */
+.findings > li { display: grid; grid-template-columns: 9ch minmax(0, 1fr); column-gap: 1ch; }
+.findings > li + li { margin-top: 0.5rem; }
+.findings > li > * { min-width: 0; overflow-wrap: anywhere; }
+
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; }
+th, td { padding: 0.25rem 2ch 0.25rem 0; text-align: left; vertical-align: top; }
+th { color: var(--dim); font-weight: 400; }
+tr + tr > *, tbody tr > * { border-top: 1px solid var(--line); }
+
+summary { cursor: pointer; color: var(--accent); }
+details > summary + * { margin-top: 0.5rem; }
+
+/* ── Forms ────────────────────────────────────────────────────────────── */
+
+label, legend { display: block; padding: 0; color: var(--dim); }
+input:not([type=file], [type=radio], [type=checkbox]), select, textarea {
+  width: 100%; padding: 0.4rem 1ch;
+  background: var(--field); border: 1px solid var(--line);
+}
+.prompt-line input:not([type=file]) { padding: 0; border: 0; background: none; }
+textarea { display: block; min-height: 9rem; resize: vertical; }
+::placeholder { color: var(--dim); opacity: 1; }
+[aria-invalid=true] { border-color: var(--crimson) !important; }
+
+button, .button {
+  padding: 0.4rem 2ch; background: none; color: var(--accent);
+  border: 1px solid var(--accent); cursor: pointer; text-decoration: none;
+}
+button:hover:not(:disabled), .button:hover { background: var(--accent); color: var(--bg); }
+.prompt-menu button:hover { background: none; color: var(--accent); }
+button:disabled { opacity: 0.5; cursor: progress; }
+
+.row { display: flex; gap: 1ch; }
+.row > input, .row > select { flex: 1; min-width: 0; }
+.row > button { flex: none; }
+.cols { display: grid; gap: 1.25rem 2ch; grid-template-columns: repeat(auto-fit, minmax(min(100%, 32ch), 1fr)); }
+.cols > * { min-width: 0; margin: 0; }
+
+/* Radio group shown as plain words. The checked one is marked with ">". */
+.pick { display: flex; flex-wrap: wrap; gap: 0 3ch; }
+.pick label { color: var(--fg); cursor: pointer; }
+.pick label::before { content: '  '; white-space: pre; }
+.pick label:has(:checked) { color: var(--accent); }
+.pick label:has(:checked)::before { content: '> '; }
+.pick label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pick input { position: absolute; opacity: 0; pointer-events: none; }
+
+/* File picker and drop target. Wrap <input type=file> in <label class=drop>. */
+.drop { padding: 1.25rem 2ch; border: 1px dashed var(--dim); cursor: pointer; }
+.drop:hover, .drop.over, .drop:focus-within { border-color: var(--accent); color: var(--fg); }
+.drop input { display: block; max-width: 100%; margin-top: 0.5rem; }
+
+/* ── Manual pages ─────────────────────────────────────────────────────── */
+
+.man > * + * { margin-top: 1rem; }
+.man h2, .man h3 { margin-top: 2rem; }
+.man h2 { color: var(--accent); }
+.man h3 { color: var(--fg); font-weight: 700; }
+.man ul { list-style: '- '; padding-left: 2ch; }
+.man ol { padding-left: 3ch; }
+.man li { overflow-wrap: anywhere; }
+.man code { color: var(--accent); overflow-wrap: anywhere; }
+.man pre { padding: 0.75rem 2ch; background: var(--field); overflow-x: auto; white-space: pre; overflow-wrap: normal; }
+.man pre code { color: inherit; }
+.man strong { font-weight: 700; }
+.man blockquote { margin: 1rem 0 0; color: var(--dim); }
+.man .scroll th, .man .scroll td { min-width: 14ch; }
+
+/* ── Small and touch screens ──────────────────────────────────────────── */
+
+@media (max-width: 40rem) {
+  :root { --label: 12ch; }
+  .kv { column-gap: 1ch; }
+  #visitor { --label: 10ch; }
+  .ls a { grid-template-columns: 11ch 1fr; }
+  .ls { background-size: 11ch 100%; }
+}
+
+@media (pointer: coarse) {
+  /* 16px stops iOS zooming into focused fields. 44px is the tap target. */
+  .prompt, input, select, textarea { font-size: 1rem; }
+  input:not([type=file], [type=radio]), select, button, .button, .pick label, summary { min-height: 2.75rem; }
+  .pick label, summary { padding-block: 0.6rem; }
+  .prompt-line input, .prompt-menu button { min-height: 0; }
+  .prompt-menu button { padding-block: 0.6rem; }
+  .ls a { padding-block: 0.6rem; }
+}

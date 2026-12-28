@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "pretest": "npm run render",
     "test": "node --test tests/*.test.js",
     "render": "node scripts/check-sync.js && node scripts/render.js",
     "build": "npm run render",

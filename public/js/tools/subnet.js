@@ -1,99 +1,65 @@
-document.addEventListener('DOMContentLoaded', () => {
-  const ipInput = document.getElementById('subnet-ip');
-  const cidrInput = document.getElementById('subnet-cidr');
+import { $, kv, onArg } from '../lib.js';
 
-  const outIp = document.getElementById('out-ip');
-  const outNetwork = document.getElementById('out-network');
-  const outRange = document.getElementById('out-range');
-  const outBroadcast = document.getElementById('out-broadcast');
-  const outHosts = document.getElementById('out-hosts');
-  const outUsable = document.getElementById('out-usable');
-  const outMask = document.getElementById('out-mask');
-  const outWildcard = document.getElementById('out-wildcard');
-  const outBinary = document.getElementById('out-binary');
+const toText = n => [24, 16, 8, 0].map(shift => (n >>> shift) & 255).join('.');
 
-  const ip2long = (ip) => {
-    return ip.split('.').reduce((acc, octet) => (acc << 8) + parseInt(octet, 10), 0) >>> 0;
+/** Parse "10.0.0.1/8", "10.0.0.1 255.0.0.0" or a bare address (/32). */
+export function subnet(input) {
+  const match = input.trim().match(/^([\d.]+)(?:\s*\/\s*|\s+)?([\d.]*)$/);
+  const parse = text => {
+    const parts = text.split('.');
+    // A leading zero is octal to some programs and decimal to others, so refuse it.
+    if (parts.length !== 4 || !parts.every(p => /^(0|[1-9]\d{0,2})$/.test(p) && p <= 255)) return null;
+    return parts.reduce((n, p) => n * 256 + Number(p), 0);
   };
+  const ip = match && parse(match[1]);
+  if (ip === null) throw new Error('not an ipv4 address');
 
-  const long2ip = (long) => {
-    return [
-      (long >>> 24) & 255,
-      (long >>> 16) & 255,
-      (long >>> 8) & 255,
-      long & 255
-    ].join('.');
+  let bits = 32;
+  if (match[2].includes('.')) {
+    const mask = parse(match[2]);
+    bits = mask === null ? NaN : mask.toString(2).replace(/0+$/, '').length;
+    if (mask !== 2 ** 32 - 2 ** (32 - bits)) throw new Error('not a valid mask');
+  } else if (match[2]) {
+    bits = Number(match[2]);
+    if (bits > 32) throw new Error('the prefix must be 0 to 32');
+  }
+
+  const size = 2 ** (32 - bits);
+  const mask = 2 ** 32 - size;
+  const first = ip - (ip % size);
+  const last = first + size - 1;
+  const small = bits >= 31; // /31 links and /32 hosts have no network or broadcast address
+  return {
+    network: `${toText(first)}/${bits}`,
+    hosts: size === 1 ? toText(first) : `${toText(small ? first : first + 1)} - ${toText(small ? last : last - 1)}`,
+    broadcast: small ? 'none' : toText(last),
+    usable: small ? size : size - 2,
+    total: size,
+    mask: toText(mask),
+    wildcard: toText(size - 1),
+    binary: mask.toString(2).padStart(32, '0').match(/.{8}/g).join('.'),
   };
+}
 
-  const calculate = () => {
-    const ipStr = ipInput.value.trim();
-    let cidr = parseInt(cidrInput.value, 10);
+function show() {
+  try {
+    const r = subnet($('cidr').value);
+    $('out').replaceChildren(kv([
+      ['network', r.network], ['hosts', r.hosts], ['broadcast', r.broadcast],
+      ['usable', r.usable.toLocaleString()], ['total', r.total.toLocaleString()],
+      ['mask', r.mask], ['wildcard', r.wildcard], ['binary mask', r.binary],
+    ]));
+    $('status').textContent = '';
+  } catch (err) {
+    $('out').replaceChildren();
+    $('status').className = 'err';
+    $('status').textContent = `error: ${err.message}`;
+  }
+}
 
-    // Basic IPv4 regex
-    const ipv4Regex = /^(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
-
-    if (!ipv4Regex.test(ipStr)) {
-      outIp.textContent = 'Invalid IPv4 Address';
-      outNetwork.textContent = '...';
-      outRange.textContent = '...';
-      outBroadcast.textContent = '...';
-      outHosts.textContent = '...';
-      outUsable.textContent = '...';
-      outMask.textContent = '...';
-      outWildcard.textContent = '...';
-      outBinary.textContent = '...';
-      return;
-    }
-
-    if (isNaN(cidr) || cidr < 0 || cidr > 32) {
-      cidr = 24; // Default
-    }
-
-    const ipLong = ip2long(ipStr);
-    const maskLong = (0xFFFFFFFF << (32 - cidr)) >>> 0;
-    const networkLong = (ipLong & maskLong) >>> 0;
-    const wildcardLong = (~maskLong) >>> 0;
-    const broadcastLong = (networkLong | wildcardLong) >>> 0;
-
-    let firstHostLong = networkLong + 1;
-    let lastHostLong = broadcastLong - 1;
-
-    let totalHosts = 2 ** (32 - cidr);
-    let usableHosts = totalHosts > 2 ? totalHosts - 2 : 0;
-
-    if (cidr === 32) {
-      firstHostLong = networkLong;
-      lastHostLong = networkLong;
-      usableHosts = 1;
-    } else if (cidr === 31) {
-      firstHostLong = networkLong;
-      lastHostLong = broadcastLong;
-      usableHosts = 2;
-    }
-
-    outIp.textContent = ipStr;
-    outNetwork.textContent = `${long2ip(networkLong)}/${cidr}`;
-    outBroadcast.textContent = long2ip(broadcastLong);
-    
-    if (cidr === 32) {
-      outRange.textContent = long2ip(firstHostLong);
-    } else {
-      outRange.textContent = `${long2ip(firstHostLong)} - ${long2ip(lastHostLong)}`;
-    }
-    
-    outHosts.textContent = totalHosts.toLocaleString();
-    outUsable.textContent = usableHosts.toLocaleString();
-    outMask.textContent = long2ip(maskLong);
-    outWildcard.textContent = long2ip(wildcardLong);
-
-    // Binary representation of mask
-    const binString = maskLong.toString(2).padStart(32, '0');
-    outBinary.textContent = binString.match(/.{1,8}/g).join('.');
-  };
-
-  ipInput.addEventListener('input', calculate);
-  cidrInput.addEventListener('input', calculate);
-
-  // Initial calculation
-  calculate();
-});
+if (typeof document !== 'undefined') {
+  $('cidr').addEventListener('input', show);
+  $('form').addEventListener('submit', e => e.preventDefault());
+  onArg(arg => { $('cidr').value = arg; show(); });
+  show();
+}

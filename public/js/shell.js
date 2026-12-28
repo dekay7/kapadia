@@ -1,0 +1,156 @@
+// The prompt on every page. Links still work without it.
+import { tools, manuals } from './commands.js';
+
+const builtins = ['man', 'ls', 'cd', 'privacy', 'help', 'clear'];
+const usage = [
+  '<tool> [input]   open a tool, e.g. dns example.com',
+  'man <tool>       read its manual',
+  'ls, cd           go back to the list',
+  'privacy          what this site does with your data',
+  'clear            clear this output',
+];
+
+/** Every full line that could follow what has been typed. */
+export function complete(line) {
+  const text = line.replace(/^\s+/, '').toLowerCase();
+  if (!text) return [];
+  const all = [
+    ...tools, ...builtins,
+    ...manuals.map(name => `man ${name}`),
+    ...tools.map(name => `cd ${name}`),
+  ];
+  const hits = all.filter(c => c.startsWith(text) && c !== text);
+  // Offer "man", not "man dns", until the space has been typed.
+  return text.includes(' ') ? hits : hits.filter(c => !c.includes(' '));
+}
+
+/** Turn a line into { go: url }, { print: lines } or { clear: true }. */
+export function parse(line) {
+  const [, word = '', arg = ''] = line.trim().match(/^(\S+)\s*([\s\S]*)$/) ?? [];
+  // Paths still work: cd ~/tools/dns, /tools/dns/, tools/dns
+  const clean = s => s.toLowerCase().replace(/^~?\/+/, '').replace(/^tools\//, '').replace(/\/+$/, '');
+  const name = clean(word);
+
+  if (!word) return {};
+  if (tools.includes(name)) return { go: `/tools/${name}/${arg ? '#' + encodeURIComponent(arg) : ''}` };
+  if (name === 'help') return { print: usage };
+  if (name === 'clear') return { clear: true };
+  if (name === 'privacy') return { go: '/privacy/' };
+  if (['ls', '~', '', '..', 'tools'].includes(name)) return { go: '/' };
+  if (name === 'cd') {
+    const to = clean(arg);
+    if (['', '~', '..', 'tools'].includes(to)) return { go: '/' };
+    if (tools.includes(to)) return { go: `/tools/${to}/` };
+    return { print: [`cd: no such directory: ${arg}`] };
+  }
+  if (name === 'man') {
+    const page = clean(arg);
+    if (!page) return { go: '/docs/' };
+    if (manuals.includes(page)) return { go: `/docs/${page}/` };
+    return { print: [`man: no manual for ${arg}`] };
+  }
+  return { print: [`${word}: command not found. try help`] };
+}
+
+function start(form) {
+  const input = form.querySelector('input');
+  const [typed, rest] = form.querySelectorAll('.prompt-ghost span, .prompt-ghost i');
+  const menu = document.getElementById('prompt-menu');
+  const log = document.getElementById('prompt-log');
+  const history = [];
+  let at = 0;
+  let cycle = null; // { list, i } while Tab steps through the matches
+
+  function paint() {
+    const { value, selectionStart } = input;
+    const hits = cycle?.list ?? complete(value);
+    // Hide the suggestion while editing mid-line or once the text overflows.
+    const fits = selectionStart === value.length && input.scrollWidth <= input.clientWidth;
+    typed.textContent = value;
+    rest.textContent = !cycle && fits && hits[0] ? hits[0].slice(value.trimStart().length) : '';
+
+    menu.replaceChildren(...hits.map(hit => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.tabIndex = -1;
+      b.textContent = hit.split(' ').pop();
+      if (cycle && hit === value) b.setAttribute('aria-current', 'true');
+      b.addEventListener('click', () => {
+        if (hit === 'man' || hit === 'cd') { set(hit + ' '); input.focus(); } else run(hit);
+      });
+      return b;
+    }));
+    menu.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  function set(value) {
+    input.value = value;
+    input.setSelectionRange(value.length, value.length);
+    paint();
+  }
+
+  function print(lines) {
+    log.textContent += (log.textContent ? '\n' : '') + lines.join('\n');
+  }
+
+  function run(line) {
+    if (line.trim()) history.push(line);
+    at = history.length;
+    cycle = null;
+    const { go, print: lines, clear } = parse(line);
+    if (go) { set(''); location.href = go; return; }
+    if (clear) log.textContent = '';
+    if (lines) print([`$ ${line.trim()}`, ...lines]);
+    set('');
+    form.scrollIntoView({ block: 'nearest' });
+  }
+
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const line = input.value;
+    const hits = complete(line);
+    // "sub" + Enter runs subnet when nothing else matches. Handy on phones.
+    run(parse(line).print && hits.length === 1 ? hits[0] : line);
+  });
+
+  input.addEventListener('input', () => { cycle = null; paint(); });
+  input.addEventListener('blur', () => { rest.textContent = ''; });
+  input.addEventListener('focus', paint);
+  document.addEventListener('selectionchange', () => {
+    if (document.activeElement === input) paint();
+  });
+
+  input.addEventListener('keydown', e => {
+    const end = input.selectionStart === input.value.length;
+    if (e.key === 'Tab') {
+      if (!cycle) {
+        const list = complete(input.value);
+        if (!list.length || e.shiftKey) return; // nothing to complete: Tab moves focus as usual
+        cycle = { list, i: 0 };
+      } else {
+        const n = cycle.list.length;
+        if (n === 1) { cycle = null; paint(); return; }
+        cycle.i = (cycle.i + (e.shiftKey ? n - 1 : 1)) % n;
+      }
+      e.preventDefault();
+      set(cycle.list[cycle.i]);
+    } else if ((e.key === 'ArrowRight' || e.key === 'End') && end && rest.textContent) {
+      e.preventDefault();
+      set(input.value + rest.textContent);
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      at = Math.min(history.length, Math.max(0, at + (e.key === 'ArrowUp' ? -1 : 1)));
+      cycle = null;
+      set(history[at] ?? '');
+    } else if (e.key === 'Escape') {
+      cycle = null;
+      set('');
+    }
+  });
+
+  // Coming back with the back button can restore old text.
+  addEventListener('pageshow', () => set(''));
+  if (form.hasAttribute('data-focus') && matchMedia('(pointer: fine)').matches) input.focus({ preventScroll: true });
+}
+
+if (typeof document !== 'undefined') start(document.getElementById('prompt'));

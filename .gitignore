@@ -1,7 +1,9 @@
 .wrangler/
 node_modules/
 package-lock.json
-public/js/*-content.js
+# built by npm run render
+public/js/commands.js
+public/**/*.html
 .env
 .env.*
 *.local

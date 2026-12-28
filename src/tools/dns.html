@@ -1,0 +1,15 @@
+---
+title: DNS lookup
+desc: look up a domain's dns records
+order: 6
+note: looked up at the edge through cloudflare dns. nothing is logged.
+---
+<form id="form">
+  <label for="domain">domain</label>
+  <div class="row">
+    <input id="domain" type="text" placeholder="example.com" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" required>
+    <button type="submit">lookup</button>
+  </div>
+</form>
+<p id="status" role="status"></p>
+<div id="out" class="out"></div>
