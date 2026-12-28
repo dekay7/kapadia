@@ -363,6 +363,7 @@ function delay(ms) {
 }
 
 const GRADE_CLASS = { A: 'ok', B: 'ok', C: 'warn', D: 'high', F: 'critical' };
+const GRADE_ICON = { A: '✅', B: '✅', C: '⚠️', D: '🚨', F: '🚨' };
 
 function report(headers) {
   const { score, grade, verdict, problems, auth, domains, differs, hops } = analyze(headers);
@@ -387,7 +388,7 @@ function report(headers) {
   });
 
   return [
-    el('div', '', el('p', `big ${GRADE_CLASS[grade] || ''}`, `${score}/100 grade ${grade}`), el('p', '', verdict)),
+    el('div', '', el('p', `big ${GRADE_CLASS[grade] || ''}`, `${GRADE_ICON[grade] || ''} ${score}/100 grade ${grade}`.trim()), el('p', '', verdict)),
     problems.length
       ? findings(problems.map(p => ({ level: p.level, text: p.text, detail: p.points ? `-${p.points} points` : null })))
       : el('p', 'dim', 'no problems found'),

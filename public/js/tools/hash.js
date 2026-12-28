@@ -38,9 +38,9 @@ export function compare(expected, hashes) {
   const want = expected.trim().toLowerCase();
   if (!want || !hashes) return ['', ''];
   const found = Object.keys(NAMES).find(key => hashes[key] === want);
-  if (found) return [`matches ${NAMES[found]}`, 'ok'];
-  if (hashes.md5 === null && /^[0-9a-f]{32}$/.test(want)) return ['cannot compare: md5 is unavailable', 'warn'];
-  return ['does not match any hash above', 'bad'];
+  if (found) return [`✅ matches ${NAMES[found]}`, 'ok'];
+  if (hashes.md5 === null && /^[0-9a-f]{32}$/.test(want)) return ['⚠️ cannot compare: md5 is unavailable', 'warn'];
+  return ['❌ does not match any hash above', 'bad'];
 }
 
 const begin = jobs();

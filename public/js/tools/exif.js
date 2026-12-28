@@ -318,10 +318,11 @@ function report(file, { type, meta, failed }) {
   if (rest.length) {
     more = el('details', '', el('summary', '', `${items.length ? 'other hidden' : 'all'} tags (${rest.length})`), kv(rest));
   }
+  const gradeIcon = { A: '✅', B: '🟡', C: '⚠️', D: '🚨', F: '🚨' };
   return sec(file.name,
     el('p', `big ${scored ? scored.level : 'warn'}`, scored
-      ? `privacy score ${scored.score}/100, grade ${scored.grade}. ${scored.verdict}`
-      : 'score unknown: the metadata could not be fully read. remove metadata before sharing'),
+      ? `${gradeIcon[scored.grade] || ''} privacy score ${scored.score}/100, grade ${scored.grade}. ${scored.verdict}`.trim()
+      : '⚠️ score unknown: the metadata could not be fully read. remove metadata before sharing'),
     el('p', 'note', `${short(type)}, ${size(file.size)}`),
     items.length ? findings(items) : null,
     more,

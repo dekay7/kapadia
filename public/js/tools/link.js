@@ -27,15 +27,17 @@ const date = iso => {
 };
 
 const GRADE_CLASS = { A: 'ok', B: 'ok', C: 'warn', D: 'high', F: 'critical' };
+const GRADE_ICON = { A: '✅', B: '✅', C: '⚠️', D: '🚨', F: '🚨' };
 
 function summary(data) {
   const unverified = data.verified === false || data.score === null;
   const hops = data.hops?.length ?? 0;
   const redirects = data.hops?.filter(h => h.status >= 300 && h.status < 400).length ?? 0;
+  const icon = GRADE_ICON[data.grade] || '';
   return el('div', '',
     unverified
-      ? el('p', 'big warn', data.verdict || 'the destination could not be inspected')
-      : el('p', `big ${GRADE_CLASS[data.grade] || ''}`, `${data.score}/100, grade ${data.grade}: ${data.verdict}`),
+      ? el('p', 'big warn', `⚠️ ${data.verdict || 'the destination could not be inspected'}`)
+      : el('p', `big ${GRADE_CLASS[data.grade] || ''}`, `${icon ? `${icon} ` : ''}${data.score}/100, grade ${data.grade}: ${data.verdict}`),
     unverified ? el('p', 'warn', 'not scored: the final destination was not inspected') : null,
     el('p', 'dim', `${hops} hop${hops === 1 ? '' : 's'}, ${redirects} redirect${redirects === 1 ? '' : 's'}`));
 }

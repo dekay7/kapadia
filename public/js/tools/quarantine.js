@@ -28,10 +28,11 @@ const STAGE_LABELS = {
 
 function view(input, result) {
   const { highestSeverity, findingCount, stageCount } = result.summary;
+  const sevIcon = { critical: '🚨', high: '🚨', medium: '⚠️', low: '🟡' }[highestSeverity] || 'ℹ️';
   const summary = findingCount
-    ? el('p', '', 'highest risk: ', el('span', highestSeverity, highestSeverity),
+    ? el('p', '', `${sevIcon} highest risk: `, el('span', highestSeverity, highestSeverity),
       `. ${count(findingCount, 'warning')} across ${count(stageCount, 'step')}. no tool can guarantee a command is safe.`)
-    : el('p', '', 'no warnings found. this does not guarantee the command is safe.');
+    : el('p', '', 'ℹ️ no warnings found. this does not guarantee the command is safe.');
 
   const stages = result.stages.map(s => el('li', '', el('span', 'dim', STAGE_LABELS[s.kind] || s.kind), ': ', s.label));
 
