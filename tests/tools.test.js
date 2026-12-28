@@ -8,7 +8,7 @@ import * as exif from '../public/js/tools/exif.js';
 import { decode, pretty, times } from '../public/js/tools/jwt.js';
 import * as link from '../public/js/tools/link.js';
 import { detect, sortPlatforms } from '../public/js/tools/osint.js';
-import { barParts, nextChunkSize, pingStats, serverTimeMs, steadyRate, uploadRate } from '../public/js/tools/speed.js';
+import { barParts, nextChunkSize, pingStats, rateClass, serverTimeMs, steadyRate, uploadRate } from '../public/js/tools/speed.js';
 import { subnet } from '../public/js/tools/subnet.js';
 
 test('subnet: ordinary, /0, /31, /32 and masks', () => {
@@ -232,4 +232,11 @@ test('speed: steady-state download and upload math handle fast and slow links', 
   assert.equal(serverTimeMs(null), 0);
   const p = pingStats([100, 90, 80, 6, 8, 7, 200, 7], 0);
   assert.equal(p.ping, 7);
+
+  // Speed quality color thresholds.
+  assert.deepEqual([rateClass('download', 200), rateClass('download', 50), rateClass('download', 10)], ['good', 'mid', 'bad']);
+  assert.deepEqual([rateClass('upload', 80), rateClass('upload', 20), rateClass('upload', 5)], ['good', 'mid', 'bad']);
+  assert.deepEqual([rateClass('ping', 15), rateClass('ping', 50), rateClass('ping', 120)], ['good', 'mid', 'bad']);
+  assert.deepEqual([rateClass('jitter', 2), rateClass('jitter', 20), rateClass('jitter', 45)], ['good', 'mid', 'bad']);
+  assert.deepEqual([rateClass('loss', 0), rateClass('loss', 1), rateClass('loss', 5)], ['good', 'mid', 'bad']);
 });

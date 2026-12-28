@@ -283,6 +283,17 @@ export function barParts(progress, width = 20) {
   };
 }
 
+/** Quality class for a live speed metric: good (green), mid (orange), bad (red). */
+export function rateClass(kind, value) {
+  if (value == null) return '';
+  if (kind === 'download') return value >= 100 ? 'good' : value >= 25 ? 'mid' : 'bad';
+  if (kind === 'upload') return value >= 50 ? 'good' : value >= 10 ? 'mid' : 'bad';
+  if (kind === 'ping') return value <= 30 ? 'good' : value <= 80 ? 'mid' : 'bad';
+  if (kind === 'jitter') return value <= 10 ? 'good' : value <= 30 ? 'mid' : 'bad';
+  if (kind === 'loss') return value === 0 ? 'good' : value <= 2 ? 'mid' : 'bad';
+  return '';
+}
+
 /** Times in ms from resource timing entries. Null when the browser does not say. */
 export function timings(first, download) {
   const span = (from, to) => (from > 0 && to > from ? to - from : null);
@@ -306,13 +317,13 @@ function start() {
   let drawn = 0;
   let asked = 0;
 
-  function meter(label, text, progress, cls) {
+  function meter(label, text, progress, barCls, valueCls) {
     if (text == null && progress == null) return null;
     const width = matchMedia('(max-width: 40rem)').matches ? 10 : 20;
     const { filled, empty, pct } = barParts(progress, width);
     const bar = el('span', 'bar',
       el('span', 'dim', '['),
-      el('span', cls, filled),
+      el('span', barCls, filled),
       el('span', 'dim', `${empty}] ${pct}%`),
     );
     bar.setAttribute('role', 'progressbar');
@@ -320,7 +331,7 @@ function start() {
     bar.setAttribute('aria-valuemin', '0');
     bar.setAttribute('aria-valuemax', '100');
     bar.setAttribute('aria-valuenow', String(pct));
-    return [label, el('div', '', el('span', text == null ? 'dim' : 'big', text ?? 'waiting...'), bar)];
+    return [label, el('div', '', el('span', text == null ? 'dim' : `big ${valueCls}`.trim(), text ?? 'waiting...'), bar)];
   }
 
   function draw() {
@@ -330,11 +341,11 @@ function start() {
     const active = Boolean(run || r.finished || r.pingProgress != null);
     $('out').replaceChildren(kv([
       ['ip', info.ipv4 || info.ipv6],
-      active && meter('ping', unit(r.ping, 0, 'ms'), r.pingProgress ?? 0, 'p-ping'),
-      active && meter('download', speedText(r.download), r.downProgress ?? 0, 'p-down'),
-      active && meter('upload', speedText(r.upload), r.upProgress ?? 0, 'p-up'),
-      ['jitter', unit(r.jitter, 1, 'ms'), 'big'],
-      ['packet loss', r.loss == null ? null : `${r.loss.toFixed(1)}%`],
+      active && meter('ping', unit(r.ping, 0, 'ms'), r.pingProgress ?? 0, 'p-ping', rateClass('ping', r.ping)),
+      active && meter('download', speedText(r.download), r.downProgress ?? 0, 'p-down', rateClass('download', r.download)),
+      active && meter('upload', speedText(r.upload), r.upProgress ?? 0, 'p-up', rateClass('upload', r.upload)),
+      ['jitter', unit(r.jitter, 1, 'ms'), `big ${rateClass('jitter', r.jitter)}`.trim()],
+      ['packet loss', r.loss == null ? null : `${r.loss.toFixed(1)}%`, rateClass('loss', r.loss)],
       ['test server', r.edge || (r.finished ? info.colo : null)],
       ['first byte (ttfb)', ms(r.ttfb)],
       ['dns lookup', ms(r.dns)],

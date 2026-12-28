@@ -20,6 +20,7 @@
   --orange: #b3450a;
   --vermilion: #c42a18;
   --crimson: #b00019;
+  --green: #137333;
   --accent: var(--crimson);
   --label: 20ch;
 }
@@ -35,6 +36,7 @@
     --orange: #e2611a;
     --vermilion: #e8452f;
     --crimson: #f0503c;
+    --green: #3ddc84;
     --accent: var(--amber);
   }
 }
@@ -173,8 +175,9 @@ main form > label:not(.drop) + *, main form > legend + *, .cols label + * { marg
 /* Severity. The word is always printed, colour only reinforces it. */
 .critical, .bad, .err { color: var(--crimson); }
 .high { color: var(--vermilion); }
-.medium, .warn { color: var(--orange); }
+.medium, .warn, .mid { color: var(--orange); }
 .low { color: var(--amber); }
+.good { color: var(--green); }
 .critical, .high { font-weight: 700; }
 .info, .none, .dim { color: var(--dim); }
 .ok { color: var(--fg); }
