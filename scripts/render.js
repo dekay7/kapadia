@@ -129,10 +129,12 @@ for (const p of pages) {
 write('index.html', page({
   home: true, url: '/', title: 'kapadia.org', desc: 'Small security and network tools that run in your browser or at the edge.',
   // functions/_middleware.js fills #visitor in before the page is sent.
-  body: `<dl class="kv" id="visitor" hidden></dl>\n<p class="cmd" aria-hidden="true"><span>kapadia.org</span> <i>$</i> ls</p>\n${ls([
+  body: `<dl class="kv" id="visitor" hidden></dl>\n<p class="note"># privacy-first security and network tools. most run in your browser; nothing is logged. click a tool or type a command below.</p>\n<p class="cmd" aria-hidden="true"><span>kapadia.org</span> <i>$</i> ls</p>\n${ls([
     ...tools.map(t => [`/${t.name}/`, t.name, t.desc]),
     ['/man/curl/', 'curl', 'print your ip: curl kapadia.org'],
+    ['/api/', 'api', 'json api cheatsheet and examples'],
     ['/man/', 'man', 'guides and api reference'],
+    ['/about/', 'about', 'about this site and me'],
     ['/privacy/', 'privacy', 'what happens to your data'],
   ])}`,
 }));

@@ -6,7 +6,7 @@
 /docs/ /man/ 301
 /docs/:name/ /man/:name/ 301
 /docs/:name /man/:name/ 301
-/about/* / 302
+/about/cv /about/ 302
+/about/cv/ /about/ 302
 /writes/* / 302
 /writes / 302
-/about / 302

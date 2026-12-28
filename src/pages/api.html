@@ -1,0 +1,35 @@
+---
+title: API cheatsheet
+desc: json api endpoints, methods and examples
+---
+<p>Every endpoint is <code>GET</code> under <code>https://kapadia.org</code> and returns uncached JSON. Errors return a non-2xx status with <code>{"error": "..."}</code>. Limits are per IP per minute (<code>429</code> when exceeded). Browser CORS allows only <code>https://kapadia.org</code>; CLI and server requests work from anywhere.</p>
+
+<h2>Endpoints</h2>
+<div class="scroll" tabindex="0">
+<table>
+  <thead>
+    <tr><th>Method</th><th>Endpoint</th><th>Parameters</th><th>Limit</th><th>Returns</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>GET</td><td><code>/api/info</code></td><td>none</td><td>none</td><td>your IP, location, network, edge</td></tr>
+    <tr><td>GET</td><td><code>/api/dns</code></td><td><code>domain</code></td><td>20/min</td><td>A, AAAA, CNAME, MX, NS, TXT, SOA</td></tr>
+    <tr><td>GET</td><td><code>/api/link</code></td><td><code>url</code></td><td>10/min</td><td>redirects, safety grade, RDAP, headers</td></tr>
+    <tr><td>GET</td><td><code>/api/chain</code></td><td><code>url</code></td><td>5/min</td><td>external scripts, SRI/npm hashes, risk</td></tr>
+    <tr><td>GET</td><td><code>/api/osint</code></td><td><code>mode</code>, <code>target</code></td><td>5/min</td><td>ip, domain, username, or email intel</td></tr>
+    <tr><td>GET</td><td><code>/api/leak</code></td><td>none</td><td>30/min</td><td>your IP, HTTP/TLS info, request headers</td></tr>
+    <tr><td>GET</td><td><code>/</code> (CLI)</td><td>none</td><td>none</td><td>plain-text IP for curl, wget, HTTPie</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2>Quick examples (click to copy)</h2>
+<p><button type="button" class="copy" data-copy="curl https://kapadia.org/api/info">curl https://kapadia.org/api/info</button></p>
+<p><button type="button" class="copy" data-copy="curl &quot;https://kapadia.org/api/dns?domain=example.com&quot;">curl "https://kapadia.org/api/dns?domain=example.com"</button></p>
+<p><button type="button" class="copy" data-copy="curl &quot;https://kapadia.org/api/link?url=https%3A%2F%2Fexample.com&quot;">curl "https://kapadia.org/api/link?url=https%3A%2F%2Fexample.com"</button></p>
+<p><button type="button" class="copy" data-copy="curl &quot;https://kapadia.org/api/chain?url=https%3A%2F%2Fexample.com&quot;">curl "https://kapadia.org/api/chain?url=https%3A%2F%2Fexample.com"</button></p>
+<p><button type="button" class="copy" data-copy="curl &quot;https://kapadia.org/api/osint?mode=domain&amp;target=example.com&quot;">curl "https://kapadia.org/api/osint?mode=domain&amp;target=example.com"</button></p>
+<p><button type="button" class="copy" data-copy="curl &quot;https://kapadia.org/api/osint?mode=ip&amp;target=self&quot;">curl "https://kapadia.org/api/osint?mode=ip&amp;target=self"</button></p>
+<p><button type="button" class="copy" data-copy="curl https://kapadia.org/api/leak">curl https://kapadia.org/api/leak</button></p>
+<p><button type="button" class="copy" data-copy="curl kapadia.org">curl kapadia.org</button></p>
+
+<p class="note">For full response field schemas and edge cases, see <a href="/man/api/">man api</a>.</p>

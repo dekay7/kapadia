@@ -5,7 +5,7 @@ import { manuals, tools } from '../public/js/commands.js';
 import { complete, parse } from '../public/js/shell.js';
 
 test('suggestions always start with what was typed', () => {
-  const commands = [...tools, 'man', 'ls', 'cd', 'privacy', 'help', 'clear',
+  const commands = [...tools, 'man', 'ls', 'cd', 'api', 'about', 'privacy', 'help', 'clear',
     ...manuals.map(m => `man ${m}`), ...tools.map(t => `cd ${t}`)];
   for (const command of commands) {
     for (let length = 1; length <= command.length; length++) {

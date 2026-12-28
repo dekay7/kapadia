@@ -1,10 +1,12 @@
 // The prompt on every page. Links still work without it.
 import { tools, manuals } from './commands.js';
 
-const builtins = ['man', 'ls', 'cd', 'privacy', 'help', 'clear'];
+const builtins = ['man', 'ls', 'cd', 'api', 'about', 'privacy', 'help', 'clear'];
 const usage = [
   '<tool> [input]   open a tool, e.g. dns example.com',
   'man <tool>       read its guide',
+  'api              json api cheatsheet',
+  'about            about this site and me',
   'ls, cd           go back to kapadia.org',
   'privacy          what this site does with your data',
   'clear            clear this output',
@@ -35,6 +37,8 @@ export function parse(line) {
   if (tools.includes(name)) return { go: `/${name}/${arg ? '#' + encodeURIComponent(arg) : ''}` };
   if (name === 'help') return { print: usage };
   if (name === 'clear') return { clear: true };
+  if (name === 'api') return { go: '/api/' };
+  if (name === 'about') return { go: '/about/' };
   if (name === 'privacy') return { go: '/privacy/' };
   if (['ls', '~', '', '..', 'tools'].includes(name)) return { go: '/' };
   if (name === 'cd') {
