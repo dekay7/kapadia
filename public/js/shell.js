@@ -1,8 +1,8 @@
 // The prompt on every page. Links still work without it.
-import { tools, manuals } from './commands.js';
+import { tools, pages, manuals } from './commands.js';
 
-const dirs = ['api', 'about', 'privacy', 'man'];
-const builtins = ['man', 'ls', 'cd', 'api', 'about', 'privacy', 'help', 'clear'];
+const dirs = [...pages, 'man'];
+const builtins = ['man', 'ls', 'cd', ...pages, 'help', 'clear'];
 const usage = [
   '<tool> [input]   open a tool, e.g. dns example.com',
   'man <tool>       read its guide',
@@ -21,6 +21,7 @@ export function complete(line) {
     ...tools, ...builtins,
     ...manuals.map(name => `man ${name}`),
     ...[...tools, ...dirs].map(name => `cd ${name}`),
+    ...(text.startsWith('cd man/') ? manuals.map(name => `cd man/${name}`) : []),
   ];
   const hits = all.filter(c => c.startsWith(text) && c !== text);
   // Offer "man", not "man dns", until the space has been typed.
@@ -38,9 +39,7 @@ export function parse(line) {
   if (tools.includes(name)) return { go: `/${name}/${arg ? '#' + encodeURIComponent(arg) : ''}` };
   if (name === 'help') return { print: usage };
   if (name === 'clear') return { clear: true };
-  if (name === 'api') return { go: '/api/' };
-  if (name === 'about') return { go: '/about/' };
-  if (name === 'privacy') return { go: '/privacy/' };
+  if (pages.includes(name)) return { go: `/${name}/` };
   if (['ls', '~', '', '..', 'tools'].includes(name)) return { go: '/' };
   if (name === 'cd') {
     const to = clean(arg);

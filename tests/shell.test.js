@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
-import { manuals, tools } from '../public/js/commands.js';
+import { manuals, pages, tools } from '../public/js/commands.js';
 import { complete, parse } from '../public/js/shell.js';
 
+const root = fileURLToPath(new URL('../public/', import.meta.url));
+
 test('suggestions always start with what was typed', () => {
-  const commands = [...tools, 'man', 'ls', 'cd', 'api', 'about', 'privacy', 'help', 'clear',
-    ...manuals.map(m => `man ${m}`), ...tools.map(t => `cd ${t}`)];
+  const dirs = [...tools, ...pages, 'man'];
+  const commands = [...tools, 'man', 'ls', 'cd', ...pages, 'help', 'clear',
+    ...manuals.map(m => `man ${m}`), ...dirs.map(d => `cd ${d}`), ...manuals.map(m => `cd man/${m}`)];
   for (const command of commands) {
     for (let length = 1; length <= command.length; length++) {
       const typed = command.slice(0, length);
@@ -20,20 +26,23 @@ test('suggestions always start with what was typed', () => {
 test('completion offers the right words', () => {
   assert.deepEqual(complete('s').sort(), ['speed', 'subnet']);
   assert.deepEqual(complete('man '), manuals.map(m => `man ${m}`));
+  assert.deepEqual(complete('cd man/'), manuals.map(m => `cd man/${m}`));
   assert.deepEqual(complete('ma'), ['man']); // not "man dns" before the space
 });
 
-test('every tool and manual is reachable', () => {
-  for (const name of tools) {
-    assert.deepEqual(parse(name), { go: `/${name}/` });
-    assert.deepEqual(parse(`cd ${name}`), { go: `/${name}/` });
+test('every generated page, tool and manual is reachable and autocompleted', () => {
+  const topDirs = readdirSync(root)
+    .filter(name => statSync(join(root, name)).isDirectory() && existsSync(join(root, name, 'index.html')));
+  const cdHits = complete('cd ');
+  for (const dir of topDirs) {
+    assert.deepEqual(parse(dir), { go: `/${dir}/` }, `direct: ${dir}`);
+    assert.deepEqual(parse(`cd ${dir}`), { go: `/${dir}/` }, `cd: ${dir}`);
+    assert.ok(cdHits.includes(`cd ${dir}`), `cd completion missing: ${dir}`);
   }
-  for (const name of manuals) assert.deepEqual(parse(`man ${name}`), { go: `/man/${name}/` });
-  for (const dir of ['man', 'api', 'about', 'privacy']) {
-    assert.deepEqual(parse(`cd ${dir}`), { go: `/${dir}/` });
-    assert.ok(complete('cd ').includes(`cd ${dir}`), dir);
+  for (const name of manuals) {
+    assert.deepEqual(parse(`man ${name}`), { go: `/man/${name}/` });
+    assert.deepEqual(parse(`cd man/${name}`), { go: `/man/${name}/` });
   }
-  assert.deepEqual(parse('cd man/dns'), { go: '/man/dns/' });
   assert.deepEqual(parse('cd docs'), { go: '/man/' });
 });
 
