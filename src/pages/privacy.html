@@ -24,15 +24,17 @@ desc: What this site does with your data.
 <p>Other links you click go straight to the site they name.</p>
 
 <h2>What the edge contacts for you</h2>
-<p>The DNS, link, supply chain, and OSINT tools send what you enter to this site, which looks it up from Cloudflare's network. These services see what is looked up, not your IP address (unless the IP address is what you look up):</p>
+<p>The DNS, link, supply chain, OSINT, and security scan tools send what you enter to this site, which looks it up from Cloudflare's network. These services see what is looked up, not your IP address (unless the IP address is what you look up):</p>
 <ul>
   <li>Cloudflare DNS (<code>cloudflare-dns.com</code>)</li>
+  <li>Shodan InternetDB (<code>internetdb.shodan.io</code>)</li>
+  <li>VirusTotal (<code>virustotal.com</code>), AbuseIPDB (<code>api.abuseipdb.com</code>), GreyNoise (<code>api.greynoise.io</code>), and <code>urlscan.io</code> (when threat-intelligence keys are configured for the security scan tool)</li>
   <li>official domain registries (RDAP), <code>data.iana.org</code>, and <code>rdap.org</code></li>
   <li><code>crt.sh</code> (certificate logs)</li>
   <li><code>ipwho.is</code>, <code>ipapi.co</code>, and <code>get.geojs.io</code></li>
   <li>GitHub, GitLab, Hacker News, Docker Hub, and npm</li>
   <li>cdnjs</li>
-  <li>the URLs you ask the link inspector and supply chain auditor to fetch, including redirects and the scripts and stylesheets on the page</li>
+  <li>the URLs you ask the link inspector, supply chain auditor, and security scanner to fetch, including redirects and the scripts and stylesheets on the page</li>
 </ul>
 
 <h2>Source</h2>

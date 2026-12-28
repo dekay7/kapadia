@@ -281,10 +281,11 @@ async function resolvesTo(host, ip) {
   }
 }
 
-async function ipRows({ data }, ip) {
-  const geo = data.geo;
+async function ipRows(scanData, ip) {
+  const net = scanData.network || {};
+  const geo = net.geo;
   const org = geo?.org?.replace(/^AS\d+\s+/, '');
-  const service = await sendingService(org, data.reverseDns, host => resolvesTo(host, ip));
+  const service = await sendingService(org, net.reverseDns, host => resolvesTo(host, ip));
   const location = [geo?.city, geo?.region, geo?.country].filter(Boolean).join(', ');
   let ptrNote = '';
   if (service.confirmed === true) ptrNote = ' (resolves back to this ip)';
@@ -295,33 +296,39 @@ async function ipRows({ data }, ip) {
   else if (service.type === 'cloud') assessment = ['cloud hosting. verify the sender is legitimate', 'warn'];
   else if (service.claimed) assessment = [`claims to be ${service.claimed}, not confirmed`, 'warn'];
   return kv([
-    ['location', location || (data.geoTimedOut ? 'lookup timed out' : 'not found'), location ? '' : 'warn'],
+    ['location', location || (net.geoTimedOut ? 'lookup timed out' : 'not found'), location ? '' : 'warn'],
     ['network', org],
-    ['reverse dns', data.reverseDns ? data.reverseDns + ptrNote : 'none found'],
+    ['reverse dns', net.reverseDns ? net.reverseDns + ptrNote : 'none found'],
     ['sent via', service.label],
     ['assessment', ...assessment],
+    scanData.grade ? ['security scan', `grade ${scanData.grade} (${scanData.score}/100): ${scanData.verdict}`, GRADE_CLASS[scanData.grade] || ''] : null,
   ]);
 }
 
-function domainRows({ data }) {
-  const registered = data.rdap?.events?.registration;
-  const days = Math.floor((Date.now() - new Date(registered)) / 864e5);
+function domainRows(scanData) {
+  const rdap = scanData.rdap?.ok ? scanData.rdap : null;
+  const registered = rdap?.events?.registration;
+  const days = registered ? Math.floor((Date.now() - new Date(registered)) / 864e5) : -1;
   let age = null;
   if (days >= 0) {
     const [n, unit] = days < 30 ? [days, 'day'] : days < 365 ? [Math.floor(days / 30), 'month'] : [Math.floor(days / 365), 'year'];
     age = `${registered.slice(0, 10)} (${n} ${unit}${n === 1 ? '' : 's'} old)${days < 180 ? ', recently registered' : ''}`;
   }
+  const spoofable = scanData.dns?.isSpoofable;
   return kv([
-    ['spoof protection', data.isSpoofable ? 'none. anyone can send mail as this domain' : 'domain policy blocks spoofed mail', data.isSpoofable ? 'warn' : 'ok'],
-    ['registered', age ?? (data.rdapTimedOut ? 'lookup timed out' : 'not available'), age && days >= 180 ? '' : 'warn'],
-    ['registrar', data.rdap?.registrar],
+    spoofable !== null && spoofable !== undefined
+      ? ['spoof protection', spoofable ? 'none. anyone can send mail as this domain' : 'domain policy blocks spoofed mail', spoofable ? 'warn' : 'ok']
+      : ['spoof protection', 'could not check', 'warn'],
+    ['registered', age ?? (scanData.rdap?.timedOut ? 'lookup timed out' : 'not available'), age && days >= 180 ? '' : 'warn'],
+    ['registrar', rdap?.registrar],
+    scanData.grade ? ['security scan', `grade ${scanData.grade} (${scanData.score}/100): ${scanData.verdict}`, GRADE_CLASS[scanData.grade] || ''] : null,
   ]);
 }
 
 function osint(ip, domain) {
   const targets = [
-    ip && { label: 'originating ip', mode: 'ip', target: ip, rows: payload => ipRows(payload, ip) },
-    domain && { label: 'sender domain', mode: 'domain', target: domain, rows: domainRows },
+    ip && { label: 'originating ip', target: ip, rows: payload => ipRows(payload, ip) },
+    domain && { label: 'sender domain', target: domain, rows: domainRows },
   ].filter(Boolean);
   if (!targets.length) return null;
 
@@ -336,10 +343,10 @@ function osint(ip, domain) {
     busy = true;
     button.setAttribute('aria-busy', 'true');
     results.replaceChildren(el('p', 'dim', 'checking...'));
-    const blocks = await Promise.all(targets.map(async ({ label, mode, target, rows }) => {
+    const blocks = await Promise.all(targets.map(async ({ label, target, rows }) => {
       let body;
       try {
-        body = await rows(await api('/api/osint', { mode, target }));
+        body = await rows(await api('/api/scan', { target }));
       } catch (err) {
         body = el('p', 'err', `error: ${err.message}`);
       }

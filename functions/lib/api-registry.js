@@ -10,5 +10,6 @@ import * as link from '../api/link.js';
 import * as chain from '../api/chain.js';
 import * as osint from '../api/osint.js';
 import * as leak from '../api/leak.js';
+import * as scan from '../api/scan.js';
 
-export const API_ENDPOINTS = [info, dns, link, chain, osint, leak];
+export const API_ENDPOINTS = [info, dns, link, chain, osint, leak, scan];

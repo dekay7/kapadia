@@ -1,24 +1,21 @@
 ---
 title: OSINT lookup
-desc: look up an ip, website, username, or email
+desc: look up a username or email address
 order: 12
 note: looked up from our server, so outside services never see your ip. nothing is logged by me.
 ---
 <form id="form">
-  <label for="target">ip address, website, username, or email</label>
+  <label for="target">username or email address</label>
   <div class="row">
-    <input id="target" type="text" placeholder="example.com" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <input id="target" type="text" placeholder="username or name@example.com" autocomplete="off" autocapitalize="none" spellcheck="false">
     <button type="submit">look up</button>
   </div>
   <fieldset class="pick">
     <legend class="sr-only">look up as</legend>
     <label><input type="radio" name="mode" value="auto" checked>auto</label>
-    <label><input type="radio" name="mode" value="ip">ip</label>
-    <label><input type="radio" name="mode" value="domain">website</label>
     <label><input type="radio" name="mode" value="username">username</label>
     <label><input type="radio" name="mode" value="email">email</label>
   </fieldset>
-  <button id="self" type="button">check my ip</button>
 </form>
 <p id="status" role="status"></p>
 <div id="out" class="out"></div>

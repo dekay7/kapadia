@@ -1,0 +1,16 @@
+---
+title: Security scan
+desc: passive domain and ip security scan
+order: 14
+note: scanned passively from our server, so outside services never see your ip unless you scan your own. nothing is logged by me.
+---
+<form id="form">
+  <label for="target">domain name or ip address</label>
+  <div class="row">
+    <input id="target" type="text" placeholder="example.com or 1.1.1.1" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" required>
+    <button type="submit">scan</button>
+  </div>
+  <button id="self" type="button">scan my ip</button>
+</form>
+<p id="status" role="status"></p>
+<div id="out" class="out"></div>

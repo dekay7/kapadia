@@ -7,9 +7,10 @@ import { onRequestGet as chain } from '../functions/api/chain.js';
 import { onRequestGet as dns } from '../functions/api/dns.js';
 import { onRequestGet as link } from '../functions/api/link.js';
 import { onRequestGet as osint } from '../functions/api/osint.js';
+import { onRequestGet as scan } from '../functions/api/scan.js';
 
 const DOH = 'https://cloudflare-dns.com/dns-query';
-const CODES = { A: 1, NS: 2, CNAME: 5, SOA: 6, PTR: 12, MX: 15, TXT: 16, AAAA: 28 };
+const CODES = { A: 1, NS: 2, CNAME: 5, SOA: 6, PTR: 12, MX: 15, TXT: 16, AAAA: 28, CAA: 257 };
 
 let zone; // "name TYPE" -> [data] or 'SERVFAIL'. Anything else resolves to no records.
 let sites; // url -> () => Response. Anything else is unreachable.
@@ -127,22 +128,16 @@ test('dns: a failed lookup is not an empty result', async () => {
 test('osint: a quoted, split DMARC reject counts as protected', async () => {
   zone['_dmarc.safe.example TXT'] = ['"v=DMARC1; p=" "reject"'];
   zone['safe.example TXT'] = ['"v=spf1 -all"'];
-  for (const [mode, target] of [['email', 'a@safe.example'], ['domain', 'safe.example']]) {
-    const { body } = await call(osint, { mode, target });
-    assert.equal(body.data.isSpoofable, false, mode);
-    assert.equal(body.data.dmarc, 'v=DMARC1; p=reject', mode);
-  }
+  const { body } = await call(osint, { mode: 'email', target: 'a@safe.example' });
+  assert.equal(body.data.isSpoofable, false);
+  assert.equal(body.data.dmarc, 'v=DMARC1; p=reject');
 });
 
 test('osint: SERVFAIL on a record that decides the verdict is an error', async () => {
-  for (const record of ['x.example TXT', '_dmarc.x.example TXT']) {
+  for (const record of ['x.example TXT', '_dmarc.x.example TXT', 'x.example MX']) {
     zone = { [record]: 'SERVFAIL' };
-    for (const [mode, target] of [['email', 'a@x.example'], ['domain', 'x.example']]) {
-      assert.equal((await call(osint, { mode, target })).status, 502, `${mode} ${record}`);
-    }
+    assert.equal((await call(osint, { mode: 'email', target: 'a@x.example' })).status, 502, record);
   }
-  zone = { 'x.example MX': 'SERVFAIL' };
-  assert.equal((await call(osint, { mode: 'email', target: 'a@x.example' })).status, 502);
 });
 
 const email = async () => (await call(osint, { mode: 'email', target: 'a@x.example' })).body.data;
@@ -170,22 +165,139 @@ test('osint: failed DKIM selectors are counted', async () => {
   assert.deepEqual([dkim.found.map(s => s.selector), dkim.checkedCount, dkim.failedCount], [['google'], 12, 1]);
 });
 
-test('osint: a failed record type in domain mode is null, an empty one is left out', async () => {
-  zone = { 'x.example A': 'SERVFAIL', 'x.example MX': 'SERVFAIL', 'x.example NS': ['ns.x.example.'] };
-  const { body } = await call(osint, { mode: 'domain', target: 'x.example' });
-  assert.deepEqual(Object.keys(body.data.dns).sort(), ['A', 'MX', 'NS']);
-  assert.deepEqual([body.data.dns.A, body.data.dns.MX], [null, null]);
+test('osint: rejects ip and domain modes (moved to /api/scan)', async () => {
+  assert.equal((await call(osint, { mode: 'ip', target: '1.1.1.1' })).status, 400);
+  assert.equal((await call(osint, { mode: 'domain', target: 'example.com' })).status, 400);
 });
 
-test('osint: reverse dns tells a failed lookup from no name', async () => {
-  const reverse = async target => (await call(osint, { mode: 'ip', target })).body.data.reverseDns;
+test('scan: reverse dns tells a failed lookup from no name (IPv4 and IPv6)', async () => {
+  const reverse = async target => (await call(scan, { target })).body.network.reverseDns;
   const name = '4.3.2.1.in-addr.arpa PTR';
   assert.equal(await reverse('1.2.3.4'), '');
   zone[name] = 'SERVFAIL';
   assert.equal(await reverse('1.2.3.4'), null);
   zone[name] = ['host.example.'];
   assert.equal(await reverse('1.2.3.4'), 'host.example');
-  // written out in full without leading zeros
   zone[`1.1.1.1.${'0.'.repeat(20)}0.0.7.4.6.0.6.2.ip6.arpa PTR`] = ['six.example.'];
   assert.equal(await reverse('2606:4700:0:0:0:0:0:1111'), 'six.example');
+});
+
+test('scan: refuses private/reserved targets and DNS rebinding without requesting them', async () => {
+  for (const target of ['127.0.0.1', '10.0.0.1', '169.254.169.254', 'localhost', 'sub.localhost', '::1', 'http://127.0.0.1/']) {
+    assert.equal((await call(scan, { target })).status, 400, target);
+  }
+  zone['rebind.example A'] = ['127.0.0.1'];
+  assert.equal((await call(scan, { target: 'rebind.example' })).status, 400);
+  assert.deepEqual(requested, []);
+});
+
+test('scan: IPv4 scan scores InternetDB exposure and never passes on lookup failure', async () => {
+  sites['https://internetdb.shodan.io/93.184.216.34'] = () => Response.json({
+    ip: '93.184.216.34',
+    ports: [23, 80, 443],
+    vulns: ['CVE-2024-0001'],
+    cpes: ['cpe:/a:nginx:nginx'],
+    hostnames: ['example.com'],
+    tags: [],
+  });
+  const risky = await call(scan, { target: '93.184.216.34' });
+  assert.equal(risky.status, 200);
+  assert.equal(risky.body.verified, true);
+  assert.ok(risky.body.score <= 60, `expected low score, got ${risky.body.score}`);
+  assert.ok(risky.body.findings.some(f => f.level === 'critical' && f.text.includes('CVE')));
+
+  // Failed InternetDB lookup must not be scored as a pass
+  delete sites['https://internetdb.shodan.io/93.184.216.34'];
+  const failed = await call(scan, { target: '93.184.216.34' });
+  assert.equal(failed.status, 200);
+  assert.deepEqual([failed.body.verified, failed.body.score, failed.body.grade], [false, null, null]);
+});
+
+test('scan: domain scan grades hardened domain A and checks headers, security.txt, and DNS/mail security', async () => {
+  zone['good.example A'] = ['93.184.216.34'];
+  zone['good.example CAA'] = ['0 issue "letsencrypt.org"'];
+  zone['good.example TXT'] = ['"v=spf1 -all"'];
+  zone['_dmarc.good.example TXT'] = ['"v=DMARC1; p=reject"'];
+  zone['_mta-sts.good.example TXT'] = ['"v=STSv1; id=1"'];
+  zone['_smtp._tls.good.example TXT'] = ['"v=TLSRPTv1; rua=mailto:tls@good.example"'];
+
+  sites['https://internetdb.shodan.io/93.184.216.34'] = () => Response.json({
+    ip: '93.184.216.34', ports: [80, 443], vulns: [], cpes: [], hostnames: ['good.example'], tags: [],
+  });
+  sites['http://good.example/'] = redirect('https://good.example/');
+  sites['https://good.example/'] = () => new Response('ok', {
+    status: 200,
+    headers: {
+      'strict-transport-security': 'max-age=31536000; includeSubDomains',
+      'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'strict-origin-when-cross-origin',
+      'permissions-policy': 'geolocation=()',
+    },
+  });
+  sites['https://good.example/.well-known/security.txt'] = () => new Response(
+    'Contact: mailto:security@good.example\nExpires: 2099-01-01T00:00:00Z\n',
+    { status: 200, headers: { 'content-type': 'text/plain' } },
+  );
+
+  const { status, body } = await call(scan, { target: 'good.example' });
+  assert.equal(status, 200);
+  assert.equal(body.verified, true);
+  assert.equal(body.grade, 'A');
+  assert.equal(body.web.httpRedirect.redirectsToHttps, true);
+  assert.equal(body.web.securityTxt.found, true);
+  assert.equal(body.web.securityTxt.expired, false);
+  assert.equal(body.dns.caa.records.length, 1);
+  assert.equal(body.intel, undefined);
+});
+
+test('scan: optional keyed threat-intel enriches score and caches in KV', async () => {
+  const store = new Map();
+  const kvMock = {
+    async get(k) { return store.get(k) ?? null; },
+    async put(k, v) { store.set(k, v); },
+  };
+  const env = {
+    RATE_LIMIT: kvMock,
+    VT_API_KEY: 'vt-test',
+    ABUSEIPDB_API_KEY: 'ab-test',
+    GREYNOISE_API_KEY: 'gn-test',
+    URLSCAN_API_KEY: 'us-test',
+  };
+
+  zone['bad.example A'] = ['93.184.216.34'];
+  sites['https://internetdb.shodan.io/93.184.216.34'] = () => Response.json({
+    ip: '93.184.216.34', ports: [80, 443], vulns: [], cpes: [], hostnames: [], tags: [],
+  });
+  sites['https://www.virustotal.com/api/v3/domains/bad.example'] = () => Response.json({
+    data: { attributes: { last_analysis_stats: { malicious: 5, suspicious: 1, harmless: 60, undetected: 10 }, reputation: -20 } },
+  });
+  sites['https://api.abuseipdb.com/api/v2/check?ipAddress=93.184.216.34&maxAgeInDays=90'] = () => Response.json({
+    data: { abuseConfidenceScore: 85, totalReports: 42, numDistinctUsers: 12, isTor: false, isp: 'Example ISP' },
+  });
+  sites['https://api.greynoise.io/v3/community/93.184.216.34'] = () => Response.json({
+    noise: true, riot: false, classification: 'malicious', name: 'unknown', link: 'https://viz.greynoise.io/ip/93.184.216.34',
+  });
+  sites['https://urlscan.io/api/v1/search/?q=domain%3Abad.example&size=5'] = () => Response.json({
+    total: 2,
+    results: [{ _id: 'abc-123', task: { time: '2026-12-28T00:00:00Z' }, verdicts: { overall: { malicious: true, score: 100 } } }],
+  });
+
+  const req = new Request('https://kapadia.org/api/scan?target=bad.example');
+  const first = await (await scan({ request: req, env })).json();
+  assert.equal(first.verified, true);
+  assert.equal(first.grade, 'F');
+  assert.equal(first.intel.virustotal.malicious, 5);
+  assert.equal(first.intel.abuseipdb.confidence, 85);
+  assert.equal(first.intel.greynoise.classification, 'malicious');
+  assert.equal(first.intel.urlscan.malicious, true);
+
+  // Second run should hit KV cache for all 4 keyed providers (zero additional upstream calls to them)
+  requested = [];
+  const second = await (await scan({ request: new Request('https://kapadia.org/api/scan?target=bad.example'), env })).json();
+  assert.equal(second.intel.virustotal.cached, true);
+  assert.equal(second.intel.abuseipdb.cached, true);
+  assert.equal(second.intel.greynoise.cached, true);
+  assert.equal(second.intel.urlscan.cached, true);
+  assert.ok(!requested.some(u => /virustotal|abuseipdb|greynoise|urlscan/.test(u)));
 });

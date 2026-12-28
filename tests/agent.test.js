@@ -34,7 +34,7 @@ test('agent discovery files exist and cover every tool and manual', () => {
 
   const openapi = JSON.parse(readFileSync(join(root, 'openapi.json'), 'utf8'));
   assert.equal(openapi.openapi, '3.1.0');
-  for (const path of ['/api/info', '/api/dns', '/api/link', '/api/chain', '/api/osint', '/api/leak']) {
+  for (const path of ['/api/info', '/api/dns', '/api/link', '/api/chain', '/api/osint', '/api/leak', '/api/scan']) {
     assert.ok(openapi.paths[path]?.get, `openapi missing ${path}`);
   }
 
@@ -105,7 +105,7 @@ test('mcp: initialize, ping, notifications, tools/list, GET discovery and OPTION
   assert.deepEqual(ping.json.result, {});
 
   const list = await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
-  assert.equal(list.json.result.tools.length, 6);
+  assert.equal(list.json.result.tools.length, 7);
 
   const badJson = await rpc('{nope');
   assert.equal(badJson.status, 400);

@@ -3,7 +3,7 @@
  */
 
 const DOH_BASE = 'https://cloudflare-dns.com/dns-query';
-const TYPES = { A: 1, NS: 2, CNAME: 5, SOA: 6, PTR: 12, MX: 15, TXT: 16, AAAA: 28 };
+const TYPES = { A: 1, NS: 2, CNAME: 5, SOA: 6, PTR: 12, MX: 15, TXT: 16, AAAA: 28, CAA: 257 };
 
 /** A TXT record arrives as one or more quoted strings. Unquote and join them. */
 export function txtValue(data) {
@@ -30,9 +30,10 @@ export async function dohLookup(name, type, timeoutMs = 4000) {
     return {
       ok: data.Status === 0 || data.Status === 3,
       status: data.Status,
+      ad: Boolean(data.AD),
       records: (data.Answer || []).filter(r => r.type === TYPES[type]),
     };
   } catch {
-    return { ok: false, status: null, records: [] };
+    return { ok: false, status: null, ad: false, records: [] };
   }
 }

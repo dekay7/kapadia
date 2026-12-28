@@ -152,10 +152,7 @@ test('osint: input type is detected', () => {
     'a@b.example': ['email', 'a@b.example'],
     'mailto:a@b.example': ['email', 'a@b.example'],
     '@someone': ['username', 'someone'],
-    '8.8.8.8': ['ip', '8.8.8.8'],
-    '[2001:db8::1]': ['ip', '2001:db8::1'],
-    'https://Example.com:8443/path?x=1': ['domain', 'example.com'],
-    'example.com.': ['domain', 'example.com'],
+    'octocat': ['username', 'octocat'],
   };
   for (const [input, [mode, target]] of Object.entries(cases)) assert.deepEqual(detect(input), { mode, target }, input);
 });

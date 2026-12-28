@@ -1,0 +1,59 @@
+---
+title: Security scan
+desc: passive domain and ip security scan
+order: 14
+---
+Runs a complete passive security and intelligence scan for a public domain name or IP address. No port scanning or intrusive probing is performed. 5 scans per minute.
+
+A check that fails or times out is reported as such and is never shown as a pass.
+
+## What is checked
+
+### Network and location (IP addresses)
+
+Location estimate, ASN, organisation, IP classification, and reverse DNS (`PTR`). Uses `ipwho.is`, falling back to `ipapi.co` and `get.geojs.io`. **scan my ip** uses Cloudflare's own edge metadata for your connection without asking third-party geolocation services.
+
+### IP exposure (Shodan InternetDB)
+
+For a public IPv4 address, or up to 3 resolved IPv4 addresses of a domain, queries `internetdb.shodan.io` for passively observed open ports, detected software (CPEs), known CVEs, hostnames, and risk tags. Shodan InternetDB covers IPv4 only.
+
+### Threat intelligence (optional enrichment)
+
+When configured with free-tier API keys on the server, the scanner also checks:
+
+- **VirusTotal** (`VT_API_KEY`): multi-engine reputation across security vendors for domains and IPs
+- **AbuseIPDB** (`ABUSEIPDB_API_KEY`): 90-day IP abuse confidence score, report count, and Tor exit flag
+- **GreyNoise** (`GREYNOISE_API_KEY`): whether an IPv4 is an active internet scanner or a known benign service (RIOT)
+- **urlscan.io** (`URLSCAN_API_KEY`): recent public headless-browser scan verdicts for domains
+
+Threat-intelligence results are cached in Cloudflare KV for 6 hours to stay within free-tier quotas.
+
+### Web and headers (domains)
+
+- Whether `http://` redirects to `https://`
+- Security headers on the final HTTPS response: HSTS (and `max-age`), Content-Security-Policy (flagging `unsafe-inline` and `unsafe-eval`), clickjacking protection (`X-Frame-Options` or CSP `frame-ancestors`), `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, and version leakage in `Server`, `X-Powered-By`, or `X-AspNet-Version`
+- `/.well-known/security.txt` (RFC 9116), including contact and expiry
+
+Private, reserved, and internal addresses are blocked before any request is sent, including after DNS resolution and on every redirect hop.
+
+### DNS and email security (domains)
+
+Queried through Cloudflare DNS over HTTPS:
+
+- DNSSEC validation (`AD` flag) and CAA records
+- SPF policy and DNS lookup count against the RFC 7208 limit of 10
+- DMARC policy (`none`, `quarantine`, or `reject`) and email spoofing verdict
+- MTA-STS and TLS-RPT presence
+
+### Registration and certificates (domains)
+
+- RDAP registration details (registrar, registration/expiry dates, status, name servers)
+- Subdomains seen in certificate transparency logs via `crt.sh` (first 40)
+
+## Scoring
+
+Scans start at 100 and deduct points for confirmed exposures and missing controls, producing a letter grade from `A` (90-100) to `F` (under 50). If none of the security checks succeed, no score is shown.
+
+## Privacy
+
+All lookups run from Cloudflare's edge. Outside services see the domain or IP you scan, not your own IP address (unless you scan your own IP). Nothing is logged by this site.

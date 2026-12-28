@@ -58,22 +58,28 @@ Each resource has `src`, `sha256`, `sha256b64`, `sha512`, `sha512b64`, `sri_expe
 
 ## /api/osint
 
-`mode` (`ip`, `domain`, `username`, or `email`) and `target`, both required. `mode=ip&target=self` is your own address. 5 per minute.
+`mode` (`username` or `email`) and `target`, both required. 5 per minute.
 
 ```json
-{ "mode": "ip", "target": "192.0.2.1", "timestamp": "...", "data": {} }
+{ "mode": "username", "target": "octocat", "timestamp": "...", "data": {} }
 ```
 
 | Mode | Fields in `data` |
 |---|---|
-| ip | `ip`, `geo`, `geoTimedOut`, `reverseDns`, `classification` |
-| domain | `dns`, `rdap`, `rdapTimedOut`, `spf`, `dmarc`, `spfStatus`, `dmarcStatus`, `isSpoofable`, `subdomains`, `certCount`, `subdomainsTimedOut` |
 | username | `username`, `platforms` |
 | email | `email`, `localPart`, `domain`, `mx`, `mailProvider`, `hasMailRecords`, `domainHasWebsite`, `isFreeProvider`, `isDisposable`, `isSpoofable`, `spf`, `hasSPF`, `spfStatus`, `spfLookupCount`, `spfLookupWarning`, `dmarc`, `hasDMARC`, `dmarcStatus`, `dmarcParsed`, `dkim`, `mtaSts`, `tlsRpt`, `bimi` |
 
-`null` means a DNS lookup failed, not that nothing exists: `dns.<type>`, `reverseDns` (`""` is no name; always `null` for `self`), `domainHasWebsite`, and `present` in `mtaSts`, `tlsRpt`, and `bimi`. `dkim.failedCount` counts selectors not checked.
+`null` means a DNS lookup failed, not that nothing exists: `domainHasWebsite`, and `present` in `mtaSts`, `tlsRpt`, and `bimi`. `dkim.failedCount` counts selectors not checked.
 
 Each platform is `{ found, label, profileUrl, data }`. If the lookup itself failed, `found` is false and it also has `timedOut: true` or `error`. Do not read that as not found.
+
+## /api/scan
+
+`target` (public domain name, public IP address, or `self`), required. 5 per minute.
+
+Returns `{ kind, target, verified, score, grade, verdict, findings, exposure, intel?, network?, web?, dns?, rdap?, certs? }`. For an IP address, includes `network` (geo, ASN, reverse DNS) and `exposure` (Shodan InternetDB for IPv4). For a domain, includes `exposure`, `web` (HTTP redirect, security headers, `security.txt`), `dns` (DNSSEC, CAA, SPF, DMARC, MTA-STS, TLS-RPT), `rdap`, and `certs` (`crt.sh`). When optional threat-intelligence keys are configured on the server, `intel` includes cached results from VirusTotal, AbuseIPDB, GreyNoise, and urlscan.io.
+
+400 for an invalid or private/reserved target (including DNS rebinding).
 
 ## /api/leak
 

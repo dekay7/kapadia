@@ -24,7 +24,7 @@ test('suggestions always start with what was typed', () => {
 });
 
 test('completion offers the right words', () => {
-  assert.deepEqual(complete('s').sort(), ['speed', 'subnet']);
+  assert.deepEqual(complete('s').sort(), ['scan', 'speed', 'subnet']);
   assert.deepEqual(complete('man '), manuals.map(m => `man ${m}`));
   assert.deepEqual(complete('cd man/'), manuals.map(m => `cd man/${m}`));
   assert.deepEqual(complete('ma'), ['man']); // not "man dns" before the space

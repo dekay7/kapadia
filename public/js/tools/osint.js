@@ -1,37 +1,12 @@
 import { $, api, el, kv, link, onArg, onRun, sec, tag } from '../lib.js';
 
-const DNS_TYPES = ['A', 'AAAA', 'MX', 'NS', 'CNAME', 'TXT', 'SOA'];
-
-const isIPv4 = text => /^\d{1,3}(\.\d{1,3}){3}$/.test(text) && text.split('.').every(n => n <= 255);
-
-/** The hostname in a URL or "host/path", without IPv6 brackets. null if there is none. */
-function hostname(text) {
-  try {
-    return new URL(text.includes('://') ? text : `http://${text}`).hostname.replace(/^\[|\]$/g, '') || null;
-  } catch {
-    return null;
-  }
-}
-
 /** What to look up: { mode, target }. mode "auto" works it out from the input. */
 export function detect(input, mode = 'auto') {
-  let text = input.trim().replace(/^mailto:/i, '');
-  // A URL, or a host followed by a path. Anything else with a slash is left alone.
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text) || /^[^/@\s]+\.[^/@\s]+\//.test(text)) text = hostname(text) ?? text;
-
+  let text = String(input ?? '').trim().replace(/^mailto:/i, '');
   if (mode === 'auto') {
-    if (text.indexOf('@') > 0) mode = 'email';
-    else if (isIPv4(text) || text.split(':').length > 2) mode = 'ip';
-    else mode = text.includes('.') ? 'domain' : 'username';
+    mode = text.indexOf('@') > 0 ? 'email' : 'username';
   }
-
   if (mode === 'username') text = text.replace(/^@/, '');
-  if (mode === 'ip') text = text.replace(/^\[|\]$/g, '');
-  if (mode === 'domain') {
-    // URL parsing also handles ports, capitals and international names.
-    text = text.replace(/^@/, '');
-    text = (hostname(text) ?? text).replace(/\.$/, '');
-  }
   return { mode, target: text };
 }
 
@@ -45,110 +20,12 @@ export function sortPlatforms(platforms) {
   };
 }
 
-const day = date => date?.slice(0, 10);
 const note = (text, cls = 'dim') => el('p', cls, text);
-const records = list => kv(list.map(r => [`ttl ${r.ttl}`, r.data]));
 const spoofing = spoofable => [
   'spoofing',
   el('span', '', tag(spoofable ? 'WARN' : 'OK', spoofable ? 'warn' : 'ok'), spoofable ? ' spoofable' : ' protected'),
   spoofable ? 'warn' : 'ok',
 ];
-const couldNot = (timedOut, what) => note(`could not check: ${what} ${timedOut ? 'timed out' : 'returned nothing'}`, 'warn');
-const late = (timedOut, what) => (timedOut ? note(`${what} timed out, this may be incomplete`, 'warn') : null);
-
-// null means the lookup failed. "my ip" never asks for a name.
-function reverseRow(name, own) {
-  if (name) return ['reverse dns', name];
-  if (own) return ['reverse dns', 'not looked up', 'dim'];
-  return name === null ? ['reverse dns', 'could not check', 'warn'] : ['reverse dns', 'none returned', 'dim'];
-}
-
-function showIP(data, own) {
-  const g = data.geo;
-  const network = sec('network', kv([
-    ['ip', data.ip],
-    ['type', data.classification || 'public', data.classification === 'cgnat' ? 'warn' : ''],
-    reverseRow(data.reverseDns, own),
-  ]));
-  if (!g) return [network, sec('location', couldNot(data.geoTimedOut, 'geolocation'))];
-
-  const { latitude: lat, longitude: lon } = g;
-  let map = null;
-  if (lat != null && lon != null) {
-    const [y, x] = [lat, lon].map(encodeURIComponent);
-    map = link(`https://www.openstreetmap.org/?mlat=${y}&mlon=${x}#map=12/${y}/${x}`, `${lat}, ${lon}`);
-  }
-  return [
-    network,
-    sec('location', late(data.geoTimedOut, 'geolocation'), kv([
-      ['place', [g.city, g.region, g.country].filter(Boolean).join(', ')],
-      ['country code', g.countryCode],
-      ['postal code', g.postal],
-      ['timezone', g.timezone],
-      ['utc offset', g.utcOffset],
-      ['coordinates', map],
-    ])),
-    [g.org, g.asn, g.languages, g.currency].some(Boolean) ? sec('network provider', kv([
-      ['organisation', g.org],
-      ['network id (asn)', g.asn],
-      ['languages', g.languages],
-      ['currency', g.currency],
-    ])) : null,
-  ];
-}
-
-function showDomain(data) {
-  const r = data.rdap;
-  const types = DNS_TYPES.filter(type => data.dns?.[type]?.length);
-  const failed = DNS_TYPES.filter(type => data.dns?.[type] === null);
-  const subs = data.subdomains ?? [];
-  // With no records at all there is nothing to base a spoofing verdict on.
-  const empty = !types.length && !data.spf && !data.dmarc;
-  const policy = (record, status, weak) => (record
-    ? [status || 'present', weak.some(w => status?.includes(w)) ? 'warn' : 'ok']
-    : ['not set', 'warn']);
-
-  let certificates;
-  if (subs.length) {
-    // The server returns at most 40 names.
-    const count = `${subs.length >= 40 ? 'first 40' : subs.length} subdomains`;
-    certificates = [
-      note(data.certCount ? `${count} from ${data.certCount} certificates` : count),
-      kv(subs.map(s => [day(s.notBefore) || 'no date', s.name])),
-    ];
-  } else if (data.subdomainsTimedOut) {
-    certificates = [note('could not check', 'warn')];
-  } else if (data.certCount) {
-    certificates = [note(`no subdomains in ${data.certCount} certificates`)];
-  } else {
-    certificates = [note('could not check or none logged: crt.sh returned nothing', 'warn')];
-  }
-
-  return [
-    sec('registration', r ? late(data.rdapTimedOut, 'rdap') : couldNot(data.rdapTimedOut, 'rdap'), r ? kv([
-      ['registrar', r.registrar],
-      ['registrant', r.registrant],
-      ['registered', day(r.events?.registration)],
-      ['expires', day(r.events?.expiration)],
-      ['last changed', day(r.events?.['last changed'])],
-      ['status', r.status?.join(', ')],
-      ['nameservers', r.nameservers?.filter(Boolean).join(', ')],
-    ]) : null),
-    sec('dns', ...(types.length || failed.length
-      ? DNS_TYPES.filter(type => types.includes(type) || failed.includes(type)).map(type => el('div', '',
-        el('h3', '', type.toLowerCase()),
-        failed.includes(type) ? note('could not check', 'warn') : records(data.dns[type])))
-      : [note('no records found', 'warn')])),
-    sec('email security', empty ? note(failed.length ? 'could not check' : 'no records to judge', 'warn') : kv([
-      spoofing(data.isSpoofable),
-      ['spf', ...policy(data.spf, data.spfStatus, ['+all', '?all'])],
-      ['dmarc', ...policy(data.dmarc, data.dmarcStatus, ['none'])],
-      ['spf record', data.spf],
-      ['dmarc record', data.dmarc],
-    ])),
-    sec('subdomains (from certificates)', late(data.subdomainsTimedOut, 'crt.sh'), ...certificates),
-  ];
-}
 
 function platformRows(data) {
   return Object.entries(data ?? {}).map(([key, value]) => {
@@ -254,33 +131,24 @@ function showEmail(data) {
   ];
 }
 
-const SHOW = { ip: showIP, domain: showDomain, username: showUsername, email: showEmail };
+const SHOW = { username: showUsername, email: showEmail };
 
 if (typeof document !== 'undefined') {
   const form = $('form');
   const input = $('target');
-  let self = false; // set only while the "my ip" button submits
 
   onRun(form, async () => {
-    const own = self;
-    const { mode, target } = own ? { mode: 'ip', target: 'self' } : detect(input.value, form.elements.mode.value);
-    if (!target) throw new Error('enter an ip, domain, username, or email');
+    const { mode, target } = detect(input.value, form.elements.mode.value);
+    if (!target) throw new Error('enter a username or email address');
     const json = await api('/api/osint', { mode, target });
     return [
       kv([
-        ['looked up as', own ? 'ip (yours)' : mode],
-        ['target', own ? json.data.ip : target],
+        ['looked up as', mode],
+        ['target', target],
         ['checked at', new Date(json.timestamp).toLocaleTimeString()],
       ]),
-      ...SHOW[mode](json.data, own),
+      ...SHOW[mode](json.data),
     ];
-  });
-
-  $('self').addEventListener('click', () => {
-    input.value = '';
-    self = true;
-    form.requestSubmit();
-    self = false;
   });
 
   onArg(arg => {

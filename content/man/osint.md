@@ -1,23 +1,13 @@
 ---
 title: OSINT lookup
-desc: look up an ip, domain, username, or email
+desc: look up a username or email address
 order: 12
 ---
-Looks up public information. With **auto** the input decides the type. Pick one yourself if the guess is wrong. 5 lookups per minute.
+Looks up public information for people and email addresses. With **auto**, an address with `@` is checked as an email and anything else as a username. 5 lookups per minute.
+
+For IP addresses and domain names, use [scan](/scan/).
 
 A check that fails or times out is reported as such. It does not mean nothing exists.
-
-## IP address
-
-Location, network owner, ASN, and reverse DNS name. The first three come from `ipwho.is`, or `ipapi.co` if that fails. The reverse DNS name comes from Cloudflare DNS. The location of an address is an estimate.
-
-**my ip** uses what Cloudflare already knows about your connection. No other service is asked, and no reverse DNS name is looked up.
-
-## Domain
-
-Registration details from `rdap.org`, DNS records from Cloudflare DNS, and names found in certificate transparency logs from `crt.sh` (first 40). Not every registry offers RDAP, and `crt.sh` is often slow.
-
-"spoofable" means the domain has no DMARC policy of `quarantine` or `reject`, or its SPF record contains `+all`. Only `_dmarc.` under the name you gave is read, so a subdomain covered by its parent's policy shows as spoofable.
 
 ## Username
 
