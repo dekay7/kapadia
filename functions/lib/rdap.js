@@ -1,5 +1,5 @@
 // Direct RDAP lookups using official TLD registries and IANA's bootstrap file,
-// falling back to rdap.org only when needed.
+// falling back to rdap.org and Cloudflare's registrar RDAP when needed.
 
 const DIRECT = {
   com: 'https://rdap.verisign.com/com/v1/',
@@ -45,17 +45,20 @@ async function ianaBase(tld, headers) {
 }
 
 /**
- * Fetch RDAP JSON for a domain, preferring the official TLD registry directly
- * (rdap.org often rate-limits Cloudflare Worker egress IPs).
+ * Fetch and parse RDAP JSON for a domain inside its own timeout, so slower
+ * sibling requests (like crt.sh) cannot cause AbortSignal.timeout to kill an
+ * unread response stream.
  */
-export async function fetchRdap(domain, headers = {}, timeoutMs = 5000) {
+export async function fetchRdapJson(domain, headers = {}, timeoutMs = 5000) {
   const tld = domain.toLowerCase().split('.').pop();
   const base = DIRECT[tld] || await ianaBase(tld, headers);
+  const enc = encodeURIComponent(domain);
   const urls = [];
-  if (base) urls.push(`${base}domain/${encodeURIComponent(domain)}`);
-  urls.push(`https://rdap.org/domain/${encodeURIComponent(domain)}`);
+  if (base) urls.push(`${base}domain/${enc}`);
+  urls.push(`https://rdap.org/domain/${enc}`);
+  urls.push(`https://rdap.cloudflare.com/rdap/v1/domain/${enc}`);
 
-  let lastRes = null;
+  let lastStatus = 0;
   let lastErr = null;
   for (const url of urls) {
     try {
@@ -63,12 +66,16 @@ export async function fetchRdap(domain, headers = {}, timeoutMs = 5000) {
         headers: { ...headers, Accept: 'application/rdap+json, application/json' },
         signal: AbortSignal.timeout(timeoutMs),
       });
-      if (res.ok || res.status === 404) return res;
-      lastRes = res;
+      if (res.ok) return { ok: true, status: res.status, data: await res.json() };
+      lastStatus = res.status;
+      // 404 from the authoritative TLD registry means the domain is not registered.
+      if (res.status === 404 && base && url.startsWith(base)) {
+        return { ok: false, status: 404, data: null };
+      }
     } catch (err) {
       lastErr = err;
     }
   }
-  if (lastRes) return lastRes;
+  if (lastStatus) return { ok: false, status: lastStatus, data: null };
   throw lastErr || new Error('RDAP lookup failed');
 }

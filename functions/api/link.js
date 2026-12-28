@@ -20,7 +20,7 @@ import { ssrfCheck, validateUrl } from '../lib/safe-fetch.js';
 import { decodeEntities, parseTags } from '../lib/html.js';
 import { cors, corsOptions } from '../lib/cors.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
-import { fetchRdap } from '../lib/rdap.js';
+import { fetchRdapJson } from '../lib/rdap.js';
 
 const RDAP_BASE  = 'https://rdap.org/domain/';
 
@@ -337,9 +337,9 @@ async function followRedirects(startUrl) {
 
 async function rdapLookup(domain) {
   try {
-    const res = await fetchRdap(domain, { 'User-Agent': SERVICE_UA }, RDAP_TIMEOUT_MS);
-    if (!res.ok) return { error: 'not_found' };
-    const data = await res.json();
+    const res = await fetchRdapJson(domain, { 'User-Agent': SERVICE_UA }, RDAP_TIMEOUT_MS);
+    if (!res.ok || !res.data) return { error: 'not_found' };
+    const data = res.data;
 
     const events    = Array.isArray(data.events) ? data.events : [];
     const findEvent = a => events.find(e => e.eventAction === a)?.eventDate || null;

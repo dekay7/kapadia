@@ -14,7 +14,7 @@ import { parseIPv4, parseIPv6, isPrivateIPv4, isPrivateIPv6 } from '../lib/ip.js
 import { dohLookup, txtValue } from '../lib/doh.js';
 import { cors, corsOptions } from '../lib/cors.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
-import { fetchRdap } from '../lib/rdap.js';
+import { fetchRdapJson } from '../lib/rdap.js';
 
 const DEFAULT_HEADERS = { 'User-Agent': 'kapadia.org-osint/1.0 (https://kapadia.org/tools/osint/)' };
 
@@ -383,14 +383,18 @@ async function checkDomain(domain) {
       })
     ),
 
-    // RDAP (WHOIS replacement, direct to official registry with rdap.org fallback)
-    fetchRdap(domain, DEFAULT_HEADERS, RDAP_TIMEOUT_MS),
+    // RDAP (WHOIS replacement, direct to official registry with fallbacks)
+    fetchRdapJson(domain, DEFAULT_HEADERS, RDAP_TIMEOUT_MS),
 
-    // Certificate transparency (subdomains via crt.sh)
-    fetch(
-      `https://crt.sh/?q=%.${encodeURIComponent(domain)}&output=json`,
-      { headers: { ...DEFAULT_HEADERS, Accept: 'application/json' }, signal: AbortSignal.timeout(CERT_TIMEOUT_MS) }
-    ),
+    // Certificate transparency (subdomains via crt.sh) — parse JSON inside timeout
+    (async () => {
+      const res = await fetch(
+        `https://crt.sh/?q=%.${encodeURIComponent(domain)}&output=json`,
+        { headers: { ...DEFAULT_HEADERS, Accept: 'application/json' }, signal: AbortSignal.timeout(CERT_TIMEOUT_MS) }
+      );
+      if (!res.ok) return null;
+      return res.json();
+    })(),
 
     // DMARC record (specifically)
     dohQuery(`_dmarc.${domain}`, 'TXT', true),
@@ -421,9 +425,9 @@ async function checkDomain(domain) {
 
   // ── RDAP
   let rdap = null;
-  if (rdapResult.status === 'fulfilled' && rdapResult.value.ok) {
+  if (rdapResult.status === 'fulfilled' && rdapResult.value.ok && rdapResult.value.data) {
     try {
-      const raw = await rdapResult.value.json();
+      const raw = rdapResult.value.data;
 
       const registrar = raw.entities
         ?.find(e => e.roles?.includes('registrar'))
@@ -459,9 +463,9 @@ async function checkDomain(domain) {
   let subdomains = [];
   let certCount  = 0;
   const subdomainsTimedOut = certsResult.status === 'rejected' && isTimedOut(certsResult.reason);
-  if (certsResult.status === 'fulfilled' && certsResult.value.ok) {
+  if (certsResult.status === 'fulfilled' && Array.isArray(certsResult.value)) {
     try {
-      const certs = await certsResult.value.json();
+      const certs = certsResult.value;
       certCount   = certs.length;
 
       const seen = new Set();
@@ -579,6 +583,18 @@ export async function checkUsername(username) {
       apiUrl:     `https://hub.docker.com/v2/users/${encodeURIComponent(username)}/`,
       profileUrl: `https://hub.docker.com/u/${username}`,
       fallbackUrl: `https://hub.docker.com/u/${encodeURIComponent(username)}`,
+      async fallback() {
+        const repoRes = await fetch(
+          `https://registry.hub.docker.com/v2/repositories/${encodeURIComponent(username)}/?page_size=1`,
+          { headers: DEFAULT_HEADERS, signal: AbortSignal.timeout(PLATFORM_TIMEOUT_MS) }
+        );
+        if (repoRes.status === 200) {
+          const j = await repoRes.json().catch(() => null);
+          return { found: true, data: j?.count != null ? { repositories: j.count } : { note: 'profile exists' } };
+        }
+        if (repoRes.status === 400 || repoRes.status === 404) return { found: false };
+        return null;
+      },
       parse(j) {
         return {
           found: true,
@@ -613,15 +629,21 @@ export async function checkUsername(username) {
       const res = await fetch(p.apiUrl, { headers: DEFAULT_HEADERS, signal: AbortSignal.timeout(PLATFORM_TIMEOUT_MS) });
       // Only a 404 means "no such account". Anything else is a failed lookup.
       if (res.status === 404) return { found: false };
-      if ((res.status === 403 || res.status === 429) && p.fallbackUrl) {
-        const fb = await fetch(p.fallbackUrl, {
-          method: 'HEAD',
-          headers: DEFAULT_HEADERS,
-          redirect: 'manual',
-          signal: AbortSignal.timeout(PLATFORM_TIMEOUT_MS),
-        });
-        if (fb.status === 404) return { found: false };
-        if (fb.status === 200) return { found: true, data: { note: 'profile exists (api rate-limited)' } };
+      if ((res.status === 403 || res.status === 429) && (p.fallback || p.fallbackUrl)) {
+        if (p.fallback) {
+          const alt = await p.fallback();
+          if (alt) return alt;
+        }
+        if (p.fallbackUrl) {
+          const fb = await fetch(p.fallbackUrl, {
+            method: 'HEAD',
+            headers: DEFAULT_HEADERS,
+            redirect: 'manual',
+            signal: AbortSignal.timeout(PLATFORM_TIMEOUT_MS),
+          });
+          if (fb.status === 404) return { found: false };
+          if (fb.status === 200) return { found: true, data: { note: 'profile exists (api rate-limited)' } };
+        }
       }
       if (!res.ok) return { found: false, error: `HTTP ${res.status}` };
       return p.parse(await res.json());
