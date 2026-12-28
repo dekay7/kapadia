@@ -6,7 +6,7 @@ Small security and network tools that run in your browser or at Cloudflare's edg
 
 ## Tools
 
-Speed test, link inspector, email header analyzer, Command Quarantine, supply chain auditor, DNS lookup, encoder, EXIF inspector, hash generator, JWT decoder, browser fingerprint, OSINT lookup and subnet calculator. Each has a manual at `/docs/<name>/`. The JSON API is described at `/docs/api/`.
+Speed test, link inspector, email header analyzer, Command Quarantine, supply chain auditor, DNS lookup, encoder, EXIF inspector, hash generator, JWT decoder, browser fingerprint, OSINT lookup and subnet calculator. Each has a manual at `/man/<name>/`. The JSON API is described at `/man/api/`.
 
 ## Structure
 

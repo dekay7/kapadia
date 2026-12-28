@@ -25,21 +25,21 @@ test('completion offers the right words', () => {
 
 test('every tool and manual is reachable', () => {
   for (const name of tools) {
-    assert.deepEqual(parse(name), { go: `/tools/${name}/` });
-    assert.deepEqual(parse(`cd ${name}`), { go: `/tools/${name}/` });
+    assert.deepEqual(parse(name), { go: `/${name}/` });
+    assert.deepEqual(parse(`cd ${name}`), { go: `/${name}/` });
   }
-  for (const name of manuals) assert.deepEqual(parse(`man ${name}`), { go: `/docs/${name}/` });
+  for (const name of manuals) assert.deepEqual(parse(`man ${name}`), { go: `/man/${name}/` });
 });
 
 test('input is passed to the tool in the fragment', () => {
-  assert.deepEqual(parse('dns example.com'), { go: '/tools/dns/#example.com' });
+  assert.deepEqual(parse('dns example.com'), { go: '/dns/#example.com' });
   const url = 'https://a.example/?q=1#x';
-  assert.deepEqual(parse(`link ${url}`), { go: `/tools/link/#${encodeURIComponent(url)}` });
+  assert.deepEqual(parse(`link ${url}`), { go: `/link/#${encodeURIComponent(url)}` });
 });
 
 test('v1 paths still work', () => {
   for (const line of ['cd tools/dns', 'tools/dns', '/tools/dns/', '~/tools/dns', 'cd ~/tools/dns']) {
-    assert.deepEqual(parse(line), { go: '/tools/dns/' }, line);
+    assert.deepEqual(parse(line), { go: '/dns/' }, line);
   }
 });
 

@@ -32,7 +32,7 @@ export function parse(line) {
   const name = clean(word);
 
   if (!word) return {};
-  if (tools.includes(name)) return { go: `/tools/${name}/${arg ? '#' + encodeURIComponent(arg) : ''}` };
+  if (tools.includes(name)) return { go: `/${name}/${arg ? '#' + encodeURIComponent(arg) : ''}` };
   if (name === 'help') return { print: usage };
   if (name === 'clear') return { clear: true };
   if (name === 'privacy') return { go: '/privacy/' };
@@ -40,13 +40,13 @@ export function parse(line) {
   if (name === 'cd') {
     const to = clean(arg);
     if (['', '~', '..', 'tools'].includes(to)) return { go: '/' };
-    if (tools.includes(to)) return { go: `/tools/${to}/` };
+    if (tools.includes(to)) return { go: `/${to}/` };
     return { print: [`cd: no such directory: ${arg}`] };
   }
   if (name === 'man' || name === 'docs') {
     const page = clean(arg);
-    if (!page) return { go: '/docs/' };
-    if (manuals.includes(page)) return { go: `/docs/${page}/` };
+    if (!page) return { go: '/man/' };
+    if (manuals.includes(page)) return { go: `/man/${page}/` };
     return { print: [`man: no manual for ${arg}`] };
   }
   return { print: [`${word}: command not found. try help`] };
@@ -187,8 +187,8 @@ function start(form) {
 }
 
 if (typeof document !== 'undefined') {
-  // v1 links such as /docs/#tool-dns opened the manual itself.
-  const id = location.pathname === '/docs/' ? location.hash.slice(1) : '';
+  // v1 links such as /docs/#tool-dns redirect to /man/#tool-dns and open the manual itself.
+  const id = location.pathname === '/man/' ? location.hash.slice(1) : '';
   const target = id ? document.getElementById(id) : null;
   const old = target?.closest('.ls') ? target.querySelector('a') : null;
   if (old) location.replace(old.href);

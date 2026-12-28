@@ -21,7 +21,7 @@ function everyPage(check) {
 
 test('every tool has a generated page', () => {
   assert.ok(tools.length);
-  for (const name of tools) assert.ok(existsSync(join(root, 'tools', name, 'index.html')), name);
+  for (const name of tools) assert.ok(existsSync(join(root, name, 'index.html')), name);
 });
 
 test('exactly one h1', () => {
@@ -67,9 +67,9 @@ test('every form control has a label', () => {
 
 test('tool pages say they need javascript and link their manual', () => {
   for (const name of tools) {
-    const html = readFileSync(join(root, 'tools', name, 'index.html'), 'utf8');
+    const html = readFileSync(join(root, name, 'index.html'), 'utf8');
     assert.match(html, /<noscript>[\s\S]*needs javascript[\s\S]*<\/noscript>/, name);
-    assert.ok(html.includes(`href="/docs/${name}/"`), `${name}: no man link`);
+    assert.ok(html.includes(`href="/man/${name}/"`), `${name}: no man link`);
   }
 });
 

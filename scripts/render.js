@@ -1,7 +1,7 @@
 // Builds every HTML page from one template. Run with: npm run render
-//   src/tools/<name>.html   -> /tools/<name>/
+//   src/tools/<name>.html   -> /<name>/
 //   src/pages/<name>.html   -> /<name>/   (404 -> /404.html)
-//   content/man/<name>.md   -> /docs/<name>/
+//   content/man/<name>.md   -> /man/<name>/
 // Also writes public/js/commands.js, the word list the prompt completes from.
 import { marked } from 'marked';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -31,7 +31,7 @@ function load(dir) {
 function prompt(path, focus) {
   const parts = path ? path.split('/').filter(Boolean) : [];
   const trail = parts[0] === 'man' && parts[1]
-    ? `/<a href="/docs/">man</a>/${esc(parts.slice(1).join('/'))}`
+    ? `/<a href="/man/">man</a>/${esc(parts.slice(1).join('/'))}`
     : esc(path);
   return `<form class="prompt" id="prompt"${focus ? ' data-focus' : ''}>
   <h1><a href="/" aria-label="home">kapadia.org</a>${trail}</h1><span aria-hidden="true"> $ </span>
@@ -86,9 +86,9 @@ const manuals = load('content/man');
 
 for (const t of tools) {
   if (!t.note) throw new Error(`src/tools/${t.name}.html: missing "note" (say where the data goes)`);
-  write(`tools/${t.name}/index.html`, page({
-    url: `/tools/${t.name}/`, path: `/${t.name}`, title: t.title, desc: t.desc,
-    body: `<p class="note"># ${t.note} <a href="/docs/${t.name}/">man ${t.name}</a></p>
+  write(`${t.name}/index.html`, page({
+    url: `/${t.name}/`, path: `/${t.name}`, title: t.title, desc: t.desc,
+    body: `<p class="note"># ${t.note} <a href="/man/${t.name}/">man ${t.name}</a></p>
 <noscript><p class="err">this tool needs javascript.</p></noscript>
 ${t.body}`,
     scripts: [
@@ -105,17 +105,17 @@ for (const m of manuals) {
       const raw = inner.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim();
       return `<div class="code">${block}<button type="button" class="copy-btn" data-copy="${esc(raw)}">copy</button></div>`;
     });
-  const open = tools.some(t => t.name === m.name) ? `<p class="note"><a href="/tools/${m.name}/">open ${m.name}</a></p>\n` : '';
-  write(`docs/${m.name}/index.html`, page({
-    url: `/docs/${m.name}/`, path: `/man/${m.name}`, title: `${m.title} manual`, desc: m.desc,
+  const open = tools.some(t => t.name === m.name) ? `<p class="note"><a href="/${m.name}/">open ${m.name}</a></p>\n` : '';
+  write(`man/${m.name}/index.html`, page({
+    url: `/man/${m.name}/`, path: `/man/${m.name}`, title: `${m.title} manual`, desc: m.desc,
     body: `${open}<article class="man">\n${html}</article>`,
   }));
 }
 
-// v1 linked to /docs/#tool-dns and so on. Those ids still land on the right row.
-write('docs/index.html', page({
-  url: '/docs/', path: '/man', title: 'Manuals', desc: 'Manuals for every tool, the JSON API and curl kapadia.org.',
-  body: ls(manuals.map(m => [`/docs/${m.name}/`, m.name, m.desc, m.was || `tool-${m.name}`])),
+// v1 linked to /docs/#tool-dns (which redirects to /man/#tool-dns). Those ids still land on the right row.
+write('man/index.html', page({
+  url: '/man/', path: '/man', title: 'Manuals', desc: 'Manuals for every tool, the JSON API and curl kapadia.org.',
+  body: ls(manuals.map(m => [`/man/${m.name}/`, m.name, m.desc, m.was || `tool-${m.name}`])),
 }));
 
 for (const p of pages) {
@@ -130,9 +130,9 @@ write('index.html', page({
   home: true, url: '/', title: 'kapadia.org', desc: 'Small security and network tools that run in your browser or at the edge.',
   // functions/_middleware.js fills #visitor in before the page is sent.
   body: `<dl class="kv" id="visitor" hidden></dl>\n<p class="cmd" aria-hidden="true"><span>kapadia.org</span> <i>$</i> ls</p>\n${ls([
-    ...tools.map(t => [`/tools/${t.name}/`, t.name, t.desc]),
-    ['/docs/curl/', 'curl', 'print your ip: curl kapadia.org'],
-    ['/docs/', 'man', 'guides and api reference'],
+    ...tools.map(t => [`/${t.name}/`, t.name, t.desc]),
+    ['/man/curl/', 'curl', 'print your ip: curl kapadia.org'],
+    ['/man/', 'man', 'guides and api reference'],
     ['/privacy/', 'privacy', 'what happens to your data'],
   ])}`,
 }));

@@ -1,5 +1,11 @@
 /tools / 302
 /tools/ / 302
+/tools/:name/ /:name/ 301
+/tools/:name /:name/ 301
+/docs /man/ 301
+/docs/ /man/ 301
+/docs/:name/ /man/:name/ 301
+/docs/:name /man/:name/ 301
 /about/* / 302
 /writes/* / 302
 /writes / 302

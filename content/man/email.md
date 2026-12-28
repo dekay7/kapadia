@@ -50,4 +50,4 @@ Lookalike domains such as `examp1e.com` are not detected. Read the From address 
 
 ## Privacy
 
-Parsing and scoring happen in your browser. Nothing is sent unless you press **run osint check**. That sends the originating IP address and the sender's domain to `/api/osint`, and may send the mail server's reverse DNS name to `/api/dns` to confirm it. Headers and body are not sent. See [the OSINT manual](/docs/osint/) for who is asked.
+Parsing and scoring happen in your browser. Nothing is sent unless you press **run osint check**. That sends the originating IP address and the sender's domain to `/api/osint`, and may send the mail server's reverse DNS name to `/api/dns` to confirm it. Headers and body are not sent. See [the OSINT manual](/man/osint/) for who is asked.
