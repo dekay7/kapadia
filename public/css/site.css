@@ -209,6 +209,22 @@ button:hover:not(:disabled), .button:hover { background: var(--accent); color: v
 .prompt-menu button:hover { background: none; color: var(--accent); }
 button:disabled { opacity: 0.5; cursor: progress; }
 
+.copy {
+  display: block; width: 100%; text-align: left;
+  padding: 0.6rem 2ch; background: var(--field); color: var(--fg);
+  border: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.copy:hover { background: var(--field); color: var(--fg); border-color: var(--accent); }
+.copy[data-copied]::after { content: '  ' attr(data-copied); color: var(--accent); }
+
+.code { position: relative; }
+.code pre { padding-right: 9ch; }
+.code .copy-btn {
+  position: absolute; top: 0.45rem; right: 1ch;
+  padding: 0.25rem 1ch; border: 0; color: var(--dim); background: var(--field);
+}
+.code .copy-btn:hover { background: var(--field); color: var(--accent); }
+
 .row { display: flex; gap: 1ch; }
 .row:not(:has(> input, > select)) { flex-wrap: wrap; }
 .row > input, .row > select { flex: 1; min-width: 0; }
@@ -270,4 +286,6 @@ button:disabled { opacity: 0.5; cursor: progress; }
   .prompt-menu button { padding-block: 0.6rem; }
   .ls a { padding-block: 0.4rem; min-height: 2.75rem; align-content: center; }
   .dock { padding-top: 0.6rem; border-top: 1px solid var(--line); }
+  .code pre { padding-right: 2ch; }
+  .code .copy-btn { position: static; margin-top: 0.35rem; border: 1px solid var(--line); }
 }

@@ -100,7 +100,11 @@ ${t.body}`,
 
 for (const m of manuals) {
   const html = marked.parse(m.body.replace(/^> \[!\w+\]\r?\n/gm, ''), { gfm: true })
-    .replace(/<table>/g, '<div class="scroll" tabindex="0"><table>').replace(/<\/table>/g, '</table></div>');
+    .replace(/<table>/g, '<div class="scroll" tabindex="0"><table>').replace(/<\/table>/g, '</table></div>')
+    .replace(/<pre><code([^>]*)>([\s\S]*?)<\/code><\/pre>/g, (block, attrs, inner) => {
+      const raw = inner.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim();
+      return `<div class="code">${block}<button type="button" class="copy-btn" data-copy="${esc(raw)}">copy</button></div>`;
+    });
   const open = tools.some(t => t.name === m.name) ? `<p class="note"><a href="/tools/${m.name}/">open ${m.name}</a></p>\n` : '';
   write(`docs/${m.name}/index.html`, page({
     url: `/docs/${m.name}/`, path: `/man/${m.name}`, title: `${m.title} manual`, desc: m.desc,

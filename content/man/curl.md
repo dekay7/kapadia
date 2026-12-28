@@ -18,6 +18,9 @@ The reply is your IP address as plain text. It works over HTTP and HTTPS. To cho
 
 ```bash
 curl -4 kapadia.org
+```
+
+```bash
 curl -6 kapadia.org
 ```
 

@@ -157,6 +157,23 @@ function start(form) {
     }
   });
 
+  // One-click copy for any [data-copy] button (curl commands, manual code blocks).
+  document.addEventListener('click', async e => {
+    const btn = e.target.closest('button[data-copy]');
+    if (!btn) return;
+    let ok = true;
+    try { await navigator.clipboard.writeText(btn.dataset.copy); } catch { ok = false; }
+    clearTimeout(btn._t);
+    if (btn.classList.contains('copy-btn')) {
+      btn._label ??= btn.textContent;
+      btn.textContent = ok ? 'copied' : 'copy failed';
+      btn._t = setTimeout(() => { btn.textContent = btn._label; }, 1500);
+    } else {
+      btn.setAttribute('data-copied', ok ? 'copied' : 'copy failed');
+      btn._t = setTimeout(() => btn.removeAttribute('data-copied'), 1500);
+    }
+  });
+
   // Clicking anywhere in empty background space focuses the prompt, like a terminal.
   document.addEventListener('click', e => {
     if (e.defaultPrevented || getSelection()?.toString()) return;
