@@ -56,11 +56,24 @@ function page({ url, path, title, desc, body, scripts = [], home = false, noinde
 <title>${esc(home ? 'kapadia.org' : `${title} - kapadia.org`)}</title>
 <meta name="description" content="${esc(desc)}">
 ${noindex ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${SITE}${url}">`}
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="kapadia.org">
+<meta property="og:url" content="${SITE}${url}">
 <meta property="og:title" content="${esc(home ? 'kapadia.org' : title)}">
 <meta property="og:description" content="${esc(desc)}">
+<meta property="og:image" content="${SITE}/assets/og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="kapadia.org — privacy-first security and network tools">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${esc(home ? 'kapadia.org' : title)}">
+<meta name="twitter:description" content="${esc(desc)}">
+<meta name="twitter:image" content="${SITE}/assets/og.png">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png">
 <link rel="alternate" type="text/markdown" href="/llms.txt">
 <link rel="preload" href="/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/site.css">
