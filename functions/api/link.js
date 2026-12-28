@@ -20,6 +20,7 @@ import { ssrfCheck, validateUrl } from '../lib/safe-fetch.js';
 import { decodeEntities, parseTags } from '../lib/html.js';
 import { cors, corsOptions } from '../lib/cors.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
+import { fetchRdap } from '../lib/rdap.js';
 
 const RDAP_BASE  = 'https://rdap.org/domain/';
 
@@ -336,10 +337,7 @@ async function followRedirects(startUrl) {
 
 async function rdapLookup(domain) {
   try {
-    const res = await fetch(`${RDAP_BASE}${encodeURIComponent(domain)}`, {
-      headers: { Accept: 'application/rdap+json', 'User-Agent': SERVICE_UA },
-      signal: AbortSignal.timeout(RDAP_TIMEOUT_MS),
-    });
+    const res = await fetchRdap(domain, { 'User-Agent': SERVICE_UA }, RDAP_TIMEOUT_MS);
     if (!res.ok) return { error: 'not_found' };
     const data = await res.json();
 

@@ -14,6 +14,7 @@ import { parseIPv4, parseIPv6, isPrivateIPv4, isPrivateIPv6 } from '../lib/ip.js
 import { dohLookup, txtValue } from '../lib/doh.js';
 import { cors, corsOptions } from '../lib/cors.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
+import { fetchRdap } from '../lib/rdap.js';
 
 const DEFAULT_HEADERS = { 'User-Agent': 'kapadia.org-osint/1.0 (https://kapadia.org/tools/osint/)' };
 
@@ -298,6 +299,41 @@ async function checkIP(ip, cfData = null) {
     }
   }
 
+  // Third fallback: GeoJS (works reliably from Cloudflare edge IPs)
+  if (!geo) {
+    try {
+      const res = await fetch(`https://get.geojs.io/v1/ip/geo/${encodeURIComponent(ip)}.json`, {
+        headers: DEFAULT_HEADERS,
+        signal: AbortSignal.timeout(GEO_TIMEOUT_MS),
+      });
+      if (res.ok) {
+        const raw = await res.json();
+        if (raw.country || raw.organization_name || raw.asn) {
+          geoTimedOut = false;
+          geo = {
+            ip:           raw.ip || ip,
+            city:         raw.city || null,
+            region:       raw.region || null,
+            regionCode:   null,
+            country:      raw.country || null,
+            countryCode:  raw.country_code || null,
+            postal:       null,
+            latitude:     raw.latitude != null ? Number(raw.latitude) : null,
+            longitude:    raw.longitude != null ? Number(raw.longitude) : null,
+            timezone:     raw.timezone || null,
+            utcOffset:    null,
+            org:          raw.organization_name || raw.organization || null,
+            asn:          raw.asn || null,
+            languages:    null,
+            currency:     null,
+          };
+        }
+      }
+    } catch (err) {
+      if (isTimedOut(err)) geoTimedOut = true;
+    }
+  }
+
   // Reverse DNS (PTR)
   let reverseDns = null; // null: could not check. '': there is no name
   if (ptrResult.status === 'fulfilled' && ptrResult.value) {
@@ -347,11 +383,8 @@ async function checkDomain(domain) {
       })
     ),
 
-    // RDAP (WHOIS replacement)
-    fetch(`https://rdap.org/domain/${encodeURIComponent(domain)}`, {
-      headers: { ...DEFAULT_HEADERS, Accept: 'application/rdap+json' },
-      signal: AbortSignal.timeout(RDAP_TIMEOUT_MS),
-    }),
+    // RDAP (WHOIS replacement, direct to official registry with rdap.org fallback)
+    fetchRdap(domain, DEFAULT_HEADERS, RDAP_TIMEOUT_MS),
 
     // Certificate transparency (subdomains via crt.sh)
     fetch(
@@ -482,6 +515,7 @@ export async function checkUsername(username) {
       label:      'GitHub',
       apiUrl:     `https://api.github.com/users/${encodeURIComponent(username)}`,
       profileUrl: `https://github.com/${username}`,
+      fallbackUrl: `https://github.com/${encodeURIComponent(username)}`,
       parse(j) {
         return {
           found: true,
@@ -544,6 +578,7 @@ export async function checkUsername(username) {
       label:      'Docker Hub',
       apiUrl:     `https://hub.docker.com/v2/users/${encodeURIComponent(username)}/`,
       profileUrl: `https://hub.docker.com/u/${username}`,
+      fallbackUrl: `https://hub.docker.com/u/${encodeURIComponent(username)}`,
       parse(j) {
         return {
           found: true,
@@ -578,6 +613,16 @@ export async function checkUsername(username) {
       const res = await fetch(p.apiUrl, { headers: DEFAULT_HEADERS, signal: AbortSignal.timeout(PLATFORM_TIMEOUT_MS) });
       // Only a 404 means "no such account". Anything else is a failed lookup.
       if (res.status === 404) return { found: false };
+      if ((res.status === 403 || res.status === 429) && p.fallbackUrl) {
+        const fb = await fetch(p.fallbackUrl, {
+          method: 'HEAD',
+          headers: DEFAULT_HEADERS,
+          redirect: 'manual',
+          signal: AbortSignal.timeout(PLATFORM_TIMEOUT_MS),
+        });
+        if (fb.status === 404) return { found: false };
+        if (fb.status === 200) return { found: true, data: { note: 'profile exists (api rate-limited)' } };
+      }
       if (!res.ok) return { found: false, error: `HTTP ${res.status}` };
       return p.parse(await res.json());
     })
