@@ -103,9 +103,10 @@ function write(file, text) {
 const ls = rows => `<ul class="ls">\n${rows.map(([href, name, desc, id]) =>
   `<li${id ? ` id="${id}"` : ''}><a href="${href}">${esc(name)}<span>${esc(desc)}</span></a></li>`).join('\n')}\n</ul>`;
 
-const noteBlock = (text, suffix = '') => {
+const noteBlock = (text, extraLine = '') => {
   const lines = text.trim().split(/(?<=\.)\s+/).filter(Boolean);
-  return `<div class="note">\n${lines.map((line, i) => `<p># ${line}${i === lines.length - 1 ? suffix : ''}</p>`).join('\n')}\n</div>`;
+  if (extraLine) lines.push(extraLine);
+  return `<div class="note">\n${lines.map(line => `<p># ${line}</p>`).join('\n')}\n</div>`;
 };
 
 const tools = load('src/tools');
@@ -116,7 +117,7 @@ for (const t of tools) {
   if (!t.note) throw new Error(`src/tools/${t.name}.html: missing "note" (say where the data goes)`);
   write(`${t.name}/index.html`, page({
     url: `/${t.name}/`, path: `/${t.name}`, title: t.title, desc: t.desc,
-    body: `${noteBlock(t.note, ` <a href="/man/${t.name}/">man ${t.name}</a>`)}
+    body: `${noteBlock(t.note, `<a href="/man/${t.name}/">man ${t.name}</a>`)}
 <noscript><p class="err">this tool needs javascript.</p></noscript>
 ${t.body}`,
     scripts: [
