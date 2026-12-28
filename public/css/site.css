@@ -230,8 +230,8 @@ button:disabled { opacity: 0.5; cursor: progress; }
   padding: 0.6rem 2ch; background: var(--field); color: var(--fg);
   border: 1px solid var(--line); overflow-wrap: anywhere;
 }
-.copy:hover { background: var(--field); color: var(--fg); border-color: var(--accent); }
-.copy[data-copied]::after { content: '  ' attr(data-copied); color: var(--accent); }
+.copy[data-copied]::after { content: '  ' attr(data-copied); color: var(--accent); font-weight: 700; }
+.copy[data-copied]:hover::after { color: var(--bg); }
 
 .code { position: relative; }
 .code pre { padding-right: 9ch; }
