@@ -4,6 +4,9 @@ package-lock.json
 # built by npm run render
 public/js/commands.js
 public/**/*.html
+public/**/*.md
+public/llms.txt
+public/llms-full.txt
 .env
 .env.*
 *.local

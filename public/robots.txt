@@ -1,2 +1,8 @@
 User-agent: *
 Allow: /
+
+# AI agent discovery
+# https://kapadia.org/llms.txt
+# https://kapadia.org/llms-full.txt
+# https://kapadia.org/openapi.json
+# https://kapadia.org/mcp

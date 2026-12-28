@@ -46,10 +46,38 @@ function isCliClient(ua) {
   );
 }
 
+/** Map a page URL to its pre-rendered Markdown file when a client asks for text/markdown. */
+function markdownPathFor(pathname) {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/' || clean === '/index.html' || clean === '/man' || clean === '/docs') return '/llms.txt';
+  if (clean === '/api') return '/man/api.md';
+  const man = clean.match(/^\/(?:man|docs)\/([a-z0-9-]+)$/);
+  if (man) return `/man/${man[1]}.md`;
+  const top = clean.match(/^\/([a-z0-9-]+)$/);
+  if (top) return `/man/${top[1]}.md`;
+  return null;
+}
+
 export async function onRequest(context) {
-  const { request, next } = context;
+  const { request, next, env } = context;
   const url = new URL(request.url);
   const ua = (request.headers.get('User-Agent') || '').toLowerCase();
+  const accept = (request.headers.get('Accept') || '').toLowerCase();
+
+  // Agents requesting text/markdown get pre-rendered Markdown instead of HTML.
+  if ((request.method === 'GET' || request.method === 'HEAD') && accept.includes('text/markdown') && env?.ASSETS) {
+    const mdPath = markdownPathFor(url.pathname);
+    if (mdPath) {
+      const mdRes = await env.ASSETS.fetch(new Request(new URL(mdPath, url), { method: request.method }));
+      if (mdRes.ok) {
+        const headers = new Headers(mdRes.headers);
+        headers.set('Content-Type', 'text/markdown; charset=utf-8');
+        headers.set('Vary', 'Accept');
+        headers.set('Access-Control-Allow-Origin', '*');
+        return new Response(mdRes.body, { status: mdRes.status, headers });
+      }
+    }
+  }
 
   const isCli = isCliClient(ua);
 
@@ -86,7 +114,12 @@ export async function onRequest(context) {
   }
 
   const response = await next();
-  if (!isRoot || !response.headers.get('Content-Type')?.includes('text/html')) return response;
+  if (!response.headers.get('Content-Type')?.includes('text/html')) return response;
+  if (!isRoot) {
+    const headers = new Headers(response.headers);
+    headers.append('Vary', 'Accept');
+    return new Response(response.body, { status: response.status, headers });
+  }
 
   const rows = visitorRows(request);
   const page = new HTMLRewriter().on('#visitor', {
@@ -99,6 +132,7 @@ export async function onRequest(context) {
   // The page now holds this visitor's address, so nothing may cache it.
   const headers = new Headers(page.headers);
   headers.set('Cache-Control', 'private, no-store');
+  headers.append('Vary', 'Accept');
   headers.delete('ETag');
   return new Response(page.body, { status: page.status, headers });
 }

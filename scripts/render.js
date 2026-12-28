@@ -60,6 +60,7 @@ ${noindex ? '<meta name="robots" content="noindex">' : `<link rel="canonical" hr
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="text/markdown" href="/llms.txt">
 <link rel="preload" href="/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/site.css">
 <script type="module" src="/js/shell.js"></script>
@@ -99,7 +100,9 @@ ${t.body}`,
 }
 
 for (const m of manuals) {
-  const html = marked.parse(m.body.replace(/^> \[!\w+\]\r?\n/gm, ''), { gfm: true })
+  const cleanMd = m.body.replace(/^> \[!\w+\]\r?\n/gm, '');
+  write(`man/${m.name}.md`, `# ${m.title}\n\n${cleanMd}\n`);
+  const html = marked.parse(cleanMd, { gfm: true })
     .replace(/<table>/g, '<div class="scroll" tabindex="0"><table>').replace(/<\/table>/g, '</table></div>')
     .replace(/<pre><code([^>]*)>([\s\S]*?)<\/code><\/pre>/g, (block, attrs, inner) => {
       const raw = inner.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim();
@@ -145,5 +148,49 @@ export const tools = ${JSON.stringify(tools.map(t => t.name))};
 export const pages = ${JSON.stringify(sitePages.map(p => p.name))};
 export const manuals = ${JSON.stringify(manuals.map(m => m.name))};
 `);
+
+const API_TOOLS = {
+  dns: 'GET /api/dns?domain=<host> | MCP: dns_lookup',
+  link: 'GET /api/link?url=<url> | MCP: inspect_link',
+  chain: 'GET /api/chain?url=<url> | MCP: audit_chain',
+  osint: 'GET /api/osint?mode=<ip|domain|username|email>&target=<value> | MCP: osint_lookup',
+  leak: 'GET /api/leak | MCP: connection_info',
+};
+
+const llmsTxt = `# kapadia.org
+
+> Privacy-first security and network tools by Darsh Kapadia. Most tools run in the browser; server-side lookups are available via JSON API and remote MCP. Nothing is logged by kapadia.org.
+
+## Quick agent access
+
+- Remote MCP server (Streamable HTTP, JSON-RPC 2.0, no auth): \`${SITE}/mcp\`
+- MCP discovery manifest: ${SITE}/.well-known/mcp.json
+- OpenAPI 3.1 schema: ${SITE}/openapi.json
+- Full documentation in one file: ${SITE}/llms-full.txt
+- Token-efficient Markdown: send \`Accept: text/markdown\` to any page or manual URL, or fetch \`/man/<name>.md\` directly.
+- Plain-text IP (CLI): \`curl ${SITE.replace('https://', '')}\`
+
+## JSON API & MCP tools
+
+| Endpoint | Params | Rate limit | MCP tool | Returns |
+| --- | --- | --- | --- | --- |
+| \`GET /api/info\` | none | none | \`my_ip\` | Caller IP, location, ASN, edge |
+| \`GET /api/dns\` | \`domain\` | 20/min | \`dns_lookup\` | A, AAAA, CNAME, MX, NS, TXT, SOA |
+| \`GET /api/link\` | \`url\` | 10/min | \`inspect_link\` | Redirects, safety grade, RDAP, headers |
+| \`GET /api/chain\` | \`url\` | 5/min | \`audit_chain\` | External scripts, SRI/npm hashes, risk |
+| \`GET /api/osint\` | \`mode\`, \`target\` | 5/min | \`osint_lookup\` | IP, domain, username, or email intel |
+| \`GET /api/leak\` | none | 30/min | \`connection_info\` | Caller IP, HTTP/TLS info, headers |
+
+## Tools
+
+${tools.map(t => `- [${t.name}](${SITE}/${t.name}/): ${t.desc}${API_TOOLS[t.name] ? ` (${API_TOOLS[t.name]})` : ' (browser-only)'}`).join('\n')}
+
+## Manuals (Markdown)
+
+${manuals.map(m => `- [${m.title}](${SITE}/man/${m.name}.md): ${m.desc}`).join('\n')}
+`;
+
+write('llms.txt', llmsTxt);
+write('llms-full.txt', `${llmsTxt}\n---\n\n${manuals.map(m => `# Manual: ${m.title}\n\n${m.body.replace(/^> \[!\w+\]\r?\n/gm, '')}`).join('\n\n---\n\n')}\n`);
 
 console.log(`rendered ${tools.length} tools, ${manuals.length} manuals, ${pages.length} pages`);
