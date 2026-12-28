@@ -71,6 +71,8 @@ Each resource has `src`, `sha256`, `sha256b64`, `sha512`, `sha512b64`, `sri_expe
 | username | `username`, `platforms` |
 | email | `email`, `localPart`, `domain`, `mx`, `mailProvider`, `hasMailRecords`, `domainHasWebsite`, `isFreeProvider`, `isDisposable`, `isSpoofable`, `spf`, `hasSPF`, `spfStatus`, `spfLookupCount`, `spfLookupWarning`, `dmarc`, `hasDMARC`, `dmarcStatus`, `dmarcParsed`, `dkim`, `mtaSts`, `tlsRpt`, `bimi` |
 
+`null` means a DNS lookup failed, not that nothing exists: `dns.<type>`, `reverseDns` (`""` is no name; always `null` for `self`), `domainHasWebsite`, and `present` in `mtaSts`, `tlsRpt` and `bimi`. `dkim.failedCount` counts selectors not checked.
+
 Each platform is `{ found, label, profileUrl, data }`. If the lookup itself failed, `found` is false and it also has `timedOut: true` or `error`. Do not read that as not found.
 
 ## /api/leak

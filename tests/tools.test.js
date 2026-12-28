@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import * as chain from '../public/js/tools/chain.js';
 import { analyze, extractDomain, parseAuthResults, parseHeaders } from '../public/js/tools/email.js';
-import { operations } from '../public/js/tools/encode.js';
+import { decodeHtml, operations } from '../public/js/tools/encode.js';
 import * as exif from '../public/js/tools/exif.js';
 import { decode, pretty, times } from '../public/js/tools/jwt.js';
 import * as link from '../public/js/tools/link.js';
@@ -46,6 +46,10 @@ test('encode: unicode round trips and bad input is named', () => {
   assert.equal(operations['b64-decode']('Pz8_Pg'), '???>'); // url-safe, no padding
   assert.equal(operations['hex-decode']('0x48, 0x69'), 'Hi');
   assert.equal(operations['html-decode']('&#38;lt; &#x110000; &constructor;'), '&lt; \ufffd &constructor;');
+  const named = { '&eacute;': 'é', '&rarr;': '→', '&middot;': '·', '&sect;': '§' };
+  const seen = [];
+  assert.equal(decodeHtml('<b>&eacute; &rarr; &middot; &sect; &unknown;</b>', e => { seen.push(e); return named[e] ?? e; }), '<b>é → · § &unknown;</b>');
+  assert.deepEqual(seen, ['&eacute;', '&rarr;', '&middot;', '&sect;', '&unknown;']);
   assert.throws(() => operations['b64-decode']('a'), /base64/);
   assert.throws(() => operations['hex-decode']('abc'), /odd/);
   assert.throws(() => operations['hex-decode']('zz'), /not hex/);

@@ -43,7 +43,7 @@ export function parse(line) {
     if (tools.includes(to)) return { go: `/tools/${to}/` };
     return { print: [`cd: no such directory: ${arg}`] };
   }
-  if (name === 'man') {
+  if (name === 'man' || name === 'docs') {
     const page = clean(arg);
     if (!page) return { go: '/docs/' };
     if (manuals.includes(page)) return { go: `/docs/${page}/` };
@@ -59,6 +59,7 @@ function start(form) {
   const log = document.getElementById('prompt-log');
   const history = [];
   let at = 0;
+  let draft = ''; // what was typed before stepping into history
   let cycle = null; // { list, i } while Tab steps through the matches
 
   function paint() {
@@ -96,9 +97,16 @@ function start(form) {
   function run(line) {
     if (line.trim()) history.push(line);
     at = history.length;
+    draft = '';
     cycle = null;
     const { go, print: lines, clear } = parse(line);
-    if (go) { set(''); location.href = go; return; }
+    if (go) {
+      set('');
+      // The same address twice is not a navigation, so tell the tool to run again.
+      if (go.includes('#') && new URL(go, location).href === location.href) dispatchEvent(new Event('hashchange'));
+      else location.href = go;
+      return;
+    }
     if (clear) log.textContent = '';
     if (lines) print([`$ ${line.trim()}`, ...lines]);
     set('');
@@ -128,9 +136,9 @@ function start(form) {
         if (!list.length || e.shiftKey) return; // nothing to complete: Tab moves focus as usual
         cycle = { list, i: 0 };
       } else {
-        const n = cycle.list.length;
-        if (n === 1) { cycle = null; paint(); return; }
-        cycle.i = (cycle.i + (e.shiftKey ? n - 1 : 1)) % n;
+        cycle.i += e.shiftKey ? -1 : 1;
+        // Past either end, Tab goes back to moving focus so nobody gets stuck here.
+        if (!cycle.list[cycle.i]) { cycle = null; paint(); return; }
       }
       e.preventDefault();
       set(cycle.list[cycle.i]);
@@ -139,9 +147,10 @@ function start(form) {
       set(input.value + rest.textContent);
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
+      if (at === history.length) draft = input.value;
       at = Math.min(history.length, Math.max(0, at + (e.key === 'ArrowUp' ? -1 : 1)));
       cycle = null;
-      set(history[at] ?? '');
+      set(history[at] ?? draft);
     } else if (e.key === 'Escape') {
       cycle = null;
       set('');
@@ -153,4 +162,11 @@ function start(form) {
   if (form.hasAttribute('data-focus') && !matchMedia('(pointer: coarse)').matches) input.focus({ preventScroll: true });
 }
 
-if (typeof document !== 'undefined') start(document.getElementById('prompt'));
+if (typeof document !== 'undefined') {
+  // v1 links such as /docs/#tool-dns opened the manual itself.
+  const id = location.pathname === '/docs/' ? location.hash.slice(1) : '';
+  const target = id ? document.getElementById(id) : null;
+  const old = target?.closest('.ls') ? target.querySelector('a') : null;
+  if (old) location.replace(old.href);
+  start(document.getElementById('prompt'));
+}

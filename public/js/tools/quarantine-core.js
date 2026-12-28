@@ -3,15 +3,27 @@ export const LIMITS = Object.freeze({ maxInputChars: 32768, maxTokens: 4096 });
 const SEVERITY_RANK = Object.freeze({ critical: 5, high: 4, medium: 3, low: 2, info: 1, none: 0 });
 const NETWORK = new Set(['curl', 'wget', 'fetch', 'nc', 'netcat']);
 const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh']);
-const VERSIONED = /^(python|perl|ruby)(\d+(\.\d+)*)?$/;
-// Per interpreter: option letters that give the program inline, and letters that take a value.
-const INTERPRETER_OPTIONS = Object.freeze({ sh: ['c', 'oO'], python: ['cm', 'WX'], perl: ['eE', 'IMm'], ruby: ['e', 'Ir'] });
-// Commands that run another command: short and long options that take a value.
-const WRAPPERS = Object.freeze({
-  sudo: ['CDghpRrtTUu', ['--user', '--group', '--host', '--prompt', '--chdir', '--chroot', '--role', '--type', '--other-user', '--close-from', '--command-timeout']],
-  doas: ['aCu', []],
-  env: ['uCS', ['--unset', '--chdir', '--split-string']],
+const VERSIONED = /^(python|perl|ruby|node(?:js)?)(\d+(\.\d+)*)?$/;
+// Per interpreter: [non-stdin option letters, inline-code option letters, valued option letters].
+const INTERPRETER_OPTIONS = Object.freeze({
+  sh: ['c', 'c', 'oO'],
+  python: ['cm', 'c', 'WX'],
+  perl: ['eE', 'eE', 'IMm'],
+  ruby: ['e', 'e', 'Ir'],
+  node: ['ep', 'ep', 'r'],
 });
+// Commands that run another command: [short valued options, long valued options, positional args before command].
+const WRAPPERS = Object.freeze({
+  sudo: ['CDghpRrtTUu', ['--user', '--group', '--host', '--prompt', '--chdir', '--chroot', '--role', '--type', '--other-user', '--close-from', '--command-timeout'], 0],
+  doas: ['aCu', [], 0],
+  env: ['uCS', ['--unset', '--chdir', '--split-string'], 0],
+  timeout: ['ks', ['--kill-after', '--signal'], 1],
+  nice: ['n', ['--adjustment'], 0],
+  nohup: ['', [], 0],
+  time: ['', [], 0],
+  xargs: ['EILnPsda', ['--eof', '--replace', '--max-lines', '--max-args', '--max-procs', '--max-chars', '--delimiter', '--arg-file'], 0],
+});
+const VERIFIERS = new Set(['sha256sum', 'sha512sum', 'sha1sum', 'shasum', 'md5sum', 'b2sum', 'cksum', 'gpg', 'gpg2', 'cosign']);
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const UPLOAD_OPTIONS = ['--upload-file', '-T', '--data', '--data-binary', '-d', '-F', '--form'];
 const TRANSFORMS = new Set(['base64', 'openssl', 'gzip', 'gunzip', 'xz', 'tar', 'unzip']);
@@ -52,7 +64,7 @@ export function tokenizeShell(source) {
       continue;
     }
     const pair = input.slice(index, index + 2);
-    if (['&&', '||', '|&', '>>', '<<', ';;'].includes(pair)) { pushOperator(pair); continue; }
+    if (['&&', '||', '|&', '>>', '<<', ';;', '<(', '>('].includes(pair)) { pushOperator(pair); continue; }
     if ('|;()<>&'.includes(character)) { pushOperator(character); continue; }
     if (!word) start = index;
     word += character;
@@ -86,7 +98,7 @@ function unwrap(words) {
   let name = nextName();
   while (Object.hasOwn(WRAPPERS, name)) {
     const wrapper = name;
-    const [short, long] = WRAPPERS[wrapper];
+    const [short, long, positional] = WRAPPERS[wrapper];
     wrappers.push(wrapper);
     index += 1;
     while (words[index]?.startsWith('-')) {
@@ -99,23 +111,56 @@ function unwrap(words) {
         continue;
       }
       for (let at = 1; at < option.length; at += 1) {
-        if ((wrapper !== 'env' && option[at] === 's') || (wrapper === 'sudo' && option[at] === 'i')) shell = true;
+        if ((wrapper === 'sudo' || wrapper === 'doas') && option[at] === 's') shell = true;
+        if (wrapper === 'sudo' && option[at] === 'i') shell = true;
         if (short.includes(option[at])) { if (at === option.length - 1) index += 1; break; }
       }
     }
+    if (positional && words[index] !== undefined) index += positional;
     name = nextName();
+  }
+  if (name === 'su') {
+    wrappers.push('su');
+    index += 1;
+    let inlineCmd = null;
+    while (index < words.length) {
+      const option = words[index];
+      index += 1;
+      if (option === '--') break;
+      if (option === '-') continue;
+      if (option.startsWith('--')) {
+        if (option === '--command' || option === '--session-command') inlineCmd = words[index++] ?? '';
+        else if (option.startsWith('--command=') || option.startsWith('--session-command=')) inlineCmd = option.slice(option.indexOf('=') + 1);
+        else if (['--group', '--supp-group', '--shell'].includes(option)) index += 1;
+        continue;
+      }
+      if (option.startsWith('-')) {
+        for (let at = 1; at < option.length; at += 1) {
+          if (option[at] === 'c') { inlineCmd = at === option.length - 1 ? (words[index++] ?? '') : option.slice(at + 1); break; }
+          if ('gGs'.includes(option[at])) { if (at === option.length - 1) index += 1; break; }
+        }
+      }
+    }
+    return { name: 'sh', args: inlineCmd === null ? [] : ['-c', inlineCmd], wrappers };
   }
   // "sudo -s" and "sudo -i" with no command start a shell.
   return { name: name || (shell ? 'sh' : ''), args: words.slice(index + 1), wrappers };
 }
 
-function isInterpreterName(name) { return SHELLS.has(name) || VERSIONED.test(name); }
+function interpreterFamily(name) {
+  if (SHELLS.has(name)) return 'sh';
+  const match = name.match(VERSIONED);
+  return match ? (match[1] === 'nodejs' ? 'node' : match[1]) : null;
+}
+
+function isInterpreterName(name) { return interpreterFamily(name) !== null; }
 
 /** True when an interpreter would run whatever arrives on standard input. */
 function readsStdin({ name, args }) {
-  if (!isInterpreterName(name)) return false;
-  const shell = SHELLS.has(name);
-  const [inline, valued] = INTERPRETER_OPTIONS[shell ? 'sh' : name.match(VERSIONED)[1]];
+  const family = interpreterFamily(name);
+  if (!family) return false;
+  const shell = family === 'sh';
+  const [nonStdin, , valued] = INTERPRETER_OPTIONS[family];
   const stdin = ['-', '/dev/stdin'];
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
@@ -125,11 +170,50 @@ function readsStdin({ name, args }) {
     if (!arg.startsWith('-') && !(shell && arg.startsWith('+'))) return false; // a script file
     for (let at = 1; at < arg.length; at += 1) {
       if (shell && arg[at] === 's') return true;
-      if (inline.includes(arg[at])) return false;
+      if (nonStdin.includes(arg[at])) return false;
       if (valued.includes(arg[at])) { if (at === arg.length - 1) index += 1; break; }
     }
   }
   return true;
+}
+
+/** First script filename passed to an interpreter or source/dot command, if any. */
+function scriptArgument({ name, args }) {
+  if (name === 'source' || name === '.') return args[0] || null;
+  const family = interpreterFamily(name);
+  if (!family) return null;
+  const shell = family === 'sh';
+  const [nonStdin, , valued] = INTERPRETER_OPTIONS[family];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === '--') return args[index + 1] || null;
+    if (arg === '-' || arg === '/dev/stdin') return null;
+    if (arg.startsWith('--')) { if (arg === '--rcfile' || arg === '--init-file') index += 1; continue; }
+    if (!arg.startsWith('-') && !(shell && arg.startsWith('+'))) return arg;
+    for (let at = 1; at < arg.length; at += 1) {
+      if (shell && arg[at] === 's') return null;
+      if (nonStdin.includes(arg[at])) return null;
+      if (valued.includes(arg[at])) { if (at === arg.length - 1) index += 1; break; }
+    }
+  }
+  return null;
+}
+
+function hasInlineOption({ name, args }) {
+  const family = interpreterFamily(name);
+  if (!family) return false;
+  const [, inline, valued] = INTERPRETER_OPTIONS[family];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === '--') return false;
+    if (arg.startsWith('--')) { if (arg === '--rcfile' || arg === '--init-file') index += 1; continue; }
+    if (!arg.startsWith('-')) return false;
+    for (let at = 1; at < arg.length; at += 1) {
+      if (inline.includes(arg[at])) return true;
+      if (valued.includes(arg[at])) { if (at === arg.length - 1) index += 1; break; }
+    }
+  }
+  return false;
 }
 
 /** rm, recursive and forced, aimed at the filesystem root or a home directory. */
@@ -166,11 +250,12 @@ export function parseShellStructure(tokens) {
   let operands = []; // words without redirect targets and file descriptor numbers
   let evidence = [];
   let redirects = [];
-  let redirected = false;
+  let procSubs = [];
+  let pendingRedirect = null;
   let pendingEdge = null;
   const finish = () => {
     if (!words.length) return;
-    const command = { words, evidence, redirects, start: evidence[0].start, end: evidence.at(-1).end };
+    const command = { words, evidence, redirects, procSubs, start: evidence[0].start, end: evidence.at(-1).end };
     command.tool = unwrap(operands);
     command.kind = commandKind(command);
     commands.push(command);
@@ -178,21 +263,44 @@ export function parseShellStructure(tokens) {
       edges.push({ from: `stage-${commands.length - 1}`, to: `stage-${commands.length}`, kind: pendingEdge });
       pendingEdge = null;
     }
-    words = []; operands = []; evidence = []; redirects = []; redirected = false;
+    words = []; operands = []; evidence = []; redirects = []; procSubs = []; pendingRedirect = null;
   };
-  for (const token of tokens) {
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
     if (token.type === 'word') {
-      words.push(unquote(token.value));
+      const value = unquote(token.value);
+      words.push(value);
       evidence.push(token);
-      if (!redirected) operands.push(unquote(token.value));
-      redirected = false;
+      if (pendingRedirect) {
+        pendingRedirect.target = value;
+        pendingRedirect = null;
+      } else {
+        operands.push(value);
+      }
+      continue;
+    }
+    if (token.value === '<(' || token.value === '>(') {
+      const inner = [];
+      let depth = 1;
+      let endToken = token;
+      while (index + 1 < tokens.length && depth > 0) {
+        index += 1;
+        endToken = tokens[index];
+        if (endToken.type === 'operator' && (endToken.value === '(' || endToken.value === '<(' || endToken.value === '>(')) depth += 1;
+        else if (endToken.type === 'operator' && endToken.value === ')') depth -= 1;
+        if (depth > 0) inner.push(endToken);
+      }
+      if (inner.length) procSubs.push(...parseShellStructure(inner).commands);
+      evidence.push(endToken);
+      pendingRedirect = null;
       continue;
     }
     if (['>', '>>', '<', '<<'].includes(token.value)) {
       const last = evidence.at(-1);
       if (last?.end === token.start && /^\d+$/.test(last.value)) operands.pop(); // the 2 in 2>file
-      redirects.push(token);
-      redirected = true;
+      const entry = { ...token, target: null };
+      redirects.push(entry);
+      pendingRedirect = entry;
       continue;
     }
     if (['|', '|&', ';', '&&', '||'].includes(token.value)) {
@@ -203,6 +311,56 @@ export function parseShellStructure(tokens) {
   finish();
   const stages = commands.map((command, index) => ({ id: `stage-${index + 1}`, kind: command.kind, label: command.words.slice(0, 2).join(' ') || 'unknown command', command: command.words[0] || '', evidence: { start: command.start, end: command.end } }));
   return { commands, stages, edges };
+}
+
+function normalizePath(path) {
+  return path ? path.replace(/^\.\//, '') : '';
+}
+
+function downloadedFiles(command) {
+  if (!isNetwork(command)) return [];
+  const files = [];
+  for (const redirect of command.redirects) {
+    if ((redirect.value === '>' || redirect.value === '>>') && redirect.target && redirect.target !== '-' && redirect.target !== '/dev/null') {
+      files.push(normalizePath(redirect.target));
+    }
+  }
+  const { name, args } = command.tool;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (name === 'curl') {
+      if ((arg === '-o' || arg === '--output') && args[i + 1] && args[i + 1] !== '-') { files.push(normalizePath(args[++i])); continue; }
+      if (arg.startsWith('--output=')) { const target = arg.slice(9); if (target && target !== '-') files.push(normalizePath(target)); continue; }
+      if (/^-o.+/.test(arg) && arg !== '-o-') files.push(normalizePath(arg.slice(2)));
+    } else if (name === 'wget') {
+      if ((arg === '-O' || arg === '--output-document') && args[i + 1] && args[i + 1] !== '-') { files.push(normalizePath(args[++i])); continue; }
+      if (arg.startsWith('--output-document=')) { const target = arg.slice(18); if (target && target !== '-') files.push(normalizePath(target)); continue; }
+      if (/^-O.+/.test(arg) && arg !== '-O-') files.push(normalizePath(arg.slice(2)));
+    }
+  }
+  return files;
+}
+
+function extractSubstitutions(words) {
+  const subs = [];
+  for (const word of words) {
+    for (let i = 0; i < word.length; i += 1) {
+      if (word[i] === '$' && word[i + 1] === '(') {
+        let depth = 1;
+        let j = i + 2;
+        while (j < word.length && depth > 0) {
+          if (word[j] === '(') depth += 1;
+          else if (word[j] === ')') depth -= 1;
+          j += 1;
+        }
+        if (depth === 0) { subs.push(word.slice(i + 2, j - 1)); i = j - 1; }
+      } else if (word[i] === '`') {
+        const end = word.indexOf('`', i + 1);
+        if (end > i) { subs.push(word.slice(i + 1, end)); i = end; }
+      }
+    }
+  }
+  return subs;
 }
 
 function has(words, value) { return words.includes(value); }
@@ -228,27 +386,62 @@ export function analyzeCommand(source) {
 
   // Walk each whole pipeline, remembering what earlier stages could be feeding this one.
   const piped = new Set(structure.edges.filter((edge) => edge.kind === 'pipe').map((edge) => Number(edge.to.slice(6)) - 1));
-  const remoteSources = [];
+  const remoteSources = []; // { command, verified }
   const uploadSources = [];
   const executedDecoders = new Set();
+  const downloaded = new Map(); // normalized path -> { command, verified }
   let remote = null;
   let sensitive = null;
   let decoders = [];
   commands.forEach((command, index) => {
     if (!piped.has(index)) { remote = null; sensitive = null; decoders = []; }
     if (readsStdin(command.tool)) {
-      if (remote) remoteSources.push(remote);
+      if (remote) remoteSources.push({ command: remote, verified: false });
       for (const decoder of decoders) executedDecoders.add(decoder);
       decoders = [];
     }
+    const { name, args } = command.tool;
+    const consumesCode = isInterpreterName(name) || name === 'source' || name === '.' || name === 'eval';
+    if (consumesCode && command.procSubs.length) {
+      for (const sub of command.procSubs) {
+        if (isNetwork(sub)) remoteSources.push({ command: sub, verified: false });
+        if (TRANSFORMS.has(sub.tool.name)) executedDecoders.add(sub);
+      }
+    }
+    if (name === 'eval' || name === 'source' || name === '.' || hasInlineOption(command.tool)) {
+      for (const inner of extractSubstitutions(command.words)) {
+        for (const sub of parseShellStructure(tokenizeShell(inner)).commands) {
+          if (isNetwork(sub)) remoteSources.push({ command: { ...sub, start: command.start, end: command.end }, verified: false });
+        }
+      }
+    }
     const uploadOption = command.words.some((word) => UPLOAD_OPTIONS.includes(word) || word.includes('=@'));
     if (sensitive && isNetwork(command) && uploadOption) uploadSources.push(sensitive);
-    if (isNetwork(command)) remote = command;
+    if (isNetwork(command)) {
+      remote = command;
+      for (const file of downloadedFiles(command)) downloaded.set(file, { command, verified: false });
+    }
+    if (VERIFIERS.has(name) || (name === 'openssl' && (has(args, 'dgst') || has(args, 'verify')))) {
+      if (has(args, '-c') || has(args, '--check') || has(args, '--verify')) {
+        for (const entry of downloaded.values()) entry.verified = true;
+      } else {
+        for (const arg of args) {
+          const entry = downloaded.get(normalizePath(arg));
+          if (entry) entry.verified = true;
+        }
+      }
+    }
+    const script = scriptArgument(command.tool);
+    const directTarget = script ? normalizePath(script) : normalizePath(command.words[0]);
+    if ((script || command.words[0]?.startsWith('./')) && downloaded.has(directTarget)) {
+      const entry = downloaded.get(directTarget);
+      remoteSources.push({ command: entry.command, verified: entry.verified });
+    }
     if (isSensitivePath(command)) sensitive = command;
     if (TRANSFORMS.has(command.tool.name)) decoders.push(command);
   });
 
-  for (const left of remoteSources) {
+  for (const { command: left, verified } of remoteSources) {
     add(finding('CQ001', 'critical', 'high', 'Remote content flows directly into an interpreter', 'A visible pipeline sends a remote response directly to a shell or interpreter.', left, ['Download the artifact to a file first.', 'Inspect and verify it before execution.']));
     const insecure = has(left.words, '-k') || has(left.words, '--insecure') || has(left.words, '--no-check-certificate');
     const http = left.words.some((word) => word.startsWith('http://'));
@@ -256,14 +449,14 @@ export function analyzeCommand(source) {
     if (insecure) add(finding('CQ010', 'high', 'high', 'Transport verification is disabled', 'The retrieval command visibly disables certificate verification before execution.', left, ['Remove the insecure transport option.', 'Use normal certificate validation.']));
     if (http) add(finding('CQ011', 'high', 'high', 'Plain HTTP retrieves executable content', 'Visible executable content is retrieved over unencrypted HTTP.', left, ['Use HTTPS with certificate verification.', 'Verify a pinned artifact before execution.']));
     if (!pinned) add(finding('CQ009', 'medium', 'low', 'Remote artifact appears mutable or unpinned', 'The visible URL does not show a versioned or immutable artifact reference.', left, ['Prefer a versioned release and verified checksum.']));
-    add(finding('CQ012', 'medium', 'medium', 'Integrity verification is not visible', 'No checksum verification is visible in this direct remote-execution chain.', left, ['Download first, then validate a published checksum or signature.']));
+    if (!verified) add(finding('CQ012', 'medium', 'medium', 'Integrity verification is not visible', 'No checksum verification is visible in this direct remote-execution chain.', left, ['Download first, then validate a published checksum or signature.']));
   }
   for (const left of uploadSources) add(finding('CQ008', 'high', 'medium', 'Sensitive local data may be uploaded', 'A credential-sensitive source visibly feeds a network command with an upload or body option.', left, ['Remove the upload option.', 'Verify the destination and data classification before sending anything.']));
 
   for (const command of commands) {
     const words = command.words;
     const { name, args, wrappers } = command.tool;
-    const inline = isInterpreterName(name) && has(args, '-c');
+    const inline = hasInlineOption(command.tool);
     const wrappedInterpreter = inline && wrappers.some((wrapper) => wrapper !== 'env');
     const dynamic = name === 'eval' || inline || name === 'source' || name === '.';
     if (dynamic) add(finding('CQ002', 'high', 'high', 'Dynamic execution is requested', 'The command asks a shell or interpreter to evaluate constructed text.', command, ['Replace dynamic evaluation with an inspected file or explicit arguments.']));
@@ -282,7 +475,8 @@ export function analyzeCommand(source) {
       if (isSensitivePath(command)) add(finding('CQ008', 'high', 'high', 'Sensitive local data may be uploaded', 'A network upload option is paired with a credential-sensitive path.', command, ['Remove the upload option.', 'Verify the destination and data classification before sending anything.']));
     }
     if (isProfilePath(command) && command.redirects.some((redirect) => redirect.value === '>' || redirect.value === '>>')) add(finding('CQ013', 'medium', 'high', 'Shell startup file is changed', 'A visible redirect writes to a shell profile or startup file.', command, ['Inspect the full startup-file diff.', 'Keep changes reversible and documented.']));
-    if (words.some((word) => word.includes('$(') || word.includes('`')) || inline || words.some((word) => word.length > 512 && /^[A-Za-z0-9+/=]+$/.test(word))) add(finding('CQ014', 'medium', 'medium', 'Concealment reduces static-analysis confidence', 'Substitution, nested interpretation, or a long encoded literal can hide runtime behavior.', command, ['Expand and inspect the constructed text without executing it.']));
+    const concealedSub = (dynamic || isInterpreterName(name)) && words.some((word) => word.includes('$(') || word.includes('`'));
+    if (concealedSub || inline || words.some((word) => word.length > 512 && /^[A-Za-z0-9+/=]+$/.test(word))) add(finding('CQ014', 'medium', 'medium', 'Concealment reduces static-analysis confidence', 'Substitution, nested interpretation, or a long encoded literal can hide runtime behavior.', command, ['Expand and inspect the constructed text without executing it.']));
   }
 
   if (input.includes('Get-') || input.includes('Invoke-') || input.includes('$env:')) {

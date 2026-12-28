@@ -3,22 +3,30 @@ import { $, onArg } from '../lib.js';
 const utf8 = text => new TextEncoder().encode(text);
 const fromUtf8 = bytes => new TextDecoder().decode(bytes);
 
-const ENTITIES = {
-  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
-  nbsp: '\u00a0', copy: '©', reg: '®', trade: '™',
-  mdash: '\u2014', ndash: '\u2013', hellip: '…',
-  laquo: '«', raquo: '»',
-  ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’',
-  euro: '€', pound: '£', yen: '¥', cent: '¢',
-  deg: '°', plusmn: '±', times: '×', divide: '÷',
-  frac14: '¼', frac12: '½', frac34: '¾',
-  hearts: '♥', spades: '♠', clubs: '♣', diams: '♦',
-};
+const BASIC = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
 const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '\u00a0': '&nbsp;' };
 
 function character(code) {
   const valid = code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff);
   return valid ? String.fromCodePoint(code) : '\ufffd';
+}
+
+let parser;
+function defaultNamedEntity(entity, name) {
+  if (typeof DOMParser !== 'undefined') {
+    parser ??= new DOMParser();
+    return parser.parseFromString(entity, 'text/html').documentElement.textContent;
+  }
+  const key = name.toLowerCase();
+  return Object.hasOwn(BASIC, key) ? BASIC[key] : entity;
+}
+
+/** Decode HTML entities in a single pass. No surrounding markup is ever parsed. */
+export function decodeHtml(text, decodeNamed = defaultNamedEntity) {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (match, name) => {
+    if (name[0] === '#') return character(Number(name[1].toLowerCase() === 'x' ? `0${name.slice(1)}` : name.slice(1)));
+    return decodeNamed(match, name);
+  });
 }
 
 export const operations = {
@@ -53,11 +61,7 @@ export const operations = {
   },
   'html-encode': text => text.replace(/[&<>\u00a0]/g, c => ESCAPES[c]),
   // One pass, so "&#38;lt;" becomes "&lt;" and stops there.
-  'html-decode': text => text.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (match, name) => {
-    if (name[0] === '#') return character(Number(name[1].toLowerCase() === 'x' ? `0${name.slice(1)}` : name.slice(1)));
-    const key = name.toLowerCase();
-    return Object.hasOwn(ENTITIES, key) ? ENTITIES[key] : match;
-  }),
+  'html-decode': (text, decodeNamed) => decodeHtml(text, decodeNamed),
 };
 
 function show() {

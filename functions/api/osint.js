@@ -10,7 +10,7 @@
  *   target=self → automatically uses the connecting IP
  */
 
-import { parseIPv4, isPrivateIPv4, isPrivateIPv6 } from '../lib/ip.js';
+import { parseIPv4, parseIPv6, isPrivateIPv4, isPrivateIPv6 } from '../lib/ip.js';
 import { dohLookup, txtValue } from '../lib/doh.js';
 import { cors, corsOptions } from '../lib/cors.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
@@ -26,10 +26,16 @@ const PLATFORM_TIMEOUT_MS = 5000;
 
 class DnsError extends Error {}
 
-/** Records of one type, TXT already unquoted. required: fail rather than report "none". */
+/**
+ * Records of one type, TXT already unquoted. null if the lookup failed, so it
+ * is never read as "no record". required: throw instead.
+ */
 async function dohQuery(name, type, required = false) {
   const { ok, records } = await dohLookup(name, type);
-  if (required && !ok) throw new DnsError('dns lookup failed. try again');
+  if (!ok) {
+    if (required) throw new DnsError('dns lookup failed. try again');
+    return null;
+  }
   return type === 'TXT' ? records.map(r => ({ ...r, data: txtValue(r.data) })) : records;
 }
 
@@ -148,6 +154,7 @@ async function probeDKIM(domain) {
   const results = await Promise.allSettled(
     SELECTORS.map(async (selector) => {
       const records = await dohQuery(`${selector}._domainkey.${domain}`, 'TXT');
+      if (!records) return { selector, found: false, failed: true };
       const record = records.find(r => r.data && r.data.includes('v=DKIM1'));
       if (!record) return { selector, found: false };
 
@@ -175,13 +182,13 @@ async function probeDKIM(domain) {
   );
 
   const found = [];
+  let failedCount = 0;
   results.forEach((r) => {
-    if (r.status === 'fulfilled' && r.value.found) {
-      found.push(r.value);
-    }
+    if (r.status !== 'fulfilled' || r.value.failed) failedCount++;
+    else if (r.value.found) found.push(r.value);
   });
 
-  return { found, checkedCount: SELECTORS.length };
+  return { found, checkedCount: SELECTORS.length, failedCount };
 }
 
 // ── Mode: IP Intelligence ─────────────────────────────────────────────────────
@@ -208,7 +215,7 @@ async function checkIP(ip, cfData = null) {
         languages:    null,
         currency:     null,
       },
-      reverseDns:    null, // Will be filled below if possible
+      reverseDns:    null, // not looked up
       classification: classifyIP(ip)
     };
   }
@@ -292,35 +299,20 @@ async function checkIP(ip, cfData = null) {
   }
 
   // Reverse DNS (PTR)
-  let reverseDns = null;
-  if (ptrResult.status === 'fulfilled' && ptrResult.value.length > 0) {
-    reverseDns = ptrResult.value[0].data.replace(/\.$/, '');
+  let reverseDns = null; // null: could not check. '': there is no name
+  if (ptrResult.status === 'fulfilled' && ptrResult.value) {
+    reverseDns = ptrResult.value[0]?.data.replace(/\.$/, '') ?? '';
   }
 
   return { ip, geo, geoTimedOut, reverseDns, classification: classifyIP(ip) };
 }
 
-/** Formats an IPv6 address for reverse DNS lookup (ip6.arpa). */
+/** Formats an IPv6 address for reverse DNS lookup (ip6.arpa). '' if it is not one. */
 function formatIPv6Ptr(ip) {
-  // Simple expansion and reversal for standard IPv6
-  // Note: This is a simplified version; complex compressed IPs might need more robust expansion
-  try {
-    const full = ip.includes('::') ? expandIPv6(ip) : ip;
-    return full.split(':').join('').split('').reverse().join('.') + '.ip6.arpa';
-  } catch {
-    return '';
-  }
-}
-
-function expandIPv6(ip) {
-  const parts = ip.split('::');
-  let left = parts[0].split(':').filter(x => x !== '');
-  let right = (parts[1] || '').split(':').filter(x => x !== '');
-  const missing = 8 - (left.length + right.length);
-  const mid = new Array(missing).fill('0000');
-
-  const all = [...left, ...mid, ...right].map(p => p.padStart(4, '0'));
-  return all.join(':');
+  const words = parseIPv6(ip);
+  if (!words) return '';
+  const nibbles = words.map(w => w.toString(16).padStart(4, '0')).join('');
+  return [...nibbles].reverse().join('.') + '.ip6.arpa';
 }
 
 function classifyIP(ip) {
@@ -347,10 +339,10 @@ async function checkDomain(domain) {
     // All DNS record types in parallel
     Promise.all(
       dnsTypes.map(async (type) => {
-        const { records } = await dohLookup(domain, type);
+        const { ok, records } = await dohLookup(domain, type);
         return {
           type,
-          records: records.map(r => ({ ttl: r.TTL, data: r.data, name: r.name })),
+          records: ok ? records.map(r => ({ ttl: r.TTL, data: r.data, name: r.name })) : null,
         };
       })
     ),
@@ -382,7 +374,7 @@ async function checkDomain(domain) {
   const dns = {};
   if (dnsResult.status === 'fulfilled') {
     dnsResult.value.forEach(({ type, records }) => {
-      if (records.length > 0) dns[type] = records;
+      if (!records || records.length > 0) dns[type] = records; // null: lookup failed
     });
   }
 
@@ -641,16 +633,16 @@ export async function checkEmail(email) {
   const dmarc = dmarcRecords.find(r => r.data.includes('v=DMARC1'))?.data || null;
 
   // MTA-STS: presence check only — do NOT fetch the policy file (SSRF risk)
-  const mtaStsTxt = mtaStsRecords.find(r => r.data.includes('v=STSv1'));
-  const mtaSts = { present: !!mtaStsTxt };
+  const mtaStsTxt = mtaStsRecords?.find(r => r.data.includes('v=STSv1'));
+  const mtaSts = { present: mtaStsRecords && !!mtaStsTxt };
 
   // TLS-RPT
-  const tlsRptTxt = tlsRptRecords.find(r => r.data.includes('v=TLSRPTv1'));
-  const tlsRpt = { present: !!tlsRptTxt };
+  const tlsRptTxt = tlsRptRecords?.find(r => r.data.includes('v=TLSRPTv1'));
+  const tlsRpt = { present: tlsRptRecords && !!tlsRptTxt };
 
   // BIMI
-  const bimiTxt = bimiRecords.find(r => r.data.includes('v=BIMI1'));
-  const bimi = { present: !!bimiTxt, record: bimiTxt ? bimiTxt.data : null };
+  const bimiTxt = bimiRecords?.find(r => r.data.includes('v=BIMI1'));
+  const bimi = { present: bimiRecords && !!bimiTxt, record: bimiTxt ? bimiTxt.data : null };
 
   // Infer mail provider from MX
   const mailProvider = inferMailProvider(mx);
@@ -706,7 +698,7 @@ export async function checkEmail(email) {
     hasMailRecords:    mx.length > 0,
     hasSPF:            spf !== null,
     hasDMARC:          dmarc !== null,
-    domainHasWebsite:  aRecords.length > 0,
+    domainHasWebsite:  aRecords && aRecords.length > 0,
     // New enhanced fields
     dkim:              dkimResult,
     spfLookupCount:    spfLookups.count,

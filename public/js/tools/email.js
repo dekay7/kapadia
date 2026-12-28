@@ -330,8 +330,11 @@ function osint(ip, domain) {
   const results = el('div', 'out');
   results.setAttribute('role', 'status');
 
+  let busy = false;
   button.addEventListener('click', async () => {
-    button.disabled = true;
+    if (busy) return;
+    busy = true;
+    button.setAttribute('aria-busy', 'true');
     results.replaceChildren(el('p', 'dim', 'running...'));
     const blocks = await Promise.all(targets.map(async ({ label, mode, target, rows }) => {
       let body;
@@ -343,7 +346,8 @@ function osint(ip, domain) {
       return el('div', '', el('h3', '', `${label} ${target}`), body);
     }));
     results.replaceChildren(...blocks);
-    button.disabled = false;
+    busy = false;
+    button.removeAttribute('aria-busy');
   });
 
   return sec('osint',

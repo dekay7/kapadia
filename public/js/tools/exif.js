@@ -273,8 +273,11 @@ function stripper(file, type) {
   button.type = 'button';
   const status = el('p', 'note');
   status.setAttribute('role', 'status');
+  let busy = false;
   button.addEventListener('click', async () => {
-    button.disabled = true;
+    if (busy) return;
+    busy = true;
+    button.setAttribute('aria-busy', 'true');
     status.className = 'note';
     status.textContent = 'stripping...';
     try {
@@ -290,7 +293,8 @@ function stripper(file, type) {
       status.className = 'err';
       status.textContent = `error: ${err.message}`;
     } finally {
-      button.disabled = false;
+      busy = false;
+      button.removeAttribute('aria-busy');
     }
   });
   return [button, status];

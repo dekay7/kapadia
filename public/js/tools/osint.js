@@ -52,12 +52,19 @@ const spoofing = spoofable => ['spoofing', spoofable ? 'spoofable' : 'protected'
 const couldNot = (timedOut, what) => note(`could not check: ${what} ${timedOut ? 'timed out' : 'returned nothing'}`, 'warn');
 const late = (timedOut, what) => (timedOut ? note(`${what} timed out, this may be incomplete`, 'warn') : null);
 
-function showIP(data) {
+// null means the lookup failed. "my ip" never asks for a name.
+function reverseRow(name, own) {
+  if (name) return ['reverse dns', name];
+  if (own) return ['reverse dns', 'not looked up', 'dim'];
+  return name === null ? ['reverse dns', 'could not check', 'warn'] : ['reverse dns', 'none returned', 'dim'];
+}
+
+function showIP(data, own) {
   const g = data.geo;
   const network = sec('network', kv([
     ['ip', data.ip],
     ['type', data.classification || 'public', data.classification === 'cgnat' ? 'warn' : ''],
-    ['reverse dns', data.reverseDns || 'none returned', data.reverseDns ? '' : 'dim'],
+    reverseRow(data.reverseDns, own),
   ]));
   if (!g) return [network, sec('location', couldNot(data.geoTimedOut, 'geolocation'))];
 
@@ -89,9 +96,10 @@ function showIP(data) {
 function showDomain(data) {
   const r = data.rdap;
   const types = DNS_TYPES.filter(type => data.dns?.[type]?.length);
+  const failed = DNS_TYPES.filter(type => data.dns?.[type] === null);
   const subs = data.subdomains ?? [];
   // With no records at all there is nothing to base a spoofing verdict on.
-  const unknown = !types.length && !data.spf && !data.dmarc;
+  const empty = !types.length && !data.spf && !data.dmarc;
   const policy = (record, status, weak) => (record
     ? [status || 'present', weak.some(w => status?.includes(w)) ? 'warn' : 'ok']
     : ['not set', 'warn']);
@@ -122,10 +130,12 @@ function showDomain(data) {
       ['status', r.status?.join(', ')],
       ['nameservers', r.nameservers?.filter(Boolean).join(', ')],
     ]) : null),
-    sec('dns', ...(types.length
-      ? types.map(type => el('div', '', el('h3', '', type.toLowerCase()), records(data.dns[type])))
-      : [note('could not check or no records: dns returned nothing', 'warn')])),
-    sec('email security', unknown ? note('could not check', 'warn') : kv([
+    sec('dns', ...(types.length || failed.length
+      ? DNS_TYPES.filter(type => types.includes(type) || failed.includes(type)).map(type => el('div', '',
+        el('h3', '', type.toLowerCase()),
+        failed.includes(type) ? note('could not check', 'warn') : records(data.dns[type])))
+      : [note('no records found', 'warn')])),
+    sec('email security', empty ? note(failed.length ? 'could not check' : 'no records to judge', 'warn') : kv([
       spoofing(data.isSpoofable),
       ['spf', ...policy(data.spf, data.spfStatus, ['+all', '?all'])],
       ['dmarc', ...policy(data.dmarc, data.dmarcStatus, ['none'])],
@@ -185,10 +195,19 @@ function showEmail(data) {
   const nullMx = mx.length > 0 && mx.every(r => !r.exchange);
   const selectors = data.dkim?.found ?? [];
   const checked = data.dkim?.checkedCount || 12;
+  const unread = data.dkim?.failedCount || 0;
+  let noKey = `no key at ${checked} common selectors. other selectors may exist`;
+  if (unread === checked) noKey = 'could not check';
+  else if (unread) noKey = `no key at ${checked - unread} selectors, could not check ${unread}. other selectors may exist`;
   const lookups = { exceeded: ', over the limit', approaching: ', near the limit' };
   const standards = [['mta-sts', data.mtaSts], ['tls-rpt', data.tlsRpt], ['bimi', data.bimi]]
     .filter(([, s]) => s)
-    .map(([name, s]) => (s.present ? [name, 'configured', 'ok'] : [name, 'not configured', 'dim']));
+    .map(([name, s]) => {
+      if (s.present === null) return [name, 'could not check', 'warn'];
+      return s.present ? [name, 'configured', 'ok'] : [name, 'not configured', 'dim'];
+    });
+  let website = ['website', data.domainHasWebsite ? 'has an a record' : 'no a record'];
+  if (data.domainHasWebsite === null) website = ['website', 'could not check', 'warn'];
 
   let mailServer = 'no mx records';
   if (nullMx) mailServer = 'refuses all mail (null mx)';
@@ -204,7 +223,7 @@ function showEmail(data) {
       ['disposable', data.isDisposable ? 'likely disposable' : 'not on blocklist', data.isDisposable ? 'warn' : 'ok'],
       spoofing(data.isSpoofable),
       ['mail provider', data.mailProvider],
-      data.domainHasWebsite !== undefined && ['website', data.domainHasWebsite ? 'has an a record' : 'no a record'],
+      data.domainHasWebsite !== undefined && website,
     ])),
     sec('mx', mx.length && !nullMx
       ? kv(mx.map(r => [`priority ${r.priority}`, r.exchange]))
@@ -224,8 +243,9 @@ function showEmail(data) {
         ...selectors.map(s => [s.selector,
           s.keyBits ? `${s.keyBits}-bit${s.keyBits < 2048 ? ', weak' : ''}` : 'key record, size unknown',
           s.keyBits >= 2048 ? 'ok' : 'warn']),
+        unread > 0 && ['could not check', `${unread} selectors`, 'warn'],
       ])
-      : note(`no key at ${checked} common selectors. other selectors may exist`, 'warn')),
+      : note(noKey, 'warn')),
     standards.length ? sec('other standards', kv(standards)) : null,
   ];
 }
@@ -248,7 +268,7 @@ if (typeof document !== 'undefined') {
         ['target', own ? json.data.ip : target],
         ['checked at', new Date(json.timestamp).toLocaleTimeString()],
       ]),
-      ...SHOW[mode](json.data),
+      ...SHOW[mode](json.data, own),
     ];
   });
 

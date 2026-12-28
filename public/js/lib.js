@@ -63,22 +63,23 @@ export async function api(path, params = {}, timeout = 45000) {
 export function onRun(form, work) {
   const status = $('status');
   const out = $('out');
-  const button = form.querySelector('button[type=submit]');
+  let newest = 0;
   form.addEventListener('submit', async e => {
     e.preventDefault();
-    if (button.disabled) return;
-    button.disabled = true;
+    const mine = ++newest; // a later run replaces this one
     status.className = 'dim';
     status.textContent = 'running...';
     out.replaceChildren();
     try {
-      out.replaceChildren(...[await work()].flat().filter(Boolean));
-      status.textContent = '';
+      const nodes = [await work()].flat().filter(Boolean);
+      if (mine !== newest) return;
+      out.replaceChildren(...nodes);
+      status.className = 'sr-only';
+      status.textContent = 'results ready';
     } catch (err) {
+      if (mine !== newest) return;
       status.className = 'err';
       status.textContent = `error: ${err.message}`;
-    } finally {
-      button.disabled = false;
     }
   });
 }

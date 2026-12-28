@@ -145,11 +145,47 @@ test('osint: SERVFAIL on a record that decides the verdict is an error', async (
   assert.equal((await call(osint, { mode: 'email', target: 'a@x.example' })).status, 502);
 });
 
-// These lookups drop the failure, so the page says "no a record" or "not configured"
-// when the lookup never worked. TLS-RPT, BIMI and the DKIM probe do the same.
-test('osint: SERVFAIL on A or MTA-STS is not reported as absent', { todo: true }, async () => {
+const email = async () => (await call(osint, { mode: 'email', target: 'a@x.example' })).body.data;
+
+test('osint: SERVFAIL on A or MTA-STS is not reported as absent', async () => {
   zone = { 'x.example A': 'SERVFAIL', '_mta-sts.x.example TXT': 'SERVFAIL' };
-  const { body } = await call(osint, { mode: 'email', target: 'a@x.example' });
-  assert.notEqual(body.data?.domainHasWebsite, false);
-  assert.notEqual(body.data?.mtaSts.present, false);
+  const data = await email();
+  assert.equal(data.domainHasWebsite, null);
+  assert.equal(data.mtaSts.present, null);
+  assert.deepEqual([data.tlsRpt.present, data.bimi.present], [false, false]);
+});
+
+test('osint: SERVFAIL on TLS-RPT or BIMI is not reported as absent', async () => {
+  zone = { '_smtp._tls.x.example TXT': 'SERVFAIL', 'default._bimi.x.example TXT': 'SERVFAIL' };
+  const data = await email();
+  assert.deepEqual(data.tlsRpt, { present: null });
+  assert.deepEqual(data.bimi, { present: null, record: null });
+  assert.deepEqual([data.domainHasWebsite, data.mtaSts.present], [false, false]);
+});
+
+test('osint: failed DKIM selectors are counted', async () => {
+  assert.equal((await email()).dkim.failedCount, 0);
+  zone = { 'google._domainkey.x.example TXT': ['"v=DKIM1; p="'], 'k1._domainkey.x.example TXT': 'SERVFAIL' };
+  const { dkim } = await email();
+  assert.deepEqual([dkim.found.map(s => s.selector), dkim.checkedCount, dkim.failedCount], [['google'], 12, 1]);
+});
+
+test('osint: a failed record type in domain mode is null, an empty one is left out', async () => {
+  zone = { 'x.example A': 'SERVFAIL', 'x.example MX': 'SERVFAIL', 'x.example NS': ['ns.x.example.'] };
+  const { body } = await call(osint, { mode: 'domain', target: 'x.example' });
+  assert.deepEqual(Object.keys(body.data.dns).sort(), ['A', 'MX', 'NS']);
+  assert.deepEqual([body.data.dns.A, body.data.dns.MX], [null, null]);
+});
+
+test('osint: reverse dns tells a failed lookup from no name', async () => {
+  const reverse = async target => (await call(osint, { mode: 'ip', target })).body.data.reverseDns;
+  const name = '4.3.2.1.in-addr.arpa PTR';
+  assert.equal(await reverse('1.2.3.4'), '');
+  zone[name] = 'SERVFAIL';
+  assert.equal(await reverse('1.2.3.4'), null);
+  zone[name] = ['host.example.'];
+  assert.equal(await reverse('1.2.3.4'), 'host.example');
+  // written out in full without leading zeros
+  zone[`1.1.1.1.${'0.'.repeat(20)}0.0.7.4.6.0.6.2.ip6.arpa PTR`] = ['six.example.'];
+  assert.equal(await reverse('2606:4700:0:0:0:0:0:1111'), 'six.example');
 });
