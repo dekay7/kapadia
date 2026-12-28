@@ -164,21 +164,11 @@ main form > label:not(.drop) + *, main form > legend + *, .cols label + * { marg
 
 .big { font-size: 1.5rem; line-height: 1.3; font-weight: 600; }
 
-/* Colored progress bars for the speed test, using the profile picture ramp. */
-progress.bar {
-  display: block; width: 100%; height: 0.5rem; margin: 0.25rem 0 0.65rem;
-  -webkit-appearance: none; appearance: none;
-  border: 1px solid var(--line); background: var(--field);
-}
-progress.bar::-webkit-progress-bar { background: var(--field); }
-progress.bar::-webkit-progress-value { background: var(--accent); }
-progress.bar::-moz-progress-bar { background: var(--accent); }
-progress.p-ping::-webkit-progress-value { background: var(--amber); }
-progress.p-ping::-moz-progress-bar { background: var(--amber); }
-progress.p-down::-webkit-progress-value { background: linear-gradient(90deg, var(--amber), var(--orange)); }
-progress.p-down::-moz-progress-bar { background: linear-gradient(90deg, var(--amber), var(--orange)); }
-progress.p-up::-webkit-progress-value { background: linear-gradient(90deg, var(--orange), var(--vermilion), var(--crimson)); }
-progress.p-up::-moz-progress-bar { background: linear-gradient(90deg, var(--orange), var(--vermilion), var(--crimson)); }
+/* Shell-style ASCII/block progress bars for the speed test. */
+.bar { display: block; margin: 0.15rem 0 0.6rem; white-space: nowrap; }
+.bar .p-ping { color: var(--amber); }
+.bar .p-down { color: var(--orange); }
+.bar .p-up { color: var(--crimson); }
 
 /* Severity. The word is always printed, colour only reinforces it. */
 .critical, .bad, .err { color: var(--crimson); }

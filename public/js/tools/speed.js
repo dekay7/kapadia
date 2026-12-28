@@ -252,6 +252,17 @@ export async function measureUpload(signal, update, duration = PHASE_MS) {
   }
 }
 
+/** Split a 0..1 progress value into filled/empty terminal blocks and integer percent. */
+export function barParts(progress, width = 20) {
+  const ratio = Math.min(1, Math.max(0, Number(progress) || 0));
+  const filled = Math.round(ratio * width);
+  return {
+    filled: '\u2588'.repeat(filled),
+    empty: '\u2591'.repeat(width - filled),
+    pct: Math.round(ratio * 100),
+  };
+}
+
 /** Times in ms from resource timing entries. Null when the browser does not say. */
 export function timings(first, download) {
   const span = (from, to) => (from > 0 && to > from ? to - from : null);
@@ -277,10 +288,18 @@ function start() {
 
   function meter(label, text, progress, cls) {
     if (text == null && progress == null) return null;
-    const bar = el('progress', `bar ${cls}`);
-    bar.max = 1;
-    bar.value = progress ?? 0;
+    const width = matchMedia('(max-width: 40rem)').matches ? 10 : 20;
+    const { filled, empty, pct } = barParts(progress, width);
+    const bar = el('span', 'bar',
+      el('span', 'dim', '['),
+      el('span', cls, filled),
+      el('span', 'dim', `${empty}] ${pct}%`),
+    );
+    bar.setAttribute('role', 'progressbar');
     bar.setAttribute('aria-label', `${label} progress`);
+    bar.setAttribute('aria-valuemin', '0');
+    bar.setAttribute('aria-valuemax', '100');
+    bar.setAttribute('aria-valuenow', String(pct));
     return [label, el('div', '', el('span', text == null ? 'dim' : 'big', text ?? 'waiting...'), bar)];
   }
 

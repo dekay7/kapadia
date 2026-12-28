@@ -8,7 +8,7 @@ import * as exif from '../public/js/tools/exif.js';
 import { decode, pretty, times } from '../public/js/tools/jwt.js';
 import * as link from '../public/js/tools/link.js';
 import { detect, sortPlatforms } from '../public/js/tools/osint.js';
-import { nextChunkSize, steadyRate, uploadRate } from '../public/js/tools/speed.js';
+import { barParts, nextChunkSize, steadyRate, uploadRate } from '../public/js/tools/speed.js';
 import { subnet } from '../public/js/tools/subnet.js';
 
 test('subnet: ordinary, /0, /31, /32 and masks', () => {
@@ -220,4 +220,9 @@ test('speed: steady-state download and upload math handle fast and slow links', 
   assert.equal(nextChunkSize(32 * 1024, 50), 128 * 1024);
   assert.equal(nextChunkSize(128 * 1024, 900), 128 * 1024);
   assert.equal(nextChunkSize(128 * 1024, 3000), 64 * 1024);
+
+  // Shell progress bars clamp to 0..100% and keep exact width.
+  assert.deepEqual(barParts(0, 10), { filled: '', empty: '░░░░░░░░░░', pct: 0 });
+  assert.deepEqual(barParts(0.5, 10), { filled: '█████', empty: '░░░░░', pct: 50 });
+  assert.deepEqual(barParts(1.5, 10), { filled: '██████████', empty: '', pct: 100 });
 });
