@@ -1,4 +1,4 @@
-import { $, api, kv } from '../lib.js';
+import { $, api, el, kv } from '../lib.js';
 
 const HOST = 'https://speed.cloudflare.com';
 const PINGS = 20;
@@ -133,10 +133,11 @@ export async function measurePing(signal, update) {
     } finally {
       done();
     }
-    if (rtts.length) update({ ...pingStats(rtts, lost), loss: null, edge });
+    if (rtts.length) update({ ...pingStats(rtts, lost), loss: null, edge, pingProgress: (i + 1) / limit });
+    else update({ pingProgress: (i + 1) / limit });
   }
   if (!rtts.length) throw new Error('could not reach speed.cloudflare.com');
-  update({ ...pingStats(rtts, lost), edge });
+  update({ ...pingStats(rtts, lost), edge, pingProgress: 1 });
 }
 
 export async function measureDownload(signal, update, duration = PHASE_MS) {
@@ -146,6 +147,8 @@ export async function measureDownload(signal, update, duration = PHASE_MS) {
   let bytes = 0;
   let lastSample = 0;
   let failure = null;
+  const pct = () => Math.min(1, (performance.now() - start) / duration);
+  const tick = setInterval(() => update({ downProgress: pct() }), 100);
 
   const record = now => {
     const t = now - start;
@@ -166,7 +169,7 @@ export async function measureDownload(signal, update, duration = PHASE_MS) {
           bytes += chunk.value.length;
           const now = performance.now();
           record(now);
-          if (now - start > 100) update({ download: steadyRate(samples) });
+          if (now - start > 100) update({ download: steadyRate(samples), downProgress: pct() });
         }
       } catch (err) {
         if (phase.signal.aborted) break;
@@ -181,8 +184,9 @@ export async function measureDownload(signal, update, duration = PHASE_MS) {
     signal.throwIfAborted();
     if (!bytes) throw failure || new Error('no data received');
     samples.push({ t: performance.now() - start, bytes });
-    update({ download: steadyRate(samples) });
+    update({ download: steadyRate(samples), downProgress: 1 });
   } finally {
+    clearInterval(tick);
     done();
   }
 }
@@ -194,6 +198,8 @@ export async function measureUpload(signal, update, duration = PHASE_MS) {
   const completed = [];
   let failure = null;
   let expired = false;
+  const pct = () => Math.min(1, (performance.now() - phaseStart) / duration);
+  const tick = setInterval(() => update({ upProgress: pct() }), 100);
   // Blob.slice is zero-copy and avoids Chromium's slow ArrayBufferView fetch path.
   let pool = new Blob([new Uint8Array(MIN_CHUNK)]);
   const payload = size => {
@@ -222,7 +228,7 @@ export async function measureUpload(signal, update, duration = PHASE_MS) {
         await res.arrayBuffer();
         const reqEnd = performance.now();
         completed.push({ start: reqStart - phaseStart, end: reqEnd - phaseStart, bytes: size });
-        update({ upload: uploadRate(completed) });
+        update({ upload: uploadRate(completed), upProgress: pct() });
         if (expired) { phase.abort(); break; }
         size = nextChunkSize(size, reqEnd - reqStart);
       } catch (err) {
@@ -237,8 +243,9 @@ export async function measureUpload(signal, update, duration = PHASE_MS) {
     await Promise.all(Array.from({ length: STREAMS }, (_, i) => worker(i)));
     signal.throwIfAborted();
     if (!completed.length) throw failure || new Error('no upload finished in time');
-    update({ upload: uploadRate(completed) });
+    update({ upload: uploadRate(completed), upProgress: 1 });
   } finally {
+    clearInterval(tick);
     clearTimeout(mainTimer);
     if (graceTimer) clearTimeout(graceTimer);
     done();
@@ -268,15 +275,25 @@ function start() {
   let drawn = 0;
   let asked = 0;
 
+  function meter(label, text, progress, cls) {
+    if (text == null && progress == null) return null;
+    const bar = el('progress', `bar ${cls}`);
+    bar.max = 1;
+    bar.value = progress ?? 0;
+    bar.setAttribute('aria-label', `${label} progress`);
+    return [label, el('div', '', el('span', text == null ? 'dim' : 'big', text ?? 'waiting...'), bar)];
+  }
+
   function draw() {
     drawn = performance.now();
     const r = result;
     const conn = r.finished ? navigator.connection : null;
+    const active = Boolean(run || r.finished || r.pingProgress != null);
     $('out').replaceChildren(kv([
       ['ip', info.ipv4 || info.ipv6],
-      ['download', speedText(r.download), 'big'],
-      ['upload', speedText(r.upload), 'big'],
-      ['ping', unit(r.ping, 0, 'ms'), 'big'],
+      active && meter('ping', unit(r.ping, 0, 'ms'), r.pingProgress ?? 0, 'p-ping'),
+      active && meter('download', speedText(r.download), r.downProgress ?? 0, 'p-down'),
+      active && meter('upload', speedText(r.upload), r.upProgress ?? 0, 'p-up'),
       ['jitter', unit(r.jitter, 1, 'ms'), 'big'],
       ['packet loss', r.loss == null ? null : `${r.loss.toFixed(1)}%`],
       ['test server', r.edge || (r.finished ? info.colo : null)],
