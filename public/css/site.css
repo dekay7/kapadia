@@ -166,17 +166,6 @@ main form > label:not(.drop) + *, main form > legend + *, .cols label + * { marg
 
 .big { font-weight: 700; }
 
-/* ANSI reverse-video status badges (same monospace size, inverted fill). */
-.tag {
-  display: inline-block; padding: 0 0.6ch; font-weight: 700;
-  color: var(--bg); background: var(--dim);
-}
-.tag.good, .tag.ok { background: var(--green); }
-.tag.mid, .tag.warn, .tag.medium { background: var(--orange); }
-.tag.low { background: var(--amber); }
-.tag.high { background: var(--vermilion); }
-.tag.bad, .tag.critical, .tag.err { background: var(--crimson); }
-
 /* Shell-style ASCII/block progress bars for the speed test. */
 .bar { display: block; margin: 0.15rem 0 0.6rem; white-space: nowrap; }
 .bar .p-ping { color: var(--amber); }
@@ -192,6 +181,17 @@ main form > label:not(.drop) + *, main form > legend + *, .cols label + * { marg
 .critical, .high { font-weight: 700; }
 .info, .none, .dim { color: var(--dim); }
 .fg { color: var(--fg); }
+
+/* ANSI reverse-video status badges (same monospace size, inverted fill). */
+.tag {
+  display: inline-block; padding: 0 0.6ch; font-weight: 700;
+  color: var(--bg); background: var(--dim);
+}
+.tag.good, .tag.ok { color: var(--bg); background: var(--green); }
+.tag.mid, .tag.warn, .tag.medium { color: var(--bg); background: var(--orange); }
+.tag.low { color: var(--bg); background: var(--amber); }
+.tag.high { color: var(--bg); background: var(--vermilion); }
+.tag.bad, .tag.critical, .tag.err { color: var(--bg); background: var(--crimson); }
 
 /* Findings: fixed severity column, free text after it. */
 .findings > li { display: grid; grid-template-columns: 9ch minmax(0, 1fr); column-gap: 1ch; }
