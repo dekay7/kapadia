@@ -12,8 +12,8 @@ export function serverRows(data) {
       ['http protocol', data.httpProtocol],
       ['tls version', data.tlsVersion],
       ['tls cipher', data.tlsCipher],
-      ['tcp rtt', data.clientTcpRtt == null ? null : `${data.clientTcpRtt} ms`],
-      ['edge', data.colo],
+      ['connection latency', data.clientTcpRtt == null ? null : `${data.clientTcpRtt} ms`],
+      ['nearest server', data.colo],
     ].map(([label, value]) => [label, known(value)]),
     headers: Object.entries(data.headers || {}).filter(([name]) => !SKIP.has(name)),
   };
@@ -22,14 +22,14 @@ export function serverRows(data) {
 export function webglRows(canvas) {
   try {
     const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
-    if (!gl) return [['webgl', 'not available']];
+    if (!gl) return [['graphics (webgl)', 'not available']];
     const debug = gl.getExtension('WEBGL_debug_renderer_info');
     return [
-      ['webgl vendor', debug ? known(gl.getParameter(debug.UNMASKED_VENDOR_WEBGL)) : 'not available'],
-      ['webgl renderer', debug ? known(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : 'not available'],
+      ['graphics vendor', debug ? known(gl.getParameter(debug.UNMASKED_VENDOR_WEBGL)) : 'not available'],
+      ['graphics card', debug ? known(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : 'not available'],
     ];
   } catch {
-    return [['webgl', 'could not be read']];
+    return [['graphics (webgl)', 'could not be read']];
   }
 }
 
@@ -56,17 +56,17 @@ function browserRows() {
 
 async function start() {
   const status = $('status');
-  const browser = sec('browser', kv(browserRows()));
+  const browser = sec('your browser & device', kv(browserRows()));
   $('out').replaceChildren(browser);
   status.className = 'dim';
-  status.textContent = 'asking the server...';
+  status.textContent = 'checking your connection...';
   try {
     const { network, headers } = serverRows(await api('/api/leak'));
-    browser.before(sec('network', kv(network)), sec('headers', kv(headers)));
+    browser.before(sec('your connection', kv(network)), sec('request headers sent by your browser', kv(headers)));
     status.textContent = '';
   } catch (err) {
     status.className = 'err';
-    status.textContent = `error: the server part (network and headers) failed: ${err.message}`;
+    status.textContent = `error: could not read connection details from the server: ${err.message}`;
   }
 }
 

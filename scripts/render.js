@@ -29,8 +29,12 @@ function load(dir) {
 }
 
 function prompt(path, focus) {
+  const parts = path ? path.split('/').filter(Boolean) : [];
+  const trail = parts[0] === 'man' && parts[1]
+    ? `/<a href="/docs/">man</a>/${esc(parts.slice(1).join('/'))}`
+    : esc(path);
   return `<form class="prompt" id="prompt"${focus ? ' data-focus' : ''}>
-  <h1><a href="/" aria-label="home">~</a>${esc(path)}</h1><span aria-hidden="true"> $ </span>
+  <h1><a href="/" aria-label="home">kapadia.org</a>${trail}</h1><span aria-hidden="true"> $ </span>
   <div class="prompt-line">
     <div class="prompt-ghost" aria-hidden="true"><span></span><i></i></div>
     <input type="text" aria-label="command" aria-describedby="prompt-menu" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" maxlength="2048">
@@ -121,10 +125,10 @@ for (const p of pages) {
 write('index.html', page({
   home: true, url: '/', title: 'kapadia.org', desc: 'Small security and network tools that run in your browser or at the edge.',
   // functions/_middleware.js fills #visitor in before the page is sent.
-  body: `<dl class="kv" id="visitor" hidden></dl>\n${ls([
+  body: `<dl class="kv" id="visitor" hidden></dl>\n<p class="cmd" aria-hidden="true"><span>kapadia.org</span> <i>$</i> ls</p>\n${ls([
     ...tools.map(t => [`/tools/${t.name}/`, t.name, t.desc]),
     ['/docs/curl/', 'curl', 'print your ip: curl kapadia.org'],
-    ['/docs/', 'man', 'manuals and api reference'],
+    ['/docs/', 'man', 'guides and api reference'],
     ['/privacy/', 'privacy', 'what happens to your data'],
   ])}`,
 }));

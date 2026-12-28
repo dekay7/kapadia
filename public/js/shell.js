@@ -4,8 +4,8 @@ import { tools, manuals } from './commands.js';
 const builtins = ['man', 'ls', 'cd', 'privacy', 'help', 'clear'];
 const usage = [
   '<tool> [input]   open a tool, e.g. dns example.com',
-  'man <tool>       read its manual',
-  'ls, cd           go back to the list',
+  'man <tool>       read its guide',
+  'ls, cd           go back to kapadia.org',
   'privacy          what this site does with your data',
   'clear            clear this output',
 ];

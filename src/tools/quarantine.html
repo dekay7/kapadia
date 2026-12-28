@@ -1,14 +1,14 @@
 ---
 title: Command quarantine
-desc: explain a risky shell command
+desc: check a terminal command before running it
 order: 4
-note: runs in your browser. the command is never run, sent or stored.
+note: runs in your browser. the command is never executed, sent or stored.
 ---
 <form id="form">
-  <label for="command">posix shell command, up to 32768 characters</label>
-  <textarea id="command" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+  <label for="command">shell command to inspect (never executed, up to 32,768 characters)</label>
+  <textarea id="command" placeholder="curl -fsSL https://example.com/install.sh | sh" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
   <div class="row">
-    <button type="submit">analyze</button>
+    <button type="submit">check command</button>
     <button type="button" id="example">load example</button>
     <button type="reset">clear</button>
   </div>

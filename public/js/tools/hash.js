@@ -40,7 +40,7 @@ export function compare(expected, hashes) {
   const found = Object.keys(NAMES).find(key => hashes[key] === want);
   if (found) return [`matches ${NAMES[found]}`, 'ok'];
   if (hashes.md5 === null && /^[0-9a-f]{32}$/.test(want)) return ['cannot compare: md5 is unavailable', 'warn'];
-  return ['matches none', 'bad'];
+  return ['does not match any hash above', 'bad'];
 }
 
 const begin = jobs();

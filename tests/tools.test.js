@@ -8,6 +8,7 @@ import * as exif from '../public/js/tools/exif.js';
 import { decode, pretty, times } from '../public/js/tools/jwt.js';
 import * as link from '../public/js/tools/link.js';
 import { detect, sortPlatforms } from '../public/js/tools/osint.js';
+import { nextChunkSize, steadyRate, uploadRate } from '../public/js/tools/speed.js';
 import { subnet } from '../public/js/tools/subnet.js';
 
 test('subnet: ordinary, /0, /31, /32 and masks', () => {
@@ -189,4 +190,34 @@ test('chain: an unchecked resource is never low risk', () => {
     resource_count: 2, unprotected_count: 0, overall_risk: 'low',
   });
   assert.deepEqual([counts.protected, counts.unverified, counts.risk], [1, 1, 'unknown']);
+});
+
+test('speed: steady-state download and upload math handle fast and slow links', () => {
+  // Hyper-fast 10 Gbps link with slow-start in first 2s: steady-state ignores ramp-up.
+  const fastSamples = [
+    { t: 500, bytes: 20_000_000 },
+    { t: 2000, bytes: 200_000_000 },
+    { t: 10000, bytes: 10_200_000_000 }, // 10 GB in 8s = 10,000 Mbps
+  ];
+  assert.equal(Math.round(steadyRate(fastSamples)), 10000);
+
+  // Slow 0.5 Mbps link with sparse samples falls back cleanly without returning 0.
+  const slowSamples = [{ t: 4000, bytes: 250_000 }]; // 250 KB in 4s = 0.5 Mbps
+  assert.equal(steadyRate(slowSamples), 0.5);
+
+  // Upload: 2 overlapping streams at 500 Mbps each after 2s warmup = 1000 Mbps total.
+  const uploads = [
+    { start: 0, end: 500, bytes: 32_768 }, // tiny warmup probe
+    { start: 2000, end: 10000, bytes: 500_000_000 },
+    { start: 2000, end: 10000, bytes: 500_000_000 },
+  ];
+  assert.equal(Math.round(uploadRate(uploads)), 1000);
+
+  // Slow upload with only a single completed 32 KB chunk in 5s = ~0.052 Mbps.
+  assert.ok(Math.abs(uploadRate([{ start: 0, end: 5000, bytes: 32_768 }]) - 0.0524288) < 0.001);
+
+  // Adaptive chunk sizing ramps up on fast transfers and shrinks only when genuinely slow.
+  assert.equal(nextChunkSize(32 * 1024, 50), 128 * 1024);
+  assert.equal(nextChunkSize(128 * 1024, 900), 128 * 1024);
+  assert.equal(nextChunkSize(128 * 1024, 3000), 64 * 1024);
 });

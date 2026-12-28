@@ -2,11 +2,15 @@ import { $, api, kv } from '../lib.js';
 
 const HOST = 'https://speed.cloudflare.com';
 const PINGS = 20;
+const SLOW_PINGS = 10; // fewer pings on high-latency links so ping stays quick
 const WARMUP = 3; // the first pings include connection setup
 const STREAMS = 4;
 const PHASE_MS = 10000;
+const GRACE_MS = 10000; // extra wait on very slow links until at least one upload completes
 const DOWN_BYTES = 100 * 1024 * 1024; // refused without a Referer header, so Referrer-Policy must send the origin
-const MAX_CHUNK = 15 * 1024 * 1024;
+const MIN_CHUNK = 32 * 1024;
+const MAX_CHUNK = 25 * 1024 * 1024;
+const TARGET_CHUNK_MS = 600;
 
 export function pingStats(rtts, lost) {
   const used = rtts.length > WARMUP ? rtts.slice(WARMUP) : rtts;
@@ -15,7 +19,74 @@ export function pingStats(rtts, lost) {
   return { ping: mean, jitter, loss: (lost / (rtts.length + lost)) * 100 };
 }
 
-export const mbps = (bytes, ms) => (bytes * 8) / ms / 1000;
+export const mbps = (bytes, ms) => (ms > 0 ? (bytes * 8) / ms / 1000 : 0);
+
+/**
+ * Steady-state download speed from cumulative { t, bytes } samples.
+ * Drops the initial ramp-up window once enough time has elapsed so TCP
+ * slow-start does not drag down fast links, while falling back to the full
+ * span on slow links where few chunks arrive.
+ */
+export function steadyRate(samples, warmupRatio = 0.25, maxWarmupMs = 2000) {
+  if (!samples.length) return 0;
+  const last = samples[samples.length - 1];
+  if (last.t <= 0 || last.bytes <= 0) return 0;
+  if (last.t >= 3000) {
+    const cutoff = Math.min(last.t * warmupRatio, maxWarmupMs);
+    const base = samples.find(s => s.t >= cutoff);
+    if (base && last.t - base.t >= 500 && last.bytes > base.bytes) {
+      return mbps(last.bytes - base.bytes, last.t - base.t);
+    }
+  }
+  return mbps(last.bytes, last.t);
+}
+
+/**
+ * Aggregate upload speed from completed { start, end, bytes } transfers.
+ * Measures exact bytes transferred across the steady-state wall-clock window
+ * so overlapping streams sum accurately without inflating slow or partial runs.
+ */
+export function uploadRate(completed, warmupRatio = 0.25, maxWarmupMs = 2000) {
+  if (!completed.length) return 0;
+  let first = Infinity;
+  let last = 0;
+  for (const u of completed) {
+    if (u.start < first) first = u.start;
+    if (u.end > last) last = u.end;
+  }
+  const span = last - first;
+  if (span <= 0) return 0;
+
+  const rateOver = (from, to) => {
+    let total = 0;
+    for (const u of completed) {
+      const dur = u.end - u.start;
+      if (dur <= 0) continue;
+      const overlap = Math.min(u.end, to) - Math.max(u.start, from);
+      if (overlap > 0) total += u.bytes * (overlap / dur);
+    }
+    return mbps(total, to - from);
+  };
+
+  if (span >= 3000) {
+    const from = first + Math.min(span * warmupRatio, maxWarmupMs);
+    if (last - from >= 500) {
+      const steady = rateOver(from, last);
+      if (steady > 0) return steady;
+    }
+  }
+  return rateOver(first, last);
+}
+
+/** Adapt upload chunk size: ramp quickly on fast links, only shrink if genuinely slow (>2.5s). */
+export function nextChunkSize(current, tookMs) {
+  if (tookMs < TARGET_CHUNK_MS) {
+    const scale = Math.min(4, Math.max(2, TARGET_CHUNK_MS / Math.max(tookMs, 1)));
+    return Math.min(MAX_CHUNK, Math.round(current * scale));
+  }
+  if (tookMs > 2500) return Math.max(MIN_CHUNK, Math.round(current / 2));
+  return current;
+}
 
 /** fetch that treats an HTTP error status as a failure, never as test data. */
 async function request(url, options) {
@@ -30,9 +101,9 @@ function child(signal, ms) {
   const phase = new AbortController();
   const abort = () => phase.abort();
   signal.addEventListener('abort', abort);
-  const timer = setTimeout(abort, ms);
+  const timer = ms ? setTimeout(abort, ms) : null;
   const done = () => {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
     signal.removeEventListener('abort', abort);
     abort();
   };
@@ -45,13 +116,16 @@ export async function measurePing(signal, update) {
   const rtts = [];
   let lost = 0;
   let edge = null;
-  for (let i = 0; i < PINGS; i++) {
-    const { phase, done } = child(signal, 3000);
+  let limit = PINGS;
+  for (let i = 0; i < limit; i++) {
+    const { phase, done } = child(signal, 5000);
     const start = performance.now();
     try {
       const res = await request(`${HOST}/__down?bytes=0&r=${i}`, { method: 'HEAD', signal: phase.signal });
       rtts.push(performance.now() - start);
       edge ||= res.headers.get('cf-ray')?.split('-')[1]?.toUpperCase() || null;
+      // On high-latency connections, finish ping sooner so the test stays responsive.
+      if (i === WARMUP && pingStats(rtts, lost).ping > 400) limit = SLOW_PINGS;
     } catch (err) {
       signal.throwIfAborted();
       if (err.status) throw err;
@@ -68,56 +142,89 @@ export async function measurePing(signal, update) {
 export async function measureDownload(signal, update, duration = PHASE_MS) {
   const { phase, done } = child(signal, duration);
   const start = performance.now();
+  const samples = [];
   let bytes = 0;
-  const speed = () => mbps(bytes, performance.now() - start);
-  try {
-    await Promise.all(Array.from({ length: STREAMS }, async (_, i) => {
+  let lastSample = 0;
+  let failure = null;
+
+  const record = now => {
+    const t = now - start;
+    if (t > 0 && (t - lastSample >= 50 || samples.length === 0)) {
+      lastSample = t;
+      samples.push({ t, bytes });
+    }
+  };
+
+  async function worker(id) {
+    for (let n = 0; !phase.signal.aborted; n++) {
       try {
-        const res = await request(`${HOST}/__down?bytes=${DOWN_BYTES}&r=${i}`, { signal: phase.signal });
+        const res = await request(`${HOST}/__down?bytes=${DOWN_BYTES}&w=${id}&r=${n}`, { signal: phase.signal });
         const reader = res.body.getReader();
         for (;;) {
           const chunk = await reader.read();
           if (chunk.done) break;
           bytes += chunk.value.length;
-          if (performance.now() - start > 100) update({ download: speed() });
+          const now = performance.now();
+          record(now);
+          if (now - start > 100) update({ download: steadyRate(samples) });
         }
       } catch (err) {
-        if (!phase.signal.aborted) throw err;
+        if (phase.signal.aborted) break;
+        failure = err;
+        await pause(300);
       }
-    }));
+    }
+  }
+
+  try {
+    await Promise.all(Array.from({ length: STREAMS }, (_, i) => worker(i)));
     signal.throwIfAborted();
-    if (!bytes) throw new Error('no data received');
-    update({ download: speed() });
+    if (!bytes) throw failure || new Error('no data received');
+    samples.push({ t: performance.now() - start, bytes });
+    update({ download: steadyRate(samples) });
   } finally {
     done();
   }
 }
 
 export async function measureUpload(signal, update, duration = PHASE_MS) {
-  const { phase, done } = child(signal, duration);
-  let bytes = 0;
-  let time = 0; // summed over successful requests
-  let workers = 0; // streams with at least one successful request
+  // Managed timer so very slow links get a grace window until the first upload finishes.
+  const { phase, done } = child(signal, 0);
+  const phaseStart = performance.now();
+  const completed = [];
   let failure = null;
-  const speed = () => mbps(bytes, time) * workers;
+  let expired = false;
+  // Blob.slice is zero-copy and avoids Chromium's slow ArrayBufferView fetch path.
+  let pool = new Blob([new Uint8Array(MIN_CHUNK)]);
+  const payload = size => {
+    if (size > pool.size) pool = new Blob([new Uint8Array(size)]);
+    return pool.slice(0, size);
+  };
+
+  let graceTimer = null;
+  const mainTimer = setTimeout(() => {
+    expired = true;
+    if (completed.length) {
+      phase.abort();
+    } else {
+      graceTimer = setTimeout(() => phase.abort(), GRACE_MS);
+    }
+  }, duration);
 
   async function worker(id) {
-    let size = 100 * 1024;
-    let succeeded = false;
+    let size = MIN_CHUNK;
     for (let n = 0; !phase.signal.aborted; n++) {
-      const start = performance.now();
+      const reqStart = performance.now();
       try {
         const res = await request(`${HOST}/__up?w=${id}&r=${n}`, {
-          method: 'POST', body: new Blob([new Uint8Array(size)]), signal: phase.signal,
+          method: 'POST', body: payload(size), signal: phase.signal,
         });
         await res.arrayBuffer();
-        const took = performance.now() - start;
-        if (!succeeded) { succeeded = true; workers++; }
-        bytes += size;
-        time += took;
-        update({ upload: speed() });
-        // Aim for about 300ms a request so round trips do not dominate.
-        if (took < 300) size = Math.min(size * (took < 150 ? 4 : 2), MAX_CHUNK);
+        const reqEnd = performance.now();
+        completed.push({ start: reqStart - phaseStart, end: reqEnd - phaseStart, bytes: size });
+        update({ upload: uploadRate(completed) });
+        if (expired) { phase.abort(); break; }
+        size = nextChunkSize(size, reqEnd - reqStart);
       } catch (err) {
         if (phase.signal.aborted) break;
         failure = err;
@@ -129,9 +236,11 @@ export async function measureUpload(signal, update, duration = PHASE_MS) {
   try {
     await Promise.all(Array.from({ length: STREAMS }, (_, i) => worker(i)));
     signal.throwIfAborted();
-    if (!workers) throw failure || new Error('no upload finished in time');
-    update({ upload: speed() });
+    if (!completed.length) throw failure || new Error('no upload finished in time');
+    update({ upload: uploadRate(completed) });
   } finally {
+    clearTimeout(mainTimer);
+    if (graceTimer) clearTimeout(graceTimer);
     done();
   }
 }
@@ -148,6 +257,7 @@ export function timings(first, download) {
 
 const ms = value => (value == null ? null : value < 1 ? '<1 ms' : `${Math.round(value)} ms`);
 const unit = (value, digits, name) => (value == null ? null : `${value.toFixed(digits)} ${name}`);
+const speedText = value => (value == null ? null : `${value.toFixed(value < 1 ? 2 : 1)} Mbps`);
 
 function start() {
   const button = $('run');
@@ -164,19 +274,19 @@ function start() {
     const conn = r.finished ? navigator.connection : null;
     $('out').replaceChildren(kv([
       ['ip', info.ipv4 || info.ipv6],
-      ['download', unit(r.download, 1, 'Mbps'), 'big'],
-      ['upload', unit(r.upload, 1, 'Mbps'), 'big'],
+      ['download', speedText(r.download), 'big'],
+      ['upload', speedText(r.upload), 'big'],
       ['ping', unit(r.ping, 0, 'ms'), 'big'],
       ['jitter', unit(r.jitter, 1, 'ms'), 'big'],
       ['packet loss', r.loss == null ? null : `${r.loss.toFixed(1)}%`],
-      ['edge', r.edge || (r.finished ? info.colo : null)],
-      ['ttfb', ms(r.ttfb)],
-      ['dns', ms(r.dns)],
-      ['tls', ms(r.tls)],
+      ['test server', r.edge || (r.finished ? info.colo : null)],
+      ['first byte (ttfb)', ms(r.ttfb)],
+      ['dns lookup', ms(r.dns)],
+      ['encryption (tls)', ms(r.tls)],
       ['network', r.finished ? info.asOrganization || info.asn : null],
       ['location', r.finished ? [info.city, info.country].filter(Boolean).join(', ') : null],
       ['connection type', conn?.effectiveType],
-      ['bandwidth hint', conn?.downlink == null ? null : `${conn.downlink} Mbps`],
+      ['browser estimate', conn?.downlink == null ? null : `${conn.downlink} Mbps`],
     ]));
   }
 
@@ -193,7 +303,7 @@ function start() {
 
   function idle() {
     run = null;
-    button.textContent = 'run test';
+    button.textContent = 'start speed test';
   }
 
   async function test() {

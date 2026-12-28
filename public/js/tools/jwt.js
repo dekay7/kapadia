@@ -83,6 +83,8 @@ export function decode(token) {
 
 const block = part => (part.error ? el('p', 'err', part.error) : el('pre', '', part.text));
 
+const CLAIM_LABELS = { exp: 'expires (exp)', iat: 'issued (iat)', nbf: 'valid from (nbf)' };
+
 function show() {
   const token = $('token').value.trim();
   $('status').className = 'err';
@@ -90,11 +92,11 @@ function show() {
   if (!token) return $('out').replaceChildren();
   const jwt = decode(token);
   if (jwt.problem) $('status').textContent = `error: ${jwt.problem}`;
-  const claims = times(jwt.payload.value);
+  const claims = times(jwt.payload.value).map(([k, ...rest]) => [CLAIM_LABELS[k] || k, ...rest]);
   $('out').replaceChildren(
-    sec('header', block(jwt.header)),
-    sec('payload', block(jwt.payload), claims.length ? kv(claims) : ''),
-    sec('signature', block(jwt.signature)),
+    sec('header (token type & algorithm)', block(jwt.header)),
+    sec('payload (data inside)', block(jwt.payload), claims.length ? kv(claims) : ''),
+    sec('signature (not verified)', block(jwt.signature)),
   );
 }
 

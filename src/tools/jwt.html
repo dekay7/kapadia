@@ -1,12 +1,12 @@
 ---
 title: JWT decoder
-desc: decode a json web token
+desc: read the contents of a login token (jwt)
 order: 10
-note: runs in your browser. nothing is sent. the signature is not verified.
+note: runs in your browser. nothing is sent. does not check if the signature is valid.
 ---
 <form id="form">
-  <label for="token">token</label>
-  <textarea id="token" autocapitalize="none" spellcheck="false"></textarea>
+  <label for="token">paste a json web token (jwt)</label>
+  <textarea id="token" placeholder="eyJhbGciOi..." autocapitalize="none" spellcheck="false"></textarea>
 </form>
 <p id="status" role="status"></p>
 <div id="out" class="out"></div>

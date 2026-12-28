@@ -84,9 +84,9 @@ function showIP(data, own) {
       ['utc offset', g.utcOffset],
       ['coordinates', map],
     ])),
-    [g.org, g.asn, g.languages, g.currency].some(Boolean) ? sec('asn', kv([
+    [g.org, g.asn, g.languages, g.currency].some(Boolean) ? sec('network provider', kv([
       ['organisation', g.org],
-      ['asn', g.asn],
+      ['network id (asn)', g.asn],
       ['languages', g.languages],
       ['currency', g.currency],
     ])) : null,
@@ -142,7 +142,7 @@ function showDomain(data) {
       ['spf record', data.spf],
       ['dmarc record', data.dmarc],
     ])),
-    sec('certificates', late(data.subdomainsTimedOut, 'crt.sh'), ...certificates),
+    sec('subdomains (from certificates)', late(data.subdomainsTimedOut, 'crt.sh'), ...certificates),
   ];
 }
 
@@ -216,7 +216,7 @@ function showEmail(data) {
   return [
     sec('address', kv([
       ['address', data.email],
-      ['local part', data.localPart],
+      ['username part', data.localPart],
       ['domain', data.domain],
       ['mail server', mailServer, mailServer === 'configured' ? 'ok' : 'warn'],
       ['free provider', data.isFreeProvider ? 'yes' : 'no'],
@@ -225,19 +225,19 @@ function showEmail(data) {
       ['mail provider', data.mailProvider],
       data.domainHasWebsite !== undefined && website,
     ])),
-    sec('mx', mx.length && !nullMx
+    sec('mail servers (mx)', mx.length && !nullMx
       ? kv(mx.map(r => [`priority ${r.priority}`, r.exchange]))
-      : note(nullMx ? 'null mx, this domain does not accept email' : 'no mx records found', 'warn')),
-    sec('spf', kv(data.hasSPF ? [
+      : note(nullMx ? 'this domain refuses all email (null mx)' : 'no mail servers found', 'warn')),
+    sec('sender policy (spf)', kv(data.hasSPF ? [
       ['status', data.spfStatus || 'present', /\+all|\?all/.test(data.spfStatus) ? 'warn' : 'ok'],
       data.spfLookupCount !== undefined && ['dns lookups',
         `${data.spfLookupCount} of 10${lookups[data.spfLookupWarning] ?? ''}`, data.spfLookupWarning ? 'warn' : ''],
       ['record', data.spf],
     ] : [['status', 'missing, mail from this domain can be spoofed', 'warn']])),
-    sec('dmarc', data.hasDMARC
+    sec('anti-spoofing policy (dmarc)', data.hasDMARC
       ? showDMARC(data.dmarcParsed, data.dmarc)
       : kv([['status', 'missing, no policy', 'warn']])),
-    sec('dkim', selectors.length
+    sec('email signing (dkim)', selectors.length
       ? kv([
         ['found', `${selectors.length} of ${checked} common selectors`],
         ...selectors.map(s => [s.selector,
@@ -246,7 +246,7 @@ function showEmail(data) {
         unread > 0 && ['could not check', `${unread} selectors`, 'warn'],
       ])
       : note(noKey, 'warn')),
-    standards.length ? sec('other standards', kv(standards)) : null,
+    standards.length ? sec('extra mail security', kv(standards)) : null,
   ];
 }
 

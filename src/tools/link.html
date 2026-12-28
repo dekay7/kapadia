@@ -1,14 +1,14 @@
 ---
 title: Link inspector
-desc: see where a link goes before you open it
+desc: check where a link goes before opening it
 order: 2
-note: fetched at the edge, so the target never sees you. nothing is logged.
+note: checked from our server, so the destination never sees your ip. nothing is logged.
 ---
 <form id="form">
-  <label for="url">url</label>
+  <label for="url">link to check</label>
   <div class="row">
     <input id="url" type="text" placeholder="https://example.com/some/path" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" required>
-    <button type="submit">inspect</button>
+    <button type="submit">check link</button>
   </div>
 </form>
 <p id="status" role="status"></p>

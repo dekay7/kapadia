@@ -7,11 +7,11 @@ order: 1
 
 | Result | How it is measured |
 |---|---|
-| download | 4 parallel streams for 10 seconds |
-| upload | 4 parallel streams for 10 seconds, in requests of 100 KB to 15 MB. Speed is bytes sent over the time of successful requests, times the number of working streams |
-| ping | mean round trip of 20 small HTTPS requests, ignoring the first 3 |
+| download | 4 parallel streams looping for 10 seconds, measuring steady-state speed after initial ramp-up |
+| upload | 4 parallel streams for 10 seconds, adapting chunk size from 32 KB to 25 MB and measuring confirmed bytes over the steady-state window |
+| ping | mean round trip of up to 20 small HTTPS requests (10 on high-latency links), ignoring the first 3 |
 | jitter | standard deviation of those round trips |
-| packet loss | share of the 20 requests that failed or took over 3 seconds. These are HTTP requests, not packets |
+| packet loss | share of ping requests that failed or took over 5 seconds. These are HTTP requests, not packets |
 | edge | the Cloudflare location that answered |
 | ttfb, dns, tls | from your browser's resource timing, shown only when it reports them |
 | connection type, bandwidth hint | your browser's own estimate, where it has one |

@@ -45,9 +45,9 @@ function show() {
   try {
     const r = subnet($('cidr').value);
     $('out').replaceChildren(kv([
-      ['network', r.network], ['hosts', r.hosts], ['broadcast', r.broadcast],
-      ['usable', r.usable.toLocaleString()], ['total', r.total.toLocaleString()],
-      ['mask', r.mask], ['wildcard', r.wildcard], ['binary mask', r.binary],
+      ['network', r.network], ['usable range', r.hosts], ['broadcast', r.broadcast],
+      ['usable addresses', r.usable.toLocaleString()], ['total addresses', r.total.toLocaleString()],
+      ['subnet mask', r.mask], ['wildcard mask', r.wildcard], ['binary mask', r.binary],
     ]));
     $('status').textContent = '';
   } catch (err) {

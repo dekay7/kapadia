@@ -269,7 +269,7 @@ export function outputName(name, type) {
 }
 
 function stripper(file, type) {
-  const button = el('button', '', 'strip and download');
+  const button = el('button', '', 'remove metadata & download');
   button.type = 'button';
   const status = el('p', 'note');
   status.setAttribute('role', 'status');
@@ -279,7 +279,7 @@ function stripper(file, type) {
     busy = true;
     button.setAttribute('aria-busy', 'true');
     status.className = 'note';
-    status.textContent = 'stripping...';
+    status.textContent = 'removing metadata...';
     try {
       const blob = await strip(file, type);
       const a = el('a');
@@ -288,7 +288,7 @@ function stripper(file, type) {
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       const changed = blob.type === type ? '' : ` saved as ${short(blob.type)}, not ${short(type)}.`;
-      status.textContent = `stripped: ${size(file.size)} to ${size(blob.size)}.${changed}`;
+      status.textContent = `saved clean copy: ${size(file.size)} to ${size(blob.size)}.${changed}`;
     } catch (err) {
       status.className = 'err';
       status.textContent = `error: ${err.message}`;
@@ -316,12 +316,12 @@ function report(file, { type, meta, failed }) {
   }
   let more = null;
   if (rest.length) {
-    more = el('details', '', el('summary', '', `${items.length ? 'other' : 'all'} tags (${rest.length})`), kv(rest));
+    more = el('details', '', el('summary', '', `${items.length ? 'other hidden' : 'all'} tags (${rest.length})`), kv(rest));
   }
   return sec(file.name,
     el('p', scored ? scored.level : 'warn', scored
-      ? `score ${scored.score}/100, grade ${scored.grade}. ${scored.verdict}`
-      : 'score unknown: the metadata could not be fully read. strip it before sharing'),
+      ? `privacy score ${scored.score}/100, grade ${scored.grade}. ${scored.verdict}`
+      : 'score unknown: the metadata could not be fully read. remove metadata before sharing'),
     el('p', 'note', `${short(type)}, ${size(file.size)}`),
     items.length ? findings(items) : null,
     more,

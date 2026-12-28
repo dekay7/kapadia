@@ -16,14 +16,24 @@ export function report(result) {
   ].join('\n');
 }
 
+const STAGE_LABELS = {
+  network: 'downloads from internet',
+  interpreter: 'runs code',
+  privilege: 'asks for admin access',
+  transform: 'decodes or unpacks',
+  write: 'writes to file',
+  read: 'reads file',
+  execute: 'runs program',
+};
+
 function view(input, result) {
   const { highestSeverity, findingCount, stageCount } = result.summary;
   const summary = findingCount
-    ? el('p', '', 'highest severity: ', el('span', highestSeverity, highestSeverity),
-      `. ${count(findingCount, 'finding')} in ${count(stageCount, 'stage')}. this is not a safety verdict.`)
-    : el('p', '', 'nothing found. this is not a safety verdict.');
+    ? el('p', '', 'highest risk: ', el('span', highestSeverity, highestSeverity),
+      `. ${count(findingCount, 'warning')} across ${count(stageCount, 'step')}. no tool can guarantee a command is safe.`)
+    : el('p', '', 'no warnings found. this does not guarantee the command is safe.');
 
-  const stages = result.stages.map(s => el('li', '', el('span', 'dim', s.kind), ' ', s.label));
+  const stages = result.stages.map(s => el('li', '', el('span', 'dim', STAGE_LABELS[s.kind] || s.kind), ': ', s.label));
 
   const items = result.findings.map(f => {
     const { start, end } = f.evidence[0];
@@ -49,11 +59,11 @@ function view(input, result) {
 
   return [
     summary,
-    result.truncated ? el('p', 'warn', 'the input is over the limit. only the first part was analyzed.') : null,
+    result.truncated ? el('p', 'warn', 'the command is over the limit. only the first part was checked.') : null,
     // .man gives the list numbers room inside the page.
-    stages.length ? sec('stages', el('div', 'man', el('ol', '', ...stages))) : null,
-    items.length ? sec('findings', findings(items)) : null,
-    el('details', '', el('summary', '', 'limitations'), ...result.limitations.map(line => el('p', 'dim', line))),
+    stages.length ? sec('what this command does (step by step)', el('div', 'man', el('ol', '', ...stages))) : null,
+    items.length ? sec('warnings', findings(items)) : null,
+    el('details', '', el('summary', '', 'what this tool cannot check'), ...result.limitations.map(line => el('p', 'dim', line))),
     copy,
   ];
 }

@@ -1,11 +1,12 @@
 ---
 title: Speed test
-desc: measure download, upload and latency
+desc: test your internet speed
 order: 1
-note: traffic goes from your browser to speed.cloudflare.com, which sees your ip. nothing is logged here.
+note: connects directly to speed.cloudflare.com, which sees your ip. nothing is logged here.
 ---
-<button type="button" id="run">run test</button>
+<button type="button" id="run">start speed test</button>
 <p id="status" role="status"></p>
 <div id="out" class="out"></div>
+<p class="note">or run from a terminal:</p>
 <p>curl -sL https://kapadia.org/tools/speed/kapadia-speed.sh | sh</p>
 <p><a href="/tools/speed/kapadia-speed.sh">kapadia-speed.sh</a> <span class="dim">needs curl, awk and dd</span></p>

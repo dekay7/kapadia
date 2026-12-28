@@ -1,14 +1,14 @@
 ---
 title: Supply chain auditor
-desc: audit third-party scripts on a page
+desc: check external scripts loaded by a website
 order: 5
-note: fetched at the edge, so the target never sees you. nothing is logged.
+note: checked from our server, so the website never sees your ip. nothing is logged.
 ---
 <form id="form">
-  <label for="url">page url</label>
+  <label for="url">website address</label>
   <div class="row">
     <input id="url" type="text" placeholder="https://example.com" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" required>
-    <button type="submit">audit</button>
+    <button type="submit">check scripts</button>
   </div>
 </form>
 <p id="status" role="status"></p>

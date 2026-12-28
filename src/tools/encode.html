@@ -1,20 +1,20 @@
 ---
 title: Encoder
-desc: encode and decode base64, url, hex, html
+desc: convert text (base64, url, hex, html)
 order: 7
 note: runs in your browser. nothing is sent.
 ---
 <form id="form">
-  <label for="op">operation</label>
+  <label for="op">format</label>
   <select id="op">
-    <option value="b64-encode">base64 encode</option>
-    <option value="b64-decode">base64 decode</option>
-    <option value="url-encode">url encode</option>
-    <option value="url-decode">url decode</option>
-    <option value="hex-encode">hex encode</option>
-    <option value="hex-decode">hex decode</option>
-    <option value="html-encode">html entity encode</option>
-    <option value="html-decode">html entity decode</option>
+    <option value="b64-encode">base64 encode (text to base64)</option>
+    <option value="b64-decode">base64 decode (base64 to text)</option>
+    <option value="url-encode">url encode (make text safe for links)</option>
+    <option value="url-decode">url decode (read encoded link text)</option>
+    <option value="hex-encode">hex encode (text to hex bytes)</option>
+    <option value="hex-decode">hex decode (hex bytes to text)</option>
+    <option value="html-encode">html encode (escape &lt;, &gt;, &amp; for web pages)</option>
+    <option value="html-decode">html decode (turn &amp;amp; entities back into text)</option>
   </select>
   <div class="cols">
     <div>

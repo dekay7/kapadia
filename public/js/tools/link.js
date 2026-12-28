@@ -70,15 +70,15 @@ function domainRows(data) {
         : expiry < 0 ? ['expired', `${days(-expiry)} ago`, 'err']
           : ['expires in', days(expiry), expiry < 30 ? 'warn' : ''],
       ['updated', date(d.updated)],
-      ['rdap status', d.status?.join(', ')],
+      ['domain status', d.status?.join(', ')],
       ['name servers', d.nameservers?.join(', ')]);
   } else if (data.rdapError) {
-    rows.push(['rdap', 'no registration record found, or the lookup failed', 'warn']);
+    rows.push(['registration', 'no registration record found, or the lookup failed', 'warn']);
   }
   rows.push(
-    ['ipv4 (a)', data.dns?.a?.join(', ')],
-    ['ipv6 (aaaa)', data.dns?.aaaa?.join(', ')],
-    data.finalTld ? ['tld', `.${data.finalTld}${data.suspiciousTld ? ' (often abused)' : ''}`, data.suspiciousTld ? 'warn' : ''] : null);
+    ['ip address (ipv4)', data.dns?.a?.join(', ')],
+    ['ip address (ipv6)', data.dns?.aaaa?.join(', ')],
+    data.finalTld ? ['domain ending', `.${data.finalTld}${data.suspiciousTld ? ' (often abused)' : ''}`, data.suspiciousTld ? 'warn' : ''] : null);
   return rows;
 }
 
@@ -107,15 +107,15 @@ export function render(data) {
   const domain = kv(domainRows(data));
   return [
     summary(data),
-    data.signals?.length ? sec('signals', findings(data.signals.map(s => ({
+    data.signals?.length ? sec('warnings & signals', findings(data.signals.map(s => ({
       level: s.level,
       text: s.reason,
       detail: s.deduction > 0 ? `-${s.deduction} points` : null,
     })))) : null,
     // "man" is what indents a numbered list
-    hops.length ? sec('redirect chain', el('div', 'man', el('ol', '', ...hops.map((h, i) => hopItem(h, i === hops.length - 1))))) : null,
-    domain.childNodes.length ? sec('domain', domain) : null,
-    headers ? sec('response headers', kv(headerRows(headers))) : null,
+    hops.length ? sec('where this link goes', el('div', 'man', el('ol', '', ...hops.map((h, i) => hopItem(h, i === hops.length - 1))))) : null,
+    domain.childNodes.length ? sec('website registration', domain) : null,
+    headers ? sec('security headers', kv(headerRows(headers))) : null,
   ];
 }
 

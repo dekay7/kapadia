@@ -325,7 +325,7 @@ function osint(ip, domain) {
   ].filter(Boolean);
   if (!targets.length) return null;
 
-  const button = el('button', '', 'run osint check');
+  const button = el('button', '', 'check sender ip & domain');
   button.type = 'button';
   const results = el('div', 'out');
   results.setAttribute('role', 'status');
@@ -335,7 +335,7 @@ function osint(ip, domain) {
     if (busy) return;
     busy = true;
     button.setAttribute('aria-busy', 'true');
-    results.replaceChildren(el('p', 'dim', 'running...'));
+    results.replaceChildren(el('p', 'dim', 'checking...'));
     const blocks = await Promise.all(targets.map(async ({ label, mode, target, rows }) => {
       let body;
       try {
@@ -350,8 +350,8 @@ function osint(ip, domain) {
     button.removeAttribute('aria-busy');
   });
 
-  return sec('osint',
-    el('p', 'note', `sends only ${targets.map(t => `the ${t.label} (${t.target})`).join(' and ')}. a mail server's reverse-dns name is also looked up to confirm it.`),
+  return sec('sender background check',
+    el('p', 'note', `sends only ${targets.map(t => `the ${t.label} (${t.target})`).join(' and ')}. a mail server's hostname is also looked up to confirm it.`),
     button, results);
 }
 
@@ -389,12 +389,12 @@ function report(headers) {
     problems.length
       ? findings(problems.map(p => ({ level: p.level, text: p.text, detail: p.points ? `-${p.points} points` : null })))
       : el('p', 'dim', 'no problems found'),
-    sec('authentication', kv([
+    sec('authentication (spf, dkim, dmarc)', kv([
       authRow('spf', auth.mailfrom && `smtp.mailfrom=${auth.mailfrom}`),
       authRow('dkim', auth.dkimDomain && `d=${auth.dkimDomain}`, auth.dkimSelector && `s=${auth.dkimSelector}`, auth.dkimAlg && `a=${auth.dkimAlg}`),
       authRow('dmarc', auth.dmarcPolicy && `p=${auth.dmarcPolicy}`),
     ])),
-    sec('sender', kv([
+    sec('sender details', kv([
       ...['from', 'to', 'reply-to', 'return-path', 'date', 'subject', 'message-id'].map(name => [name, first(headers, name)]),
       domainRow('from domain', domains.from),
       domainRow('dkim domain', domains.dkim),
@@ -402,7 +402,7 @@ function report(headers) {
       domainRow('reply-to domain', domains.replyTo),
       domainRow('message-id domain', domains.messageId),
     ])),
-    relay.length ? sec('relay path', el('div', 'man', el('ol', '', ...relay))) : null,
+    relay.length ? sec('delivery path (oldest to newest)', el('div', 'man', el('ol', '', ...relay))) : null,
     osint(hops[0]?.ip, domains.from),
   ];
 }

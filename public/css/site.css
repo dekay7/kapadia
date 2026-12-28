@@ -21,7 +21,7 @@
   --vermilion: #c42a18;
   --crimson: #b00019;
   --accent: var(--crimson);
-  --label: 18ch;
+  --label: 20ch;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -79,7 +79,7 @@ a { color: var(--accent); text-underline-offset: 0.2em; text-decoration-thicknes
 
 /* ── Prompt ───────────────────────────────────────────────────────────── */
 
-.prompt { display: flex; align-items: baseline; }
+.prompt { display: flex; flex-wrap: wrap; align-items: baseline; }
 .prompt h1 { flex: none; white-space: pre; }
 .prompt h1 a { text-decoration: none; }
 .prompt h1 a:hover { text-decoration: underline; }
@@ -87,7 +87,7 @@ a { color: var(--accent); text-underline-offset: 0.2em; text-decoration-thicknes
 
 /* The suggestion and the input share one grid cell and one font, so the
    suggestion always starts exactly where the typed text ends. */
-.prompt-line { display: grid; flex: 1; min-width: 0; }
+.prompt-line { display: grid; flex: 1 1 12ch; min-width: 12ch; }
 .prompt-line > * {
   grid-area: 1 / 1; min-width: 0; margin: 0; padding: 0; border: 0;
   font: inherit; letter-spacing: 0; white-space: pre; overflow: hidden;
@@ -117,6 +117,10 @@ a { color: var(--accent); text-underline-offset: 0.2em; text-decoration-thicknes
 @media (scripting: none) { .prompt-line, .prompt-menu { display: none; } }
 
 /* ── Listings ─────────────────────────────────────────────────────────── */
+
+.cmd span { color: var(--accent); }
+.cmd i { font-style: normal; color: var(--dim); }
+.cmd + .ls { margin-top: 0.35rem; }
 
 /* The names are one column painted with the picture's gradient. */
 .ls {

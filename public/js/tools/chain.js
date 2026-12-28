@@ -44,28 +44,28 @@ const tone = value => (value === false ? 'bad' : value === true ? '' : 'dim');
 
 export function resourceRows(r) {
   const n = r.npm;
-  const unread = r.error ? 'not checked: fetch or analysis failed' : r.truncated ? 'not checked: too big to hash' : null;
+  const unread = r.error ? 'not checked: could not download or read' : r.truncated ? 'not checked: file too large to hash' : null;
   return [
     ['url', r.src],
     ['error', r.error, 'err'],
-    r.truncated ? ['truncated', 'too big to hash', 'warn'] : null,
+    r.truncated ? ['truncated', 'file too large to hash', 'warn'] : null,
     ['risk score', r.risk_score],
     ['sha-256', r.sha256],
     ['sha-256 b64', r.sha256b64],
     ['sha-512', r.sha512],
     ['sha-512 b64', r.sha512b64],
-    ['sri present', yesNo(r.sri_present, 'unknown')],
-    ['sri expected', r.sri_expected],
-    ['sri match', yesNo(r.sri_match, unread || (r.sri_present ? 'could not be compared' : 'no sri to compare')), tone(r.sri_match)],
+    ['integrity lock (sri)', yesNo(r.sri_present, 'unknown')],
+    ['expected hash', r.sri_expected],
+    ['matches expected hash', yesNo(r.sri_match, unread || (r.sri_present ? 'could not be compared' : 'no integrity lock set')), tone(r.sri_match)],
     n ? ['cdn', n.cdn] : null,
     n?.pkg ? ['npm package', `${n.pkg}@${n.version}`] : ['npm package', 'none recognised', 'dim'],
     n ? ['npm file', n.file] : null,
     n ? ['npm integrity', n.integrity ? `${n.integrity}${n.integrity_type ? ` (${n.integrity_type})` : ''}` : n.error || 'not published'] : null,
-    n ? ['npm match', yesNo(r.npm_match, unread || (n.integrity_type === 'tarball'
+    n ? ['matches npm package', yesNo(r.npm_match, unread || (n.integrity_type === 'tarball'
       ? 'cannot be compared: the registry hashes the whole package' : 'cannot be compared')), tone(r.npm_match)] : null,
-    ['consensus', r.consensus_match === true ? 'same content on two fetches'
-      : r.consensus_match === false ? 'different content on two fetches. this may indicate content injection'
-        : unread || (r.sri_match === true ? 'not needed: sri matched' : 'could not be compared'), tone(r.consensus_match)],
+    ['consistency check', r.consensus_match === true ? 'same content on two downloads'
+      : r.consensus_match === false ? 'different content on two downloads. the file may be changing or tampered with'
+        : unread || (r.sri_match === true ? 'not needed: integrity hash matched' : 'could not be compared'), tone(r.consensus_match)],
   ];
 }
 
@@ -107,20 +107,20 @@ export function render(data) {
   return [
     el('div', '',
       el('p', `big ${riskClass}`, `${t.risk} risk, score ${data.overall_score}`),
-      clean ? el('p', 'dim', 'no tampering indicators found') : null,
-      t.unverified ? el('p', 'warn', 'some resources could not be checked') : null),
+      clean ? el('p', 'dim', 'no signs of tampering found') : null,
+      t.unverified ? el('p', 'warn', 'some external files could not be checked') : null),
     kv([
-      ['page', data.fetched_url],
-      ['resources', t.resources],
-      ['protected', t.protected],
+      ['website', data.fetched_url],
+      ['external files', t.resources],
+      ['protected (locked)', t.protected],
       ['unprotected', t.unprotected, t.unprotected ? 'warn' : ''],
-      t.mismatch ? ['sri mismatch', t.mismatch, 'bad'] : null,
-      ['not checked', t.unverified, t.unverified ? 'warn' : ''],
+      t.mismatch ? ['hash mismatch', t.mismatch, 'bad'] : null,
+      ['could not check', t.unverified, t.unverified ? 'warn' : ''],
     ]),
     ...notes.map(note => el('p', 'warn', note)),
     data.resources.length
-      ? sec('resources', el('ul', '', ...byRisk(data.resources).map(resource)))
-      : el('p', 'dim', 'no third-party scripts or stylesheets found'),
+      ? sec('external scripts & styles', el('ul', '', ...byRisk(data.resources).map(resource)))
+      : el('p', 'dim', 'no external scripts or stylesheets found'),
     copyButton(data),
   ];
 }

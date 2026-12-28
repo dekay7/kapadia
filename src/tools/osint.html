@@ -1,11 +1,11 @@
 ---
 title: OSINT lookup
-desc: look up an ip, domain, username or email
+desc: look up an ip, website, username or email
 order: 12
-note: looked up at the edge, so sources never see your ip. nothing is logged.
+note: looked up from our server, so outside services never see your ip. nothing is logged.
 ---
 <form id="form">
-  <label for="target">ip, domain, username or email</label>
+  <label for="target">ip address, website, username or email</label>
   <div class="row">
     <input id="target" type="text" placeholder="example.com" autocomplete="off" autocapitalize="none" spellcheck="false">
     <button type="submit">look up</button>
@@ -14,11 +14,11 @@ note: looked up at the edge, so sources never see your ip. nothing is logged.
     <legend class="sr-only">look up as</legend>
     <label><input type="radio" name="mode" value="auto" checked>auto</label>
     <label><input type="radio" name="mode" value="ip">ip</label>
-    <label><input type="radio" name="mode" value="domain">domain</label>
+    <label><input type="radio" name="mode" value="domain">website</label>
     <label><input type="radio" name="mode" value="username">username</label>
     <label><input type="radio" name="mode" value="email">email</label>
   </fieldset>
-  <button id="self" type="button">my ip</button>
+  <button id="self" type="button">check my ip</button>
 </form>
 <p id="status" role="status"></p>
 <div id="out" class="out"></div>

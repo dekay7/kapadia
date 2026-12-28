@@ -1,19 +1,19 @@
 ---
 title: Hash generator
-desc: hash text or a file
+desc: create a fingerprint (hash) of text or a file
 order: 9
-note: runs in your browser. nothing is sent.
+note: runs in your browser. files never leave your device.
 vendor: spark-md5.min.js
 ---
 <form id="form">
-  <label for="text">text</label>
+  <label for="text">text to hash</label>
   <textarea id="text" autocapitalize="none" spellcheck="false"></textarea>
-  <label class="drop" id="drop">or drop a file here, up to 2 GB
+  <label class="drop" id="drop">or drop a file here to fingerprint it (up to 2 GB)
     <input type="file">
   </label>
   <div>
-    <label for="expected">expected hash (optional)</label>
-    <input id="expected" type="text" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <label for="expected">compare with an expected hash (optional)</label>
+    <input id="expected" type="text" placeholder="paste a hash to check if it matches" autocomplete="off" autocapitalize="none" spellcheck="false">
   </div>
   <button type="button" id="clear">clear</button>
 </form>
