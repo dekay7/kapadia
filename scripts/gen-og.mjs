@@ -49,9 +49,13 @@ function findChrome() {
   throw new Error('Chromium binary not found');
 }
 
-function renderHtml({ path, desc }) {
-  const lines = Array.isArray(desc) ? desc : [desc];
-  const fullLen = 'kapadia.org'.length + (path ? path.length : 0) + 3;
+function splitSentences(text) {
+  return Array.isArray(text) ? text : String(text).trim().split(/(?<=\.)\s+/).filter(Boolean);
+}
+
+function renderHtml({ path, cmd = '', desc }) {
+  const lines = splitSentences(desc);
+  const fullLen = 'kapadia.org'.length + (path ? path.length : 0) + (cmd ? cmd.length + 1 : 0) + 3;
   const promptPx = fullLen > 26 ? 48 : fullLen > 20 ? 58 : 68;
   const cursorH = Math.round(promptPx * 0.86);
   const cursorW = Math.round(promptPx * 0.42);
@@ -77,12 +81,6 @@ html, body {
   color: #ece7e2;
   font-family: 'JetBrains Mono', monospace;
   -webkit-font-smoothing: antialiased;
-}
-.top-bar {
-  position: absolute;
-  top: 0; left: 0; right: 0;
-  height: 10px;
-  background: linear-gradient(90deg, #ec8617 0%, #d6550c 50%, #b00019 100%);
 }
 .wrap {
   position: relative;
@@ -127,6 +125,11 @@ html, body {
   font-weight: 400;
   margin: 0 20px;
 }
+.cmd {
+  color: #ece7e2;
+  font-weight: 500;
+  margin-right: 16px;
+}
 .cursor {
   display: inline-block;
   width: ${cursorW}px;
@@ -149,7 +152,6 @@ html, body {
 </style>
 </head>
 <body>
-<div class="top-bar"></div>
 <div class="wrap">
   <div class="brand">
     <svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
@@ -160,7 +162,7 @@ html, body {
       <path d="M7 9l7 7-7 7M17 23h8" fill="none" stroke="url(#g)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>
     <div class="prompt">
-      <span class="host">kapadia.org</span>${path ? `<span class="trail">${esc(path)}</span>` : ''}<span class="sigil">$</span><span class="cursor"></span>
+      <span class="host">kapadia.org</span>${path ? `<span class="trail">${esc(path)}</span>` : ''}<span class="sigil">$</span>${cmd ? `<span class="cmd">${esc(cmd)}</span>` : ''}<span class="cursor"></span>
     </div>
   </div>
   <div class="desc">${lines.map(l => `<p><span class="hash">#</span> ${esc(l)}</p>`).join('')}</div>
@@ -179,10 +181,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     {
       url: '/',
       path: '',
-      desc: [
-        'privacy-first security and network tools.',
-        'most run in your browser; nothing is logged by me.',
-      ],
+      cmd: 'ls',
+      desc: 'privacy-first security and network tools. most run in your browser; nothing is logged by me.',
     },
     {
       url: '/man/',

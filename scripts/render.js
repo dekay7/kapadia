@@ -103,6 +103,11 @@ function write(file, text) {
 const ls = rows => `<ul class="ls">\n${rows.map(([href, name, desc, id]) =>
   `<li${id ? ` id="${id}"` : ''}><a href="${href}">${esc(name)}<span>${esc(desc)}</span></a></li>`).join('\n')}\n</ul>`;
 
+const noteBlock = (text, suffix = '') => {
+  const lines = text.trim().split(/(?<=\.)\s+/).filter(Boolean);
+  return `<div class="note">\n${lines.map((line, i) => `<p># ${line}${i === lines.length - 1 ? suffix : ''}</p>`).join('\n')}\n</div>`;
+};
+
 const tools = load('src/tools');
 const pages = load('src/pages');
 const manuals = load('content/man');
@@ -111,7 +116,7 @@ for (const t of tools) {
   if (!t.note) throw new Error(`src/tools/${t.name}.html: missing "note" (say where the data goes)`);
   write(`${t.name}/index.html`, page({
     url: `/${t.name}/`, path: `/${t.name}`, title: t.title, desc: t.desc,
-    body: `<p class="note"># ${t.note} <a href="/man/${t.name}/">man ${t.name}</a></p>
+    body: `${noteBlock(t.note, ` <a href="/man/${t.name}/">man ${t.name}</a>`)}
 <noscript><p class="err">this tool needs javascript.</p></noscript>
 ${t.body}`,
     scripts: [
@@ -163,7 +168,7 @@ for (const p of pages) {
 write('index.html', page({
   home: true, url: '/', title: 'kapadia.org', desc: 'Small security and network tools that run in your browser or at the edge.',
   // functions/_middleware.js fills #visitor in before the page is sent.
-  body: `<dl class="kv" id="visitor" hidden></dl>\n<p class="note"># privacy-first security and network tools. most run in your browser; nothing is logged by me. click a tool or type a command below.</p>\n<p class="cmd"><a href="/">kapadia.org</a> <i aria-hidden="true">$</i> ls</p>\n${ls([
+  body: `<dl class="kv" id="visitor" hidden></dl>\n${noteBlock('privacy-first security and network tools. most run in your browser; nothing is logged by me. click a tool or type a command below.')}\n<p class="cmd"><a href="/">kapadia.org</a> <i aria-hidden="true">$</i> ls</p>\n${ls([
     ...tools.map(t => [`/${t.name}/`, t.name, t.desc]),
     ['/man/curl/', 'curl', 'print your ip: curl kapadia.org'],
     ['/api/', 'api', 'json api cheatsheet and examples'],
