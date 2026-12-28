@@ -81,11 +81,12 @@ test('no leftover todo or placeholder text', () => {
 });
 
 test('every page has social preview metadata and assets exist', () => {
-  assert.ok(existsSync(join(root, 'assets/og.png')), 'public/assets/og.png');
   assert.ok(existsSync(join(root, 'assets/apple-touch-icon.png')), 'public/assets/apple-touch-icon.png');
   everyPage(({ html }) => {
     const missing = [];
-    if (!html.includes('property="og:image" content="https://kapadia.org/assets/og.png"')) missing.push('og:image');
+    const ogMatch = html.match(/property="og:image" content="https:\/\/kapadia\.org(\/assets\/og\/[^"]+\.png)"/);
+    if (!ogMatch) missing.push('og:image');
+    else if (!existsSync(join(root, ogMatch[1]))) missing.push(`missing ${ogMatch[1]}`);
     if (!html.includes('name="twitter:card" content="summary_large_image"')) missing.push('twitter:card');
     if (!html.includes('rel="apple-touch-icon"')) missing.push('apple-touch-icon');
     return missing;

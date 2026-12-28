@@ -46,8 +46,16 @@ function prompt(path, focus) {
 
 const log = '<output class="prompt-log" id="prompt-log"></output>';
 
+function ogImageFor(url, noindex) {
+  if (noindex) return `${SITE}/assets/og/home.png`;
+  const slug = url.replace(/^\/+|\/+$/g, '').replace(/\//g, '-') || 'home';
+  return `${SITE}/assets/og/${slug}.png`;
+}
+
 function page({ url, path, title, desc, body, scripts = [], home = false, noindex = false }) {
   const main = `<main>\n${body}\n</main>`;
+  const ogImage = ogImageFor(url, noindex);
+  const ogAlt = home ? 'kapadia.org' : `${title} - kapadia.org`;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -61,15 +69,15 @@ ${noindex ? '<meta name="robots" content="noindex">' : `<link rel="canonical" hr
 <meta property="og:url" content="${SITE}${url}">
 <meta property="og:title" content="${esc(home ? 'kapadia.org' : title)}">
 <meta property="og:description" content="${esc(desc)}">
-<meta property="og:image" content="${SITE}/assets/og.png">
+<meta property="og:image" content="${ogImage}">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="kapadia.org — privacy-first security and network tools">
+<meta property="og:image:alt" content="${esc(ogAlt)}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="${esc(home ? 'kapadia.org' : title)}">
 <meta name="twitter:description" content="${esc(desc)}">
-<meta name="twitter:image" content="${SITE}/assets/og.png">
+<meta name="twitter:image" content="${ogImage}">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
