@@ -567,12 +567,17 @@ export async function checkUsername(username) {
     {
       id:         'npm',
       label:      'npm',
-      apiUrl:     `https://registry.npmjs.org/-/user/org.couchdb.user:${encodeURIComponent(username)}`,
+      // The user endpoint needs a login, so ask which packages the name maintains.
+      apiUrl:     `https://registry.npmjs.org/-/v1/search?text=maintainer:${encodeURIComponent(username.toLowerCase())}&size=5`,
       profileUrl: `https://www.npmjs.com/~${encodeURIComponent(username)}`,
-      // npm's CouchDB registry may expose the account email publicly;
-      // we surface it here only because the subject made it public on npm.
-      parse: j => ({ found: true, data: j ? { email: j.email || null } : null }),
-      allowBadJson: true,
+      parse(j) {
+        if (!Number.isInteger(j?.total) || !Array.isArray(j.objects)) throw new Error('unexpected reply');
+        if (j.total === 0) return { found: false, note: 'no public packages' };
+        return {
+          found: true,
+          data: { packages: j.total, latest: j.objects.slice(0, 5).map(o => o.package?.name).filter(Boolean).join(', ') },
+        };
+      },
     },
   ];
 
@@ -582,7 +587,7 @@ export async function checkUsername(username) {
       // Only a 404 means "no such account". Anything else is a failed lookup.
       if (res.status === 404) return { found: false };
       if (!res.ok) return { found: false, error: `HTTP ${res.status}` };
-      return p.parse(p.allowBadJson ? await res.json().catch(() => null) : await res.json());
+      return p.parse(await res.json());
     })
   );
 
@@ -592,8 +597,8 @@ export async function checkUsername(username) {
   results.forEach((r, i) => {
     const { id, label, profileUrl } = platforms[i];
     if (r.status === 'fulfilled') {
-      const { found, data = null, error } = r.value;
-      output[id] = { label, found, data, profileUrl, ...(error && { error }) };
+      const { found, data = null, error, note } = r.value;
+      output[id] = { label, found, data, profileUrl, ...(error && { error }), ...(note && { note }) };
     } else {
       const timedOut = isTimedOut(r.reason);
       output[id] = { label, found: false, data: null, profileUrl, timedOut, error: timedOut ? 'timeout' : 'request failed' };

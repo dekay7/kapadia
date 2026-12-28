@@ -156,7 +156,8 @@ function showUsername({ username, platforms = {} }) {
     ])),
     ...found.map(p => sec(`${p.label.toLowerCase()} @${username}`,
       kv([['profile', link(p.profileUrl)], ...platformRows(p.data)]))),
-    missing.length ? sec('not found', kv(missing.map(p => [p.label, link(p.profileUrl)]))) : null,
+    missing.length ? sec('not found', kv(missing.map(p =>
+      [p.label, el('span', '', link(p.profileUrl), p.note ? ` (${p.note})` : null)]))) : null,
     failed.length ? sec('could not check', kv(failed.map(p =>
       [p.label, p.timedOut ? 'timed out' : p.error, 'warn']))) : null,
   ];

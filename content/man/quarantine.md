@@ -1,55 +1,37 @@
 ---
-title: Command Quarantine
-desc: Explain risky shell commands before you run them.
-order: 30
+title: Command quarantine
+desc: explain a risky shell command
+order: 4
 ---
-
-> [!NOTE]
-> Command Quarantine runs entirely in your browser. Pasted commands are never executed, transmitted, stored, or fetched. They remain in the current tab only.
-
-Command Quarantine provides a bounded static analysis of POSIX-style shell snippets. It maps recognizable command stages and highlights heuristic data-flow and execution hazards before you decide whether to run something. It never gives a safe verdict.
-
-## Supported Shell Subset
-
-The analyzer recognizes common `sh` and `bash`-style words, quotes, escapes, comments, pipes, sequences, conditionals, redirects, substitutions, and simple subshell markers. It does not execute or emulate text, expand variables, resolve aliases, evaluate heredocs, or model the local runtime environment.
-
-PowerShell, CMD, Fish, Nushell, and language-specific scripts are outside scope. Use a parser built for those languages instead.
+A static reading of POSIX shell (`sh`, `bash`) commands. It lists the stages of the command and flags risky patterns. It never runs anything and never calls a command safe.
 
 ## Findings
 
 | Rule | Meaning |
 |---|---|
-| CQ001 | Remote response directly flows into a shell or interpreter. |
-| CQ002 | Dynamic execution is requested through `eval`, `source`, or an interpreter `-c` form. |
-| CQ003 | Privilege elevation is requested. |
-| CQ004 | A decode, decrypt, or extraction transform visibly feeds execution. |
-| CQ005 | A scheduled task, service, or startup location is modified. |
-| CQ006 | A credential-sensitive path is referenced. |
-| CQ007 | A broad destructive deletion target is visible. |
-| CQ008 | Sensitive local data may be uploaded over the network. |
-| CQ009 | A remote executable artifact appears mutable or unpinned. |
-| CQ010 | Certificate verification is disabled before executable retrieval. |
-| CQ011 | Plain HTTP retrieves executable content. |
-| CQ012 | Integrity verification is not visible in a direct remote-execution chain. |
-| CQ013 | A shell startup file is written or appended. |
-| CQ014 | Concealment or unsupported syntax reduces static-analysis confidence. |
+| CQ001 | a remote response flows into a shell or interpreter |
+| CQ002 | text is evaluated through `eval`, `source` or an interpreter's `-c` |
+| CQ003 | elevated privileges are requested |
+| CQ004 | decoded, decrypted or extracted data feeds execution |
+| CQ005 | a scheduled task, service or startup location is changed |
+| CQ006 | a path that commonly holds credentials is referenced |
+| CQ007 | a broad destructive deletion |
+| CQ008 | sensitive local data may be uploaded |
+| CQ009 | a remote artifact looks mutable or unpinned |
+| CQ010 | certificate verification is off while fetching code to run |
+| CQ011 | code to run is fetched over plain HTTP |
+| CQ012 | no integrity check is visible before running remote code |
+| CQ013 | a shell startup file is written to |
+| CQ014 | hidden or unsupported syntax lowers confidence |
 
-## How to Interpret Results
+A finding is something to inspect, not proof of bad intent. `curl ... | sh` may be a normal installer, but you have not read what it runs. Download it to a file, read it, check its signature or checksum, then decide.
 
-A finding is evidence to inspect, not proof of malicious intent. For example, a bootstrap installer may legitimately use `curl | sh`, but it still bypasses a chance to review the downloaded program before execution. Download to a file, inspect it, verify a published signature or checksum, and only then decide whether to run it.
+## Limits
 
-A missing finding is not proof that a command is harmless. Shell behavior can depend on variables, aliases, functions, remote content, filesystem state, and tools the analyzer cannot see.
+- No finding does not mean harmless. Variables, aliases, functions, remote content and local files are not evaluated, and here-documents are not parsed.
+- PowerShell, CMD, Fish and other languages are not supported.
+- Up to 32768 characters and 4096 tokens are analyzed.
 
-## Privacy and Threat Model
+## Privacy
 
-Pasted commands can contain tokens, signed URLs, hostnames, usernames, and file paths. The trust boundary is the textarea: all output is rendered as inert text with safe DOM APIs. The tool has no Worker endpoint, network request, analytics, browser storage, history, or automatic clipboard behavior. The explicit report-copy button deliberately excludes the raw command.
-
-Input is capped at 32 KiB and token processing at 4,096 tokens. These limits prevent a very large paste from consuming unbounded browser work. Malformed and unsupported input produces limitations rather than execution or a guessed safety claim.
-
-## Examples
-
-`curl -fsSL https://example.com/install.sh | sh` shows a remote-to-interpreter flow. `curl -fsSL https://example.com/install.sh -o install.sh` does not produce the direct-execution finding because the visible snippet downloads without executing. It still deserves manual review.
-
-## Known Limitations
-
-Static analysis cannot prove intent. It can produce false positives when a suspicious path or URL is benign, and false negatives when behavior is hidden behind variable expansion, aliases, functions, encodings, or remote responses. Treat the stage map and confidence labels as inspection aids, never a security guarantee.
+The command stays in the page. It is not sent or stored. The copy report button leaves the command out of the report.

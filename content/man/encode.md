@@ -1,43 +1,15 @@
 ---
-title: Payload Encoder
-desc: Encode and decode Base64, URL, and Hex strings.
-order: 50
+title: Encoder
+desc: encode and decode base64, url, hex, html
+order: 7
 ---
+Encoding is not encryption. Anyone can reverse it.
 
-> [!NOTE]
-> This tool is 100% client-side. No data is sent to any server or third-party service.
+- Text is handled as UTF-8. When decoded base64 or hex is not valid text, you get a warning and the unreadable bytes are replaced.
+- base64 decode also accepts the URL-safe alphabet, line breaks and missing padding.
+- url encode escapes what is not allowed inside one URL component, including `/`, `?` and `&`.
+- hex decode accepts `4869`, `48 69`, `48:69`, `0x48 0x69` and `\x48\x69`.
+- html entity encode escapes only `&`, `<`, `>` and the non-breaking space. It does not escape quotes, so do not use its output inside an attribute.
+- html entity decode reads numeric entities and common named ones. Others are left as they are.
 
-The Payload Encoder converts strings between common encoding formats used in web development and security work.
-
----
-
-## What Is Encoding?
-
-**Encoding** is a way of transforming information from one format into another. It isn't meant to keep secrets like a "code" or "ciphers"—instead, it's used to make sure data can be safely understood by different systems.
-
-For example, a URL (a web address) can't contain spaces. If you want to include a space, it has to be "encoded" into `%20`.
-
-## What Is This Tool For?
-
-This tool helps you translate text between these different formats. Whether you need to make a piece of text safe for a URL, or decode a string of text that looks like a jumble of letters (Base64), this tool does the conversion for you instantly.
-
----
-
-## Supported Operations
-
-| Operation | Description |
-|---|---|
-| **Base64 Encode** | RFC 4648 standard base64 — common in JWTs, data URIs, HTTP Basic Auth |
-| **Base64 Decode** | Reverses base64 encoding |
-| **URL Encode** | Percent-encodes special characters (`encodeURIComponent`) |
-| **URL Decode** | Reverses percent-encoding (`decodeURIComponent`) |
-| **Hex Encode** | Each byte expressed as two hexadecimal digits |
-| **Hex Decode** | Converts hex pairs back to their string representation |
-| **HTML Entity Encode** | Escapes `< > & " '` as HTML entities |
-| **HTML Entity Decode** | Reverses HTML entity encoding |
-
----
-
-## Privacy & Data Sources
-
-No third-party services are used. All encoding and decoding is pure JavaScript running in your browser using built-in APIs (`btoa()`, `atob()`, `encodeURIComponent()`, `decodeURIComponent()`). Nothing is sent over the network.
+Everything runs in your browser.

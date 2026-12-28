@@ -1,65 +1,34 @@
 ---
-title: Self-Hosting: curl domain → IP
-desc: x
-order: 50
+title: Self-hosting curl ip
+desc: run curl ip on your own domain
+order: 22
 was: curl-ip-selfhost
 ---
+Make `curl yourdomain.com` print the caller's IP address, using a Cloudflare Worker.
 
-This guide will show you how to set up the same `curl domain → IP` feature that powers `curl kapadia.org`.
+You need a domain whose DNS is on Cloudflare (with a proxied record for it), a free Cloudflare account and Node.js.
 
-## What You Will End Up With
-Running `curl yourdomain.com` in any terminal will print your public IP address and nothing else.
+## Steps
 
----
-
-## Prerequisites
-
-- A **domain name** (e.g., `yourdomain.com`).
-- A free **Cloudflare account**.
-- Your domain's nameservers pointed at Cloudflare.
-- **Node.js** installed on your computer.
-
----
-
-## Step 1 — Install Wrangler
-
-Wrangler is the command-line tool used to deploy Cloudflare Workers.
+1. Install Wrangler and sign in.
 
 ```bash
 npm install -g wrangler
 wrangler login
 ```
 
----
+2. Put [`http-handler.js`](/curl-ip/http-handler.js) and [`wrangler-http.toml`](/curl-ip/wrangler-http.toml) in a new folder. In the `.toml` file, replace `yourdomain.com` with your domain.
 
-## Step 2 — Configuration
+3. In the Cloudflare dashboard, open your domain, go to **SSL/TLS**, then **Edge Certificates**, and turn off **Always Use HTTPS**. Otherwise plain HTTP requests are redirected before the Worker sees them. The Worker redirects everything else to HTTPS itself.
 
-Create a new folder and download the following assets:
-- [`http-handler.js`](/curl-ip/http-handler.js)
-- [`wrangler-http.toml`](/curl-ip/wrangler-http.toml)
-
-Edit `wrangler-http.toml` and replace `yourdomain.com` with your actual domain.
-
----
-
-## Step 3 — Cloudflare Setup
-
-1. Log in to your Cloudflare dashboard.
-2. Select your domain.
-3. Go to **SSL/TLS** → **Edge Certificates**.
-4. Disable **Always Use HTTPS**.
-
-> [!NOTE]
-> Don't worry—your Worker will still redirect normal browsers to HTTPS. This just allows our script to catch the plain HTTP `curl` requests first.
-
----
-
-## Step 4 — Deploy
-
-In your terminal, navigate to your project folder and run:
+4. Deploy from that folder.
 
 ```bash
 wrangler deploy --config wrangler-http.toml
 ```
 
-That's it! Your domain will now respond with the visitor's IP address when accessed via `curl`.
+This answers `curl`, `wget` and HTTPie over plain HTTP, which is what `curl yourdomain.com` uses.
+
+## HTTPS too
+
+If your site is on Cloudflare Pages, add [`middleware.js`](/curl-ip/middleware.js) to it as `functions/_middleware.js`. It does the same for HTTPS requests, and for PowerShell.

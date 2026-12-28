@@ -33,11 +33,19 @@ export async function ssrfCheck(url) {
 
 export class BlockedError extends Error {}
 
-/** fetch() that follows redirects by hand and re-validates every hop. */
-export async function safeFetch(startUrl, init = {}) {
+/**
+ * fetch() that follows redirects by hand and re-validates every hop.
+ * checked: a Map shared by calls within one request, so each origin is looked
+ * up once. Cloudflare limits how many outgoing requests one call may make.
+ */
+export async function safeFetch(startUrl, init = {}, checked = new Map()) {
   let url = startUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const err = await ssrfCheck(url);
+    const invalid = validateUrl(url);
+    if (invalid) throw new BlockedError(invalid);
+    const { origin } = new URL(url);
+    if (!checked.has(origin)) checked.set(origin, ssrfCheck(url));
+    const err = await checked.get(origin);
     if (err) throw new BlockedError(err);
     const res = await fetch(url, { ...init, redirect: 'manual' });
     const location = [301, 302, 303, 307, 308].includes(res.status) && res.headers.get('location');

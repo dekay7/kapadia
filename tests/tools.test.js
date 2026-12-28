@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import * as chain from '../public/js/tools/chain.js';
+import { analyze, extractDomain, parseAuthResults, parseHeaders } from '../public/js/tools/email.js';
+import { operations } from '../public/js/tools/encode.js';
+import * as exif from '../public/js/tools/exif.js';
+import { decode, pretty, times } from '../public/js/tools/jwt.js';
+import * as link from '../public/js/tools/link.js';
+import { detect, sortPlatforms } from '../public/js/tools/osint.js';
+import { subnet } from '../public/js/tools/subnet.js';
+
+test('subnet: ordinary, /0, /31, /32 and masks', () => {
+  const home = subnet('192.168.1.10/24');
+  assert.equal(home.network, '192.168.1.0/24');
+  assert.equal(home.hosts, '192.168.1.1 - 192.168.1.254');
+  assert.equal(home.broadcast, '192.168.1.255');
+  assert.equal(home.usable, 254);
+  assert.deepEqual(subnet('192.168.1.10 255.255.255.0'), home);
+
+  const all = subnet('10.1.2.3/0');
+  assert.deepEqual([all.network, all.mask, all.total], ['0.0.0.0/0', '0.0.0.0', 2 ** 32]);
+  assert.equal(subnet('10.1.2.3 0.0.0.0').network, '0.0.0.0/0');
+
+  const pair = subnet('10.0.0.1/31');
+  assert.deepEqual([pair.hosts, pair.usable, pair.broadcast], ['10.0.0.0 - 10.0.0.1', 2, 'none']);
+  const host = subnet('255.255.255.255');
+  assert.deepEqual([host.network, host.hosts, host.usable], ['255.255.255.255/32', '255.255.255.255', 1]);
+});
+
+test('subnet: bad input is refused', () => {
+  assert.throws(() => subnet('10.0.0.1/33'), /prefix/);
+  assert.throws(() => subnet('10.0.0.1 255.0.255.0'), /mask/);
+  assert.throws(() => subnet('10.0.0.1 255.255'), /mask/);
+  for (const input of ['010.0.0.1/8', '10.0.0.256', '10.0.0', 'example.com', '']) {
+    assert.throws(() => subnet(input), /ipv4/, input);
+  }
+});
+
+test('encode: unicode round trips and bad input is named', () => {
+  const text = 'héllo ✓ <a href="x">&amp;</a>';
+  for (const name of ['b64', 'url', 'hex', 'html']) {
+    assert.equal(operations[`${name}-decode`](operations[`${name}-encode`](text)), text, name);
+  }
+  assert.equal(operations['b64-decode']('aMOp\nbGxv'), 'héllo'); // wrapped lines
+  assert.equal(operations['b64-decode']('Pz8_Pg'), '???>'); // url-safe, no padding
+  assert.equal(operations['hex-decode']('0x48, 0x69'), 'Hi');
+  assert.equal(operations['html-decode']('&#38;lt; &#x110000; &constructor;'), '&lt; \ufffd &constructor;');
+  assert.throws(() => operations['b64-decode']('a'), /base64/);
+  assert.throws(() => operations['hex-decode']('abc'), /odd/);
+  assert.throws(() => operations['hex-decode']('zz'), /not hex/);
+  assert.throws(() => operations['url-decode']('%E0%A4%A'), /url/);
+});
+
+const part = value => Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)).toString('base64url');
+
+test('jwt: long numbers keep every digit', () => {
+  assert.match(pretty('{"id":12345678901234567890}'), /12345678901234567890/);
+});
+
+test('jwt: broken tokens are reported, not accepted', () => {
+  const good = decode(`${part({ alg: 'HS256' })}.${part({ name: 'é' })}.c2ln`);
+  assert.equal(good.problem, '');
+  assert.equal(good.payload.value.name, 'é');
+  assert.match(decode('abc.def').problem, /3 parts/);
+  assert.match(decode('a.b.c.d.e').problem, /encrypted/);
+  assert.match(decode(`${part({})}.${part('not json')}.`).payload.error, /json/);
+  assert.match(decode(`${part({})}.${part({})}.`).signature.error, /unsigned/);
+  assert.match(decode(`${part({})}.${part({})}.!!!`).signature.error, /invalid/);
+});
+
+test('jwt: exp, nbf and missing expiry', () => {
+  const now = Date.UTC(2030, 0, 1);
+  const claim = (payload, name) => times(payload, now).find(row => row[0] === name);
+  assert.match(claim({ exp: now / 1000 }, 'exp')[1], /\(expired\)/);
+  assert.match(claim({ exp: 0 }, 'exp')[1], /\(expired\)/);
+  assert.match(claim({ exp: now / 1000 + 60 }, 'exp')[1], /not expired/);
+  assert.match(claim({ exp: 'tomorrow' }, 'exp')[1], /invalid/);
+  assert.match(claim({ nbf: now / 1000 + 60 }, 'nbf')[1], /not valid yet/);
+  assert.match(claim({}, 'exp')[1], /not set/);
+});
+
+const mail = lines => analyze(parseHeaders(lines.join('\r\n')));
+const passing = 'Authentication-Results: mx.example; spf=pass smtp.mailfrom=a@bank.example; dkim=pass header.d=bank.example; dmarc=pass';
+
+test('email: a display name or comment cannot choose the domain', () => {
+  assert.equal(extractDomain('"ceo@bank.example" <x@evil.example>'), 'evil.example');
+  assert.equal(extractDomain('x@evil.example (<a@bank.example>)'), 'evil.example');
+});
+
+test('email: results written inside comments or by the sender are ignored', () => {
+  assert.equal(parseAuthResults('mx; spf=fail (spf=pass) reason="; dkim=pass"').spf, 'fail');
+  assert.equal(parseAuthResults('mx; spf=fail (spf=pass) reason="; dkim=pass"').dkim, null);
+  const forged = mail(['Authentication-Results: mx.example; spf=fail; dkim=fail; dmarc=fail', passing, 'From: a@bank.example']);
+  assert.equal(forged.auth.dmarc, 'fail');
+  assert.equal(forged.grade, 'D');
+});
+
+test('email: only a fully checked message looks genuine, and the body is not read', () => {
+  assert.match(mail([passing, 'From: a@bank.example']).verdict, /looks genuine/);
+  assert.match(mail(['From: a@bank.example', '', passing]).verdict, /unverified/);
+  assert.match(mail([passing.replace('spf=pass', 'spf=temperror'), 'From: a@bank.example']).verdict, /not every/);
+  assert.throws(() => parseHeaders('hello there'), /no email headers/);
+});
+
+test('exif: score reflects what is in the file', () => {
+  assert.deepEqual([exif.scoreMetadata({}).score, exif.scoreMetadata({}).grade], [100, 'A']);
+  assert.equal(exif.scoreMetadata({ latitude: 1, longitude: 2 }).score, 60);
+  assert.equal(exif.scoreMetadata({ GPSLatitude: 1, SerialNumber: 'x', Artist: 'y', Make: 'z' }).grade, 'F');
+});
+
+test('exif: coordinates keep their hemisphere and nonsense is rejected', () => {
+  assert.deepEqual(exif.gpsCoords({ GPSLatitude: [51, 30, 0], GPSLatitudeRef: 'S', GPSLongitude: '0,7.5W' }),
+    { lat: -51.5, lon: -0.125 });
+  assert.equal(exif.gpsCoords({ latitude: 91, longitude: 0 }), null);
+  assert.equal(exif.gpsCoords({}), null);
+});
+
+test('exif: type comes from the bytes and parser errors are not a clean result', async () => {
+  assert.equal(exif.detectType(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0])), 'image/jpeg');
+  assert.equal(exif.detectType(new TextEncoder().encode('<svg></svg>')), null);
+  const broken = { parse: async () => { throw new Error('bad'); } };
+  assert.equal((await exif.readMeta(new Uint8Array(4), 'image/jpeg', broken)).failed, true);
+  const partial = { parse: async () => ({ Make: 'x', errors: ['segment'] }) };
+  assert.equal((await exif.readMeta(new Uint8Array(4), 'image/jpeg', partial)).failed, true);
+  assert.equal(exif.outputName('a/b<c>.heic', 'image/jpeg'), 'stripped_a_b_c_.jpg');
+});
+
+test('exif: the file limit holds across batches and clear drops pending reads', async () => {
+  const added = [];
+  const rejected = [];
+  const queue = exif.fileQueue(async () => ({}), { add: f => added.push(f), reject: f => rejected.push(f), idle() {} });
+  const files = n => Array.from({ length: n }, () => ({ size: 1 }));
+  queue.push(files(6));
+  await queue.push(files(6));
+  assert.deepEqual([added.length, rejected.length], [exif.MAX_FILES, 2]);
+
+  added.length = 0;
+  const stale = queue.push(files(1));
+  queue.clear();
+  await stale;
+  assert.equal(added.length, 0);
+});
+
+test('osint: input type is detected', () => {
+  const cases = {
+    'a@b.example': ['email', 'a@b.example'],
+    'mailto:a@b.example': ['email', 'a@b.example'],
+    '@someone': ['username', 'someone'],
+    '8.8.8.8': ['ip', '8.8.8.8'],
+    '[2001:db8::1]': ['ip', '2001:db8::1'],
+    'https://Example.com:8443/path?x=1': ['domain', 'example.com'],
+    'example.com.': ['domain', 'example.com'],
+  };
+  for (const [input, [mode, target]] of Object.entries(cases)) assert.deepEqual(detect(input), { mode, target }, input);
+});
+
+test('osint: a failed lookup is never "not found"', () => {
+  const { missing, failed } = sortPlatforms({
+    a: { found: false }, b: { found: false, error: 'HTTP 403' }, c: { found: false, timedOut: true },
+  });
+  assert.deepEqual([missing.length, failed.length], [1, 2]);
+});
+
+test('link and chain: only http urls are sent', () => {
+  for (const toUrl of [link.toUrl, chain.toUrl]) {
+    assert.equal(toUrl(' example.com/a '), 'https://example.com/a');
+    assert.equal(toUrl('example.com:8080'), 'https://example.com:8080');
+    for (const bad of ['javascript:alert(1)', 'file:///etc/passwd', 'ftp://x.example', '']) assert.throws(() => toUrl(bad), bad);
+  }
+});
+
+test('link: unsent security headers are reported as not set', () => {
+  const rows = link.headerRows({ 'x-frame-options': '' });
+  assert.deepEqual(rows.find(r => r[0] === 'hsts'), ['hsts', 'not set', 'warn']);
+  assert.deepEqual(rows.find(r => r[0] === 'x-frame-options'), ['x-frame-options', '(empty)']);
+  assert.equal(link.days(400), '1yr 35d');
+});
+
+test('chain: an unchecked resource is never low risk', () => {
+  assert.equal(chain.riskOf({ risk: 'low', truncated: true }), 'unknown');
+  assert.equal(chain.riskOf({ risk: 'low', error: 'fetch_failed' }), 'unknown');
+  const counts = chain.tally({
+    resources: [{ risk: 'low', sri_present: true, sri_match: true }, { risk: 'low', sri_present: true, truncated: true }],
+    resource_count: 2, unprotected_count: 0, overall_risk: 'low',
+  });
+  assert.deepEqual([counts.protected, counts.unverified, counts.risk], [1, 1, 'unknown']);
+});

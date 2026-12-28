@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../public/', import.meta.url));
+const pages = readdirSync(root, { recursive: true })
+  .filter(f => f.endsWith('.html'))
+  .map(file => ({ file, html: readFileSync(join(root, file), 'utf8') }));
+const tools = readdirSync(new URL('../src/tools/', import.meta.url)).map(f => f.replace(/\.html$/, ''));
+
+const tags = html => html.match(/<[a-zA-Z][^>]*>/g) ?? [];
+const attr = (tag, name) => tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1];
+const ownPath = url => /^\/(?!\/)/.test(url ?? '');
+
+/** Run check on every page and report all offenders at once. check returns a list of problems. */
+function everyPage(check) {
+  assert.deepEqual(pages.flatMap(page => check(page).map(problem => `${page.file}: ${problem}`)), []);
+}
+
+test('every tool has a generated page', () => {
+  assert.ok(tools.length);
+  for (const name of tools) assert.ok(existsSync(join(root, 'tools', name, 'index.html')), name);
+});
+
+test('exactly one h1', () => {
+  everyPage(({ html }) => {
+    const count = tags(html).filter(t => /^<h1[\s>]/i.test(t)).length;
+    return count === 1 ? [] : [`${count} h1 elements`];
+  });
+});
+
+test('nothing the content security policy would block', () => {
+  everyPage(({ html }) => tags(html).filter(tag => {
+    const names = tag.replace(/"[^"]*"|'[^']*'/g, '""'); // attribute names only
+    if (/\s(style|on[a-z]+)\s*=/i.test(names) || /^<style[\s>]/i.test(tag)) return true;
+    if (/^<script[\s>]/i.test(tag)) return !ownPath(attr(tag, 'src'));
+    // Stylesheets and preloaded fonts must be our own. canonical links are not loaded.
+    if (/^<link[\s>]/i.test(tag) && attr(tag, 'rel') !== 'canonical') return !ownPath(attr(tag, 'href'));
+    return false;
+  }));
+});
+
+test('internal links and sources resolve', () => {
+  everyPage(({ html }) => tags(html).flatMap(tag => [attr(tag, 'href'), attr(tag, 'src')]).filter(url => {
+    if (!url || url.startsWith('#') || /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) return false;
+    const path = url.split(/[?#]/)[0];
+    if (!path.startsWith('/')) return true; // relative links break under the 404 page
+    const target = join(root, path);
+    if (!existsSync(target)) return true;
+    return statSync(target).isDirectory() && !existsSync(join(target, 'index.html'));
+  }));
+});
+
+test('every form control has a label', () => {
+  everyPage(({ html }) => {
+    const labelled = new Set(tags(html).filter(t => /^<label\s/i.test(t)).map(t => attr(t, 'for')));
+    const wrapped = (html.match(/<label[\s>][\s\S]*?<\/label>/g) ?? []).flatMap(tags);
+    return tags(html).filter(tag => /^<(input|select|textarea)[\s>]/i.test(tag)
+      && attr(tag, 'type') !== 'hidden'
+      && !attr(tag, 'aria-label')
+      && !labelled.has(attr(tag, 'id') ?? '')
+      && !wrapped.includes(tag));
+  });
+});
+
+test('tool pages say they need javascript and link their manual', () => {
+  for (const name of tools) {
+    const html = readFileSync(join(root, 'tools', name, 'index.html'), 'utf8');
+    assert.match(html, /<noscript>[\s\S]*needs javascript[\s\S]*<\/noscript>/, name);
+    assert.ok(html.includes(`href="/docs/${name}/"`), `${name}: no man link`);
+  }
+});
+
+test('no leftover todo or placeholder text', () => {
+  everyPage(({ html }) => {
+    const text = html.slice(html.indexOf('<body')).replace(/<[^>]*>/g, ' ');
+    return text.match(/\b(todo|placeholder)\b/gi) ?? [];
+  });
+});

@@ -36,6 +36,47 @@ export function extractDomain(value) {
   return address.slice(address.lastIndexOf('@') + 1).toLowerCase().match(/^[^\s,;>]*/)[0].replace(/\.$/, '') || null;
 }
 
+/** Decode RFC 2047 words (=?utf-8?B?...?=). One that cannot be decoded stays as it is. */
+function decodeWords(text) {
+  return text.replace(/\?=[ \t]+(?==\?)/g, '?=').replace(/=\?([^?*]+)(?:\*[^?]*)?\?([bq])\?([^?]*)\?=/gi, (word, charset, mode, data) => {
+    try {
+      const binary = mode.toLowerCase() === 'b'
+        ? atob(data)
+        : data.replace(/_/g, ' ').replace(/=([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+      return new TextDecoder(charset).decode(Uint8Array.from(binary, c => c.charCodeAt(0)));
+    } catch {
+      return word;
+    }
+  });
+}
+
+// A bare "a.b" counts as a domain only with a real ending, so "J.Smith" is a name.
+const TLDS = new Set(('com net org edu gov mil int info biz app dev xyz top online site shop store tech cloud live ' +
+  'email support bank pay secure help link click work world today news group ' +
+  'ac ae ai am ar at au be bg br by ca cc ch cl cn co cz de dk ee eg es eu fi fr gg gr hk hr hu ' +
+  'id ie il in io ir is it jp ke kr kz li lt lu lv ma me mx my ng nl no nz pe ph pk pl pt ro rs ru ' +
+  'sa se sg si sk su th tk tn to tr tv tw ua uk us uy ve vn ws za').split(' '));
+
+/** Domains written in the display name of an address header, as addresses or bare. */
+export function displayDomains(value) {
+  if (!value) return [];
+  const blank = match => ' '.repeat(match.length);
+  const angle = value.replace(/"(?:\\.|[^"\\])*"/g, blank).replace(/\([^()]*\)/g, blank).lastIndexOf('<');
+  if (angle < 1) return [];
+  const found = [];
+  const name = decodeWords(value.slice(0, angle)).replace(/["\\]/g, '')
+    .replace(/[^\s<>()\[\],;:@]+@((?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]{2,})/gu, (_, domain) => {
+      found.push(domain);
+      return ' ';
+    });
+  for (const [domain] of name.matchAll(/(?<![\p{L}\p{N}.-])(?:[\p{L}\p{N}-]+\.)+[a-z]{2,}(?![\p{L}\p{N}-]|\.[\p{L}\p{N}])/giu)) {
+    const tld = domain.slice(domain.lastIndexOf('.') + 1);
+    // "J.Li" is an initial and a surname.
+    if (TLDS.has(tld.toLowerCase()) && !/^\p{L}\.\p{Lu}\p{Ll}+$/u.test(domain)) found.push(domain);
+  }
+  return found.map(domain => domain.toLowerCase());
+}
+
 const SECOND_LEVEL = new Set('com co org net edu gov ac go ne or gob nom ltd plc sch mil'.split(' '));
 
 /** Organisational domain, as used for DMARC relaxed alignment. */
@@ -148,6 +189,8 @@ export function analyze(headers) {
   };
   const { from } = domains;
   const differs = domain => Boolean(from && domain && orgDomain(from) !== orgDomain(domain));
+  const posedAs = displayDomains(first(headers, 'from')).find(differs);
+  if (posedAs) add('critical', 30, `impersonation: the display name shows ${posedAs}, but the email is from ${from}`);
   if (differs(domains.dkim)) add('high', 15, `sender mismatch: shown domain ${from}, signing domain ${domains.dkim}`);
   if (differs(domains.returnPath)) add('medium', 10, `return-path mismatch: sender ${from}, bounces go to ${domains.returnPath}`);
   if (differs(domains.replyTo)) add('low', 5, `reply-to mismatch: replies go to ${domains.replyTo}, not ${from}`);
@@ -171,6 +214,7 @@ export function analyze(headers) {
   let verdict;
   if (score < 35) verdict = 'high risk: this email may be spoofed or malicious';
   else if (score < 55) verdict = 'multiple failures: treat this email with caution';
+  else if (posedAs) verdict = 'suspected impersonation: the display name does not match the real sender';
   else if (!checked) verdict = 'unverified: there are no authentication results to judge by';
   else if (METHODS.some(m => auth[m] !== 'pass')) verdict = 'not every authentication check succeeded. read the problems below';
   else if (score >= 90) verdict = 'looks genuine: spf, dkim and dmarc passed';

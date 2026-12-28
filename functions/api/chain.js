@@ -241,11 +241,11 @@ export function scoreResource(sri_present, sri_match, npm_match, consensus_match
 
 // ── Analyze a single resource ─────────────────────────────────────────────────
 
-async function fetchResource(url) {
+async function fetchResource(url, checked) {
   const { res } = await safeFetch(url, {
     signal: AbortSignal.timeout(RES_TIMEOUT),
     headers: { 'Accept-Encoding': 'identity', 'User-Agent': SERVICE_UA },
-  });
+  }, checked);
   if (!res.ok) {
     await res.body?.cancel();
     throw new BlockedError(`HTTP ${res.status}`);
@@ -253,7 +253,7 @@ async function fetchResource(url) {
   return readCapped(res, RES_CAP_BYTES);
 }
 
-export async function analyzeResource({ url, integrity }) {
+export async function analyzeResource({ url, integrity }, checked = new Map()) {
   const sriPresent = sriTokens(integrity) !== null;
   const base = {
     src: url,
@@ -272,7 +272,7 @@ export async function analyzeResource({ url, integrity }) {
 
   let first;
   try {
-    first = await fetchResource(url);
+    first = await fetchResource(url, checked);
   } catch (err) {
     return { ...base, error: err instanceof BlockedError ? err.message : 'fetch_failed' };
   }
@@ -290,7 +290,7 @@ export async function analyzeResource({ url, integrity }) {
   let consensusMatch = null;
   if (sriMatch !== true) {
     try {
-      const second = await fetchResource(url);
+      const second = await fetchResource(url, checked);
       consensusMatch = !second.truncated && (await computeHashes(second.buf)).sha256 === hashes.sha256;
     } catch { /* leave as null: network hiccup, not evidence of tampering */ }
   }
@@ -373,9 +373,10 @@ export async function onRequestGet(context) {
 
   const sensitivity = detectSensitivity(html);
   const found = extractResources(html, fetchedUrl);
+  const checked = new Map();
 
   // Analyze all resources concurrently
-  const settled = await Promise.allSettled(found.map(analyzeResource));
+  const settled = await Promise.allSettled(found.map(r => analyzeResource(r, checked)));
   const resources = settled.map((r, i) =>
     r.status === 'fulfilled'
       ? r.value

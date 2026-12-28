@@ -5,6 +5,13 @@ const NAMES = { md5: 'md5', sha1: 'sha-1', sha256: 'sha-256', sha512: 'sha-512' 
 
 const toHex = buffer => Array.from(new Uint8Array(buffer), b => b.toString(16).padStart(2, '0')).join('');
 
+/** "5 B", "1.50 KB", "2.00 GB". */
+export function formatSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  const unit = bytes < 1024 ** 2 ? 1 : bytes < 1024 ** 3 ? 2 : 3;
+  return `${(bytes / 1024 ** unit).toFixed(2)} ${['KB', 'MB', 'GB'][unit - 1]}`;
+}
+
 /**
  * Each call to the returned function starts a new job and makes older ones stale.
  * It returns a check that says whether that job is still the newest.
@@ -73,7 +80,7 @@ async function run(read, file) {
     if (!current()) return;
     hashes = result;
     $('out').replaceChildren(kv([
-      file && ['file', `${file.name} (${(file.size / 1024).toFixed(2)} KB)`],
+      file && ['file', `${file.name} (${formatSize(file.size)})`],
       ...Object.entries(NAMES).map(([key, name]) =>
         [name, hashes[key] ?? 'unavailable: the md5 library did not load or failed', hashes[key] ? '' : 'err']),
     ]));
