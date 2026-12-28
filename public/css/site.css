@@ -125,7 +125,8 @@ a { color: var(--accent); text-underline-offset: 0.2em; text-decoration-thicknes
 
 /* ── Listings ─────────────────────────────────────────────────────────── */
 
-.cmd span { color: var(--accent); }
+.cmd a { text-decoration: none; }
+.cmd a:hover { text-decoration: underline; }
 .cmd i { font-style: normal; color: var(--dim); }
 .cmd + .ls { margin-top: 0.35rem; }
 
