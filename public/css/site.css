@@ -177,10 +177,10 @@ main form > label:not(.drop) + *, main form > legend + *, .cols label + * { marg
 .high { color: var(--vermilion); }
 .medium, .warn, .mid { color: var(--orange); }
 .low { color: var(--amber); }
-.good { color: var(--green); }
+.good, .ok { color: var(--green); }
 .critical, .high { font-weight: 700; }
 .info, .none, .dim { color: var(--dim); }
-.ok { color: var(--fg); }
+.fg { color: var(--fg); }
 
 /* Findings: fixed severity column, free text after it. */
 .findings > li { display: grid; grid-template-columns: 9ch minmax(0, 1fr); column-gap: 1ch; }

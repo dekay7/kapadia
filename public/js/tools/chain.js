@@ -40,7 +40,7 @@ export const byRisk = list => [...list].sort((a, b) =>
   ORDER.indexOf(riskOf(a)) - ORDER.indexOf(riskOf(b)) || (b.risk_score || 0) - (a.risk_score || 0));
 
 const yesNo = (value, otherwise) => (value === true ? 'yes' : value === false ? 'no' : otherwise);
-const tone = value => (value === false ? 'bad' : value === true ? '' : 'dim');
+const tone = value => (value === false ? 'bad' : value === true ? 'ok' : 'dim');
 
 export function resourceRows(r) {
   const n = r.npm;

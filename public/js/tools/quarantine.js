@@ -42,7 +42,7 @@ function view(input, result) {
       text: `${f.ruleId} ${f.title.toLowerCase()}`,
       detail: el('div', '',
         el('div', '', f.explanation),
-        el('pre', 'ok', input.slice(start, Math.min(end, start + 180))),
+        el('pre', 'fg', input.slice(start, Math.min(end, start + 180))),
         ...f.guidance.map(line => el('div', '', line)),
         el('div', '', `confidence: ${f.confidence}`)),
     };

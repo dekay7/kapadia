@@ -362,6 +362,8 @@ function delay(ms) {
   return s < 3600 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`;
 }
 
+const GRADE_CLASS = { A: 'ok', B: 'ok', C: 'warn', D: 'high', F: 'critical' };
+
 function report(headers) {
   const { score, grade, verdict, problems, auth, domains, differs, hops } = analyze(headers);
 
@@ -385,7 +387,7 @@ function report(headers) {
   });
 
   return [
-    el('div', '', el('p', 'big', `${score}/100 grade ${grade}`), el('p', '', verdict)),
+    el('div', '', el('p', `big ${GRADE_CLASS[grade] || ''}`, `${score}/100 grade ${grade}`), el('p', '', verdict)),
     problems.length
       ? findings(problems.map(p => ({ level: p.level, text: p.text, detail: p.points ? `-${p.points} points` : null })))
       : el('p', 'dim', 'no problems found'),
