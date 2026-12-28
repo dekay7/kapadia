@@ -87,17 +87,47 @@ if [ "$IS_TTY" -eq 1 ] && [ -z "${NO_COLOR:-}" ] && [ "$NO_COLOR_FLAG" -eq 0 ]; 
   esac
 fi
 
+TERM_COLS=80
+LABEL_W=20
 BAR_W=20
-if [ "$IS_TTY" -eq 1 ]; then
-  cols="${COLUMNS:-}"
-  if [ -z "$cols" ] && command -v tput >/dev/null 2>&1; then
-    cols=$(tput cols 2>/dev/null || true)
+
+update_layout() {
+  TERM_COLS=80
+  if [ "$IS_TTY" -eq 1 ]; then
+    sz=$(stty size </dev/tty 2>/dev/null || true)
+    c="${sz#* }"
+    if [ -z "$c" ] || [ "$c" = "$sz" ]; then
+      c="${COLUMNS:-}"
+    fi
+    if [ -z "$c" ] && command -v tput >/dev/null 2>&1; then
+      c=$(tput cols </dev/tty 2>/dev/null || true)
+    fi
+    case "$c" in
+      ''|*[!0-9]*) ;;
+      *) [ "$c" -gt 0 ] && TERM_COLS="$c" ;;
+    esac
   fi
-  case "$cols" in
-    ''|*[!0-9]*) ;;
-    *) [ "$cols" -lt 55 ] && BAR_W=10 ;;
-  esac
-fi
+  if [ "$TERM_COLS" -ge 50 ]; then
+    LABEL_W=20
+    BAR_W=20
+  else
+    LABEL_W=14
+    BAR_W=$((TERM_COLS - LABEL_W - 9))
+    [ "$BAR_W" -lt 6 ] && BAR_W=6
+    [ "$BAR_W" -gt 20 ] && BAR_W=20
+  fi
+}
+
+line_rows() {
+  len="$1"
+  if [ "$IS_TTY" -eq 1 ] && [ "$TERM_COLS" -gt 0 ] && [ "$len" -gt "$TERM_COLS" ]; then
+    printf '%d' $(( (len - 1) / TERM_COLS + 1 ))
+  else
+    printf '1'
+  fi
+}
+
+update_layout
 
 # ── Portable millisecond clock ────────────────────────────────────────────────
 TIME_MODE=sec
@@ -297,19 +327,24 @@ fmt_badge() {
 print_meter() {
   label="$1"; kind="$2"; raw="$3"; text="$4"; prog="$5"; bcol="$6"
   if [ -z "$text" ]; then
-    printf "${C_DIM}%-20s${RST}  ${C_DIM}waiting...${RST}\n" "$label"
+    printf "${C_DIM}%-${LABEL_W}s${RST}  ${C_DIM}waiting...${RST}\n" "$label"
+    vis=$((LABEL_W + 2 + 10))
   else
     ri=$(rate_info "$kind" "$raw")
     cls="${ri%% *}"
     badge="${ri#* }"
     col=$(color_for "$cls")
-    printf "${C_DIM}%-20s${RST}  ${col}${BOLD}%s${RST} %s\n" "$label" "$text" "$(fmt_badge "$col" "$badge")"
+    printf "${C_DIM}%-${LABEL_W}s${RST}  ${col}${BOLD}%s${RST} %s\n" "$label" "$text" "$(fmt_badge "$col" "$badge")"
+    vis=$((LABEL_W + 2 + ${#text} + 1 + ${#badge} + 2))
   fi
+  n=$((n + $(line_rows "$vis")))
   bp=$(fmt_bar "$prog")
   IFS='|' read -r b_filled b_empty b_pct <<EOF
 $bp
 EOF
-  printf "%-20s  ${C_DIM}[${RST}${bcol}%s${RST}${C_DIM}%s] %d%%${RST}\n" "" "$b_filled" "$b_empty" "$b_pct"
+  printf "%-${LABEL_W}s  ${C_DIM}[${RST}${bcol}%s${RST}${C_DIM}%s] %d%%${RST}\n" "" "$b_filled" "$b_empty" "$b_pct"
+  bvis=$((LABEL_W + 2 + 1 + BAR_W + 3 + ${#b_pct}))
+  n=$((n + $(line_rows "$bvis")))
 }
 
 print_rated() {
@@ -319,11 +354,17 @@ print_rated() {
   badge="${ri#* }"
   col=$(color_for "$cls")
   b=''; [ "$is_bold" -eq 1 ] && b="$BOLD"
-  printf "${C_DIM}%-20s${RST}  ${col}${b}%s${RST} %s\n" "$label" "$text" "$(fmt_badge "$col" "$badge")"
+  printf "${C_DIM}%-${LABEL_W}s${RST}  ${col}${b}%s${RST} %s\n" "$label" "$text" "$(fmt_badge "$col" "$badge")"
+  vis=$((LABEL_W + 2 + ${#text} + 1 + ${#badge} + 2))
+  n=$((n + $(line_rows "$vis")))
 }
 
 print_kv() {
-  printf "${C_DIM}%-20s${RST}  %s\n" "$1" "$2"
+  printf "${C_DIM}%-${LABEL_W}s${RST}  %s\n" "$1" "$2"
+  l_len=${#1}
+  [ "$l_len" -lt "$LABEL_W" ] && l_len="$LABEL_W"
+  vis=$((l_len + 2 + ${#2}))
+  n=$((n + $(line_rows "$vis")))
 }
 
 draw() {
@@ -337,76 +378,66 @@ draw() {
     printf '\033[%dA\r\033[J' "$DRAWN_LINES"
   fi
 
+  update_layout
+
   n=0
   if [ "$STATUS_ERR" -eq 1 ]; then
     printf "${C_CRIMSON}%s${RST}\n\n" "$STATUS"
   else
     printf "${C_DIM}%s${RST}\n\n" "$STATUS"
   fi
-  n=$((n + 2))
+  n=$((n + $(line_rows "${#STATUS}") + 1))
 
   if [ -n "$INFO_IP" ]; then
     print_kv "ip" "$INFO_IP"
-    n=$((n + 1))
   fi
 
   p_txt=''
   [ -n "$PING_VAL" ] && p_txt=$(awk -v v="$PING_VAL" 'BEGIN { printf "%.0f ms", v + 0 }')
   print_meter "ping" "ping" "$PING_VAL" "$p_txt" "$PING_PROG" "$C_AMBER"
-  n=$((n + 2))
 
   d_txt=''
   [ -n "$DOWN_VAL" ] && d_txt=$(fmt_speed "$DOWN_VAL")
   print_meter "download" "download" "$DOWN_VAL" "$d_txt" "$DOWN_PROG" "$C_ORANGE"
-  n=$((n + 2))
 
   u_txt=''
   [ -n "$UP_VAL" ] && u_txt=$(fmt_speed "$UP_VAL")
   print_meter "upload" "upload" "$UP_VAL" "$u_txt" "$UP_PROG" "$C_CRIMSON"
-  n=$((n + 2))
 
   if [ -n "$JITTER_VAL" ]; then
     j_txt=$(awk -v v="$JITTER_VAL" 'BEGIN { printf "%.1f ms", v + 0 }')
     print_rated "jitter" "jitter" "$JITTER_VAL" "$j_txt" 1
-    n=$((n + 1))
   fi
 
   if [ -n "$LOSS_VAL" ]; then
     l_txt=$(awk -v v="$LOSS_VAL" 'BEGIN { printf "%.1f%%", v + 0 }')
     print_rated "packet loss" "loss" "$LOSS_VAL" "$l_txt" 0
-    n=$((n + 1))
   fi
 
   edge_show="$EDGE_VAL"
   [ -z "$edge_show" ] && [ "$FINISHED" -eq 1 ] && edge_show="$INFO_COLO"
   if [ -n "$edge_show" ]; then
     print_kv "test server" "$edge_show"
-    n=$((n + 1))
   fi
 
   if [ -n "$TTFB_VAL" ]; then
     print_kv "first byte (ttfb)" "$(fmt_ms "$TTFB_VAL")"
-    n=$((n + 1))
   fi
 
   if [ -n "$DNS_VAL" ]; then
     print_kv "dns lookup" "$(fmt_ms "$DNS_VAL")"
-    n=$((n + 1))
   fi
 
   if [ -n "$TLS_VAL" ]; then
     print_kv "encryption (tls)" "$(fmt_ms "$TLS_VAL")"
-    n=$((n + 1))
   fi
 
   if [ "$FINISHED" -eq 1 ] && [ -n "$INFO_NET" ]; then
     print_kv "network" "$INFO_NET"
-    n=$((n + 1))
   fi
 
   if [ "$FINISHED" -eq 1 ] && [ -n "$INFO_LOC" ]; then
     print_kv "location" "$INFO_LOC"
-    n=$((n + 1))
   fi
 
   DRAWN_LINES="$n"
