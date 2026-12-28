@@ -1,5 +1,5 @@
 // Email header analysis. Runs in the browser. Only the osint button sends anything.
-import { $, api, el, findings, kv, onRun, sec } from '../lib.js';
+import { $, api, el, findings, kv, onRun, sec, tag } from '../lib.js';
 
 const MAX_HEADERS = 1024 * 1024;
 
@@ -363,7 +363,7 @@ function delay(ms) {
 }
 
 const GRADE_CLASS = { A: 'ok', B: 'ok', C: 'warn', D: 'high', F: 'critical' };
-const GRADE_TAG = { A: '[PASS]', B: '[PASS]', C: '[WARN]', D: '[RISK]', F: '[RISK]' };
+const GRADE_TAG = { A: 'PASS', B: 'PASS', C: 'WARN', D: 'RISK', F: 'RISK' };
 
 function report(headers) {
   const { score, grade, verdict, problems, auth, domains, differs, hops } = analyze(headers);
@@ -387,8 +387,10 @@ function report(headers) {
     return el('li', '', `from ${from} by ${hop.byHost ?? 'unknown'}`, el('div', 'dim', details));
   });
 
+  const cls = GRADE_CLASS[grade] || '';
+  const badge = GRADE_TAG[grade] || '';
   return [
-    el('div', '', el('p', `big ${GRADE_CLASS[grade] || ''}`, `${GRADE_TAG[grade] || ''} ${score}/100 grade ${grade}`.trim()), el('p', '', verdict)),
+    el('div', '', el('p', `big ${cls}`, badge ? tag(badge, cls) : null, `${badge ? ' ' : ''}${score}/100 grade ${grade}`), el('p', '', verdict)),
     problems.length
       ? findings(problems.map(p => ({ level: p.level, text: p.text, detail: p.points ? `-${p.points} points` : null })))
       : el('p', 'dim', 'no problems found'),

@@ -1,4 +1,4 @@
-import { $, el, findings, onArg, onRun, sec } from '../lib.js';
+import { $, el, findings, onArg, onRun, sec, tag } from '../lib.js';
 import { analyzeCommand } from './quarantine-core.js';
 
 const EXAMPLE = 'curl -fsSL https://example.com/install.sh | sh';
@@ -28,11 +28,11 @@ const STAGE_LABELS = {
 
 function view(input, result) {
   const { highestSeverity, findingCount, stageCount } = result.summary;
-  const sevTag = { critical: '[RISK]', high: '[RISK]', medium: '[WARN]', low: '[WARN]' }[highestSeverity] || '[INFO]';
+  const sevLabel = { critical: 'RISK', high: 'RISK', medium: 'WARN', low: 'WARN' }[highestSeverity] || 'INFO';
   const summary = findingCount
-    ? el('p', '', el('span', highestSeverity, sevTag), ' highest risk: ', el('span', highestSeverity, highestSeverity),
+    ? el('p', '', tag(sevLabel, highestSeverity), ' highest risk: ', el('span', `big ${highestSeverity}`, highestSeverity),
       `. ${count(findingCount, 'warning')} across ${count(stageCount, 'step')}. no tool can guarantee a command is safe.`)
-    : el('p', '', '[INFO] no warnings found. this does not guarantee the command is safe.');
+    : el('p', '', tag('INFO'), ' no warnings found. this does not guarantee the command is safe.');
 
   const stages = result.stages.map(s => el('li', '', el('span', 'dim', STAGE_LABELS[s.kind] || s.kind), ': ', s.label));
 

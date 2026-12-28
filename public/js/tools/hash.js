@@ -1,4 +1,4 @@
-import { $, kv, onArg, onFiles } from '../lib.js';
+import { $, el, kv, onArg, onFiles, tag } from '../lib.js';
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024;
 const NAMES = { md5: 'md5', sha1: 'sha-1', sha256: 'sha-256', sha512: 'sha-512' };
@@ -38,11 +38,12 @@ export function compare(expected, hashes) {
   const want = expected.trim().toLowerCase();
   if (!want || !hashes) return ['', ''];
   const found = Object.keys(NAMES).find(key => hashes[key] === want);
-  if (found) return [`[MATCH] matches ${NAMES[found]}`, 'ok'];
-  if (hashes.md5 === null && /^[0-9a-f]{32}$/.test(want)) return ['[WARN] cannot compare: md5 is unavailable', 'warn'];
-  return ['[FAIL] does not match any hash above', 'bad'];
+  if (found) return [`matches ${NAMES[found]}`, 'ok'];
+  if (hashes.md5 === null && /^[0-9a-f]{32}$/.test(want)) return ['cannot compare: md5 is unavailable', 'warn'];
+  return ['does not match any hash above', 'bad'];
 }
 
+const MATCH_TAGS = { ok: 'MATCH', warn: 'WARN', bad: 'FAIL' };
 const begin = jobs();
 let hashes = null;
 let fromFile = false;
@@ -54,8 +55,10 @@ function say(message, cls = 'dim') {
 
 function match() {
   const [message, cls] = compare($('expected').value, hashes);
-  $('match').className = cls;
-  $('match').textContent = message;
+  const box = $('match');
+  box.className = cls;
+  if (!message) return box.replaceChildren();
+  box.replaceChildren(tag(MATCH_TAGS[cls] || 'INFO', cls), ' ', el('span', 'big', message));
 }
 
 function reset() {

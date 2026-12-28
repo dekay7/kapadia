@@ -1,4 +1,4 @@
-import { $, api, el, findings, kv, onArg, onRun, sec } from '../lib.js';
+import { $, api, el, findings, kv, onArg, onRun, sec, tag } from '../lib.js';
 
 /** What the user typed, as an http(s) URL. A bare host gets https://. */
 export function toUrl(raw) {
@@ -27,17 +27,18 @@ const date = iso => {
 };
 
 const GRADE_CLASS = { A: 'ok', B: 'ok', C: 'warn', D: 'high', F: 'critical' };
-const GRADE_TAG = { A: '[PASS]', B: '[PASS]', C: '[WARN]', D: '[RISK]', F: '[RISK]' };
+const GRADE_TAG = { A: 'PASS', B: 'PASS', C: 'WARN', D: 'RISK', F: 'RISK' };
 
 function summary(data) {
   const unverified = data.verified === false || data.score === null;
   const hops = data.hops?.length ?? 0;
   const redirects = data.hops?.filter(h => h.status >= 300 && h.status < 400).length ?? 0;
-  const tag = GRADE_TAG[data.grade] || '';
+  const cls = GRADE_CLASS[data.grade] || '';
+  const badge = GRADE_TAG[data.grade] || '';
   return el('div', '',
     unverified
-      ? el('p', 'big warn', `[WARN] ${data.verdict || 'the destination could not be inspected'}`)
-      : el('p', `big ${GRADE_CLASS[data.grade] || ''}`, `${tag ? `${tag} ` : ''}${data.score}/100, grade ${data.grade}: ${data.verdict}`),
+      ? el('p', 'big warn', tag('WARN', 'warn'), ` ${data.verdict || 'the destination could not be inspected'}`)
+      : el('p', `big ${cls}`, badge ? tag(badge, cls) : null, `${badge ? ' ' : ''}${data.score}/100, grade ${data.grade}: ${data.verdict}`),
     unverified ? el('p', 'warn', 'not scored: the final destination was not inspected') : null,
     el('p', 'dim', `${hops} hop${hops === 1 ? '' : 's'}, ${redirects} redirect${redirects === 1 ? '' : 's'}`));
 }

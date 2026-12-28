@@ -164,7 +164,18 @@ main form > label:not(.drop) + *, main form > legend + *, .cols label + * { marg
 .kv dt { color: var(--dim); overflow-wrap: anywhere; }
 .kv dd { overflow-wrap: anywhere; white-space: pre-wrap; }
 
-.big { font-size: 1.5rem; line-height: 1.3; font-weight: 600; }
+.big { font-weight: 700; }
+
+/* ANSI reverse-video status badges (same monospace size, inverted fill). */
+.tag {
+  display: inline-block; padding: 0 0.6ch; font-weight: 700;
+  color: var(--bg); background: var(--dim);
+}
+.tag.good, .tag.ok { background: var(--green); }
+.tag.mid, .tag.warn, .tag.medium { background: var(--orange); }
+.tag.low { background: var(--amber); }
+.tag.high { background: var(--vermilion); }
+.tag.bad, .tag.critical, .tag.err { background: var(--crimson); }
 
 /* Shell-style ASCII/block progress bars for the speed test. */
 .bar { display: block; margin: 0.15rem 0 0.6rem; white-space: nowrap; }

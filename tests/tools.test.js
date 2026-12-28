@@ -239,6 +239,6 @@ test('speed: steady-state download and upload math handle fast and slow links', 
   assert.deepEqual([rateClass('ping', 15), rateClass('ping', 50), rateClass('ping', 120)], ['good', 'mid', 'bad']);
   assert.deepEqual([rateClass('jitter', 2), rateClass('jitter', 20), rateClass('jitter', 45)], ['good', 'mid', 'bad']);
   assert.deepEqual([rateClass('loss', 0), rateClass('loss', 1), rateClass('loss', 5)], ['good', 'mid', 'bad']);
-  assert.deepEqual([rateTag('download', 800), rateTag('download', 200), rateTag('download', 50), rateTag('download', 5)], ['[BLAZING]', '[FAST]', '[FAIR]', '[SLOW]']);
-  assert.deepEqual([rateTag('ping', 8), rateTag('ping', 25), rateTag('ping', 60), rateTag('ping', 150)], ['[BLAZING]', '[FAST]', '[FAIR]', '[SLOW]']);
+  assert.deepEqual([rateTag('download', 800), rateTag('download', 200), rateTag('download', 50), rateTag('download', 5)], ['BLAZING', 'FAST', 'FAIR', 'SLOW']);
+  assert.deepEqual([rateTag('ping', 8), rateTag('ping', 25), rateTag('ping', 60), rateTag('ping', 150)], ['BLAZING', 'FAST', 'FAIR', 'SLOW']);
 });

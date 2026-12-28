@@ -1,4 +1,4 @@
-import { $, el, kv, sec, findings, link, onFiles } from '../lib.js';
+import { $, el, kv, sec, findings, link, onFiles, tag } from '../lib.js';
 
 export const MAX_FILES = 10;
 export const MAX_SIZE = 50 * 1024 * 1024;
@@ -318,11 +318,13 @@ function report(file, { type, meta, failed }) {
   if (rest.length) {
     more = el('details', '', el('summary', '', `${items.length ? 'other hidden' : 'all'} tags (${rest.length})`), kv(rest));
   }
-  const gradeTag = { A: '[PASS]', B: '[WARN]', C: '[WARN]', D: '[RISK]', F: '[RISK]' };
+  const gradeTag = { A: 'PASS', B: 'WARN', C: 'WARN', D: 'RISK', F: 'RISK' };
+  const lvl = scored ? scored.level : 'warn';
+  const badge = scored ? (gradeTag[scored.grade] || '') : 'WARN';
   return sec(file.name,
-    el('p', `big ${scored ? scored.level : 'warn'}`, scored
-      ? `${gradeTag[scored.grade] || ''} privacy score ${scored.score}/100, grade ${scored.grade}. ${scored.verdict}`.trim()
-      : '[WARN] score unknown: the metadata could not be fully read. remove metadata before sharing'),
+    el('p', `big ${lvl}`, badge ? tag(badge, lvl) : null, scored
+      ? ` privacy score ${scored.score}/100, grade ${scored.grade}. ${scored.verdict}`
+      : ' score unknown: the metadata could not be fully read. remove metadata before sharing'),
     el('p', 'note', `${short(type)}, ${size(file.size)}`),
     items.length ? findings(items) : null,
     more,

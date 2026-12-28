@@ -1,4 +1,4 @@
-import { $, api, el, kv, link, onArg, onRun, sec } from '../lib.js';
+import { $, api, el, kv, link, onArg, onRun, sec, tag } from '../lib.js';
 
 const DNS_TYPES = ['A', 'AAAA', 'MX', 'NS', 'CNAME', 'TXT', 'SOA'];
 
@@ -48,7 +48,11 @@ export function sortPlatforms(platforms) {
 const day = date => date?.slice(0, 10);
 const note = (text, cls = 'dim') => el('p', cls, text);
 const records = list => kv(list.map(r => [`ttl ${r.ttl}`, r.data]));
-const spoofing = spoofable => ['spoofing', spoofable ? '[WARN] spoofable' : '[OK] protected', spoofable ? 'warn' : 'ok'];
+const spoofing = spoofable => [
+  'spoofing',
+  el('span', '', tag(spoofable ? 'WARN' : 'OK', spoofable ? 'warn' : 'ok'), spoofable ? ' spoofable' : ' protected'),
+  spoofable ? 'warn' : 'ok',
+];
 const couldNot = (timedOut, what) => note(`could not check: ${what} ${timedOut ? 'timed out' : 'returned nothing'}`, 'warn');
 const late = (timedOut, what) => (timedOut ? note(`${what} timed out, this may be incomplete`, 'warn') : null);
 

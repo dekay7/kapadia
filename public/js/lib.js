@@ -10,6 +10,9 @@ export function el(tag, cls, ...kids) {
   return node;
 }
 
+/** Inverted ANSI-style badge: tag('PASS', 'ok'). */
+export const tag = (text, cls = '') => el('span', `tag ${cls}`.trim(), text);
+
 /** Label/value rows. rows: [label, value] or [label, value, className]. Empty values are skipped. */
 export function kv(rows) {
   const dl = el('dl', 'kv');
