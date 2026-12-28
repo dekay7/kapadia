@@ -150,7 +150,7 @@ function start(form) {
 
   // Coming back with the back button can restore old text.
   addEventListener('pageshow', () => set(''));
-  if (form.hasAttribute('data-focus') && matchMedia('(pointer: fine)').matches) input.focus({ preventScroll: true });
+  if (form.hasAttribute('data-focus') && !matchMedia('(pointer: coarse)').matches) input.focus({ preventScroll: true });
 }
 
 if (typeof document !== 'undefined') start(document.getElementById('prompt'));

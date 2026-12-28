@@ -1,178 +1,122 @@
-document.addEventListener('DOMContentLoaded', () => {
-  const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024; // 2 GB
+import { $, kv, onArg, onFiles } from '../lib.js';
 
-  const inputText = document.getElementById('hash-input-text');
-  const dropZone = document.getElementById('hash-drop-zone');
-  const fileInput = document.getElementById('hash-file-input');
-  const fileInfo = document.getElementById('hash-file-info');
-  const fileNameDisplay = document.getElementById('hash-file-name');
-  const clearFileBtn = document.getElementById('hash-clear-file');
-  const compareInput = document.getElementById('hash-compare');
+const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024;
+const NAMES = { md5: 'md5', sha1: 'sha-1', sha256: 'sha-256', sha512: 'sha-512' };
 
-  const outMd5 = document.getElementById('out-md5');
-  const outSha1 = document.getElementById('out-sha1');
-  const outSha256 = document.getElementById('out-sha256');
-  const outSha512 = document.getElementById('out-sha512');
+const toHex = buffer => Array.from(new Uint8Array(buffer), b => b.toString(16).padStart(2, '0')).join('');
 
-  let currentFile = null;
+/**
+ * Each call to the returned function starts a new job and makes older ones stale.
+ * It returns a check that says whether that job is still the newest.
+ */
+export function jobs() {
+  let newest = 0;
+  return () => {
+    const mine = ++newest;
+    return () => mine === newest;
+  };
+}
 
-  // Helpers
-  const buf2hex = (buffer) =>
-    Array.from(new Uint8Array(buffer)).map(b => b.toString(16).padStart(2, '0')).join('');
+/** Hash an ArrayBuffer. md5 is null if SparkMD5 is missing or fails; the SHA hashes still run. */
+export async function digest(buffer, spark = globalThis.SparkMD5) {
+  let md5 = null;
+  try { md5 = spark.ArrayBuffer.hash(buffer); } catch { /* reported as unavailable */ }
+  const [sha1, sha256, sha512] = await Promise.all(
+    ['SHA-1', 'SHA-256', 'SHA-512'].map(async name => toHex(await crypto.subtle.digest(name, buffer))));
+  return { md5, sha1, sha256, sha512 };
+}
 
-  function sanitizeName(name) {
-    return name.replace(/[^a-zA-Z0-9._\-() ]/g, '_');
+/** Compare a pasted hash with the results. Returns [message, class]. */
+export function compare(expected, hashes) {
+  const want = expected.trim().toLowerCase();
+  if (!want || !hashes) return ['', ''];
+  const found = Object.keys(NAMES).find(key => hashes[key] === want);
+  if (found) return [`matches ${NAMES[found]}`, 'ok'];
+  if (hashes.md5 === null && /^[0-9a-f]{32}$/.test(want)) return ['cannot compare: md5 is unavailable', 'warn'];
+  return ['matches none', 'bad'];
+}
+
+const begin = jobs();
+let hashes = null;
+let fromFile = false;
+
+function say(message, cls = 'dim') {
+  $('status').className = cls;
+  $('status').textContent = message;
+}
+
+function match() {
+  const [message, cls] = compare($('expected').value, hashes);
+  $('match').className = cls;
+  $('match').textContent = message;
+}
+
+function reset() {
+  hashes = null;
+  fromFile = false;
+  $('out').replaceChildren();
+  say('');
+  match();
+}
+
+/** read() gives the ArrayBuffer to hash. file is set when hashing a file. */
+async function run(read, file) {
+  const current = begin();
+  // Old results must not stay on screen, or be compared, while a file is read.
+  if (file || fromFile) reset();
+  fromFile = Boolean(file);
+  if (file) say('processing...');
+  try {
+    const buffer = await read();
+    if (!current()) return;
+    const result = await digest(buffer);
+    if (!current()) return;
+    hashes = result;
+    $('out').replaceChildren(kv([
+      file && ['file', `${file.name} (${(file.size / 1024).toFixed(2)} KB)`],
+      ...Object.entries(NAMES).map(([key, name]) =>
+        [name, hashes[key] ?? 'unavailable: the md5 library did not load or failed', hashes[key] ? '' : 'err']),
+    ]));
+    say('');
+    match();
+  } catch (err) {
+    if (!current()) return;
+    reset();
+    say(`error: could not ${file ? `read or hash ${file.name}` : 'hash the text'}: ${err.message}`, 'err');
   }
+}
 
-  const clearOutputs = () => {
-    outMd5.textContent = '...';
-    outSha1.textContent = '...';
-    outSha256.textContent = '...';
-    outSha512.textContent = '...';
-    checkCompare();
-  };
+/** Drop any running job and clear the results. */
+function stop() {
+  begin();
+  reset();
+}
 
-  const checkCompare = () => {
-    const expected = compareInput.value.trim().toLowerCase();
-    const els = [outMd5, outSha1, outSha256, outSha512];
-    
-    els.forEach(el => {
-      el.classList.remove('match-success', 'match-fail');
-      if (expected && el.textContent !== '...' && el.textContent !== 'Error' && el.textContent !== 'Processing...') {
-        if (el.textContent === expected) {
-          el.classList.add('match-success');
-        } else {
-          el.classList.add('match-fail');
-        }
-      }
-    });
-  };
+function hashText() {
+  const text = $('text').value;
+  if (!text) return stop();
+  run(() => new TextEncoder().encode(text).buffer);
+}
 
-  const calculateTextHashes = async (text) => {
-    if (!text) {
-      clearOutputs();
-      return;
-    }
-
-    outMd5.textContent = SparkMD5.hash(text);
-
-    const encoder = new TextEncoder();
-    const data = encoder.encode(text);
-
-    try {
-      const [hash1, hash256, hash512] = await Promise.all([
-        crypto.subtle.digest('SHA-1', data),
-        crypto.subtle.digest('SHA-256', data),
-        crypto.subtle.digest('SHA-512', data),
-      ]);
-      outSha1.textContent = buf2hex(hash1);
-      outSha256.textContent = buf2hex(hash256);
-      outSha512.textContent = buf2hex(hash512);
-      checkCompare();
-    } catch {
-      outSha1.textContent = 'Error';
-      outSha256.textContent = 'Error';
-      outSha512.textContent = 'Error';
-    }
-  };
-
-  const calculateFileHashes = (file) => {
-    outMd5.textContent = 'Processing...';
-    outSha1.textContent = 'Processing...';
-    outSha256.textContent = 'Processing...';
-    outSha512.textContent = 'Processing...';
-    fileInfo.setAttribute('aria-busy', 'true');
-
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      const buffer = e.target.result;
-      outMd5.textContent = SparkMD5.ArrayBuffer.hash(buffer);
-      try {
-        const [hash1, hash256, hash512] = await Promise.all([
-          crypto.subtle.digest('SHA-1', buffer),
-          crypto.subtle.digest('SHA-256', buffer),
-          crypto.subtle.digest('SHA-512', buffer),
-        ]);
-        outSha1.textContent = buf2hex(hash1);
-        outSha256.textContent = buf2hex(hash256);
-        outSha512.textContent = buf2hex(hash512);
-        checkCompare();
-      } catch {
-        outSha1.textContent = 'Error';
-        outSha256.textContent = 'Error';
-        outSha512.textContent = 'Error';
-      } finally {
-        fileInfo.removeAttribute('aria-busy');
-      }
-    };
-    reader.readAsArrayBuffer(file);
-  };
-
-  // Event Listeners
-  inputText.addEventListener('input', (e) => {
-    if (currentFile) {
-      clearFile();
-    }
-    calculateTextHashes(e.target.value);
-  });
-
-  compareInput.addEventListener('input', checkCompare);
-
-  // File handling
-  const handleFile = (file) => {
-    if (!file) return;
-    if (file.size > MAX_FILE_SIZE) {
-      outMd5.textContent = 'File too large (max 2 GB)';
-      outSha1.textContent = 'File too large (max 2 GB)';
-      outSha256.textContent = 'File too large (max 2 GB)';
-      outSha512.textContent = 'File too large (max 2 GB)';
-      return;
-    }
-    currentFile = file;
-    inputText.value = ''; // clear text
-    dropZone.classList.add('u-hidden');
-    fileInfo.classList.remove('u-hidden');
-    fileNameDisplay.textContent = `${sanitizeName(file.name)} (${(file.size / 1024).toFixed(2)} KB)`;
-    calculateFileHashes(file);
-  };
-
-  const clearFile = () => {
-    currentFile = null;
-    fileInput.value = '';
-    dropZone.classList.remove('u-hidden');
-    fileInfo.classList.add('u-hidden');
-    clearOutputs();
-  };
-
-  clearFileBtn.addEventListener('click', clearFile);
-
-  dropZone.addEventListener('click', () => fileInput.click());
-  fileInput.addEventListener('change', (e) => {
-    if (e.target.files.length) handleFile(e.target.files[0]);
-  });
-
-  // Drag and drop events
-  ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
-    dropZone.addEventListener(eventName, preventDefaults, false);
-  });
-
-  function preventDefaults (e) {
-    e.preventDefault();
-    e.stopPropagation();
+function hashFile([file]) {
+  $('text').value = '';
+  if (file.size > MAX_FILE_SIZE) {
+    stop();
+    say('error: file too large (max 2 GB)', 'err');
+    return;
   }
+  run(() => file.arrayBuffer(), file);
+}
 
-  ['dragenter', 'dragover'].forEach(eventName => {
-    dropZone.addEventListener(eventName, () => dropZone.classList.add('drag-active'), false);
+if (typeof document !== 'undefined') {
+  $('text').addEventListener('input', hashText);
+  $('expected').addEventListener('input', match);
+  $('clear').addEventListener('click', () => {
+    $('form').reset();
+    stop();
   });
-
-  ['dragleave', 'drop'].forEach(eventName => {
-    dropZone.addEventListener(eventName, () => dropZone.classList.remove('drag-active'), false);
-  });
-
-  dropZone.addEventListener('drop', (e) => {
-    const dt = e.dataTransfer;
-    const files = dt.files;
-    if (files.length) handleFile(files[0]);
-  }, false);
-
-});
+  $('form').addEventListener('submit', e => e.preventDefault());
+  onFiles($('drop'), hashFile);
+  onArg(arg => { $('text').value = arg; hashText(); });
+  if ($('text').value) hashText();
+}

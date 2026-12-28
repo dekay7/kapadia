@@ -9,122 +9,52 @@
  *   - Only http: and https: schemes accepted
  *   - Private/reserved IP ranges blocked (SSRF prevention)
  *   - DoH pre-resolution applied to target page URL AND each extracted resource URL
+ *   - Redirects followed by hand (max 5), every hop re-checked
  *   - Max 20 external resources analyzed
  *   - HTML body capped at 128 KB; resource bodies capped at 256 KB
  *   - CORS restricted to kapadia.org; responses never cached
  */
 
-import { parseIPv4, isPrivateIPv4, isPrivateIPv6, isPrivateAddress } from '../lib/ip.js';
 import { cors, corsOptions } from '../lib/cors.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
+import { BlockedError, safeFetch, validateUrl } from '../lib/safe-fetch.js';
+import { parseTags } from '../lib/html.js';
 
-const DOH_BASE       = 'https://cloudflare-dns.com/dns-query';
 const SERVICE_UA     = 'kapadia.org-chain/1.0 (https://kapadia.org/tools/chain/)';
 
 const MAX_RESOURCES  = 20;
 const HTML_TIMEOUT   = 8000;
 const RES_TIMEOUT    = 6000;
-const DOH_TIMEOUT    = 4000;
 const NPM_TIMEOUT    = 5000;
 const HTML_CAP_BYTES = 131072;  // 128 KB
 const RES_CAP_BYTES  = 262144;  // 256 KB
 
-const BLOCKED_HOSTS = new Set([
-  'localhost', '169.254.169.254', '0.0.0.0',
-  'metadata.google.internal', 'computemetadata.internal', 'metadata.internal',
-]);
-
-// ── Helpers: IP detection ─────────────────────────────────────────────────────
-
-function isIPv4Host(h) { return /^\d{1,3}(\.\d{1,3}){3}$/.test(h); }
-function isIPv6Host(h) { return h.startsWith('[') && h.endsWith(']'); }
-
-// ── URL validation (SSRF prevention) ─────────────────────────────────────────
-
-function validateUrl(raw) {
-  let parsed;
-  try { parsed = new URL(raw); } catch { return 'Invalid URL format.'; }
-
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return 'Only http and https URLs are supported.';
-  }
-
-  const host = parsed.hostname.toLowerCase();
-  if (BLOCKED_HOSTS.has(host)) return 'That host is not allowed.';
-
-  if (isIPv4Host(host)) {
-    const o = parseIPv4(host);
-    if (o && isPrivateIPv4(o)) return 'Private and reserved IP addresses are not allowed.';
-  }
-
-  if (isIPv6Host(parsed.hostname)) {
-    const inner = parsed.hostname.slice(1, -1);
-    if (isPrivateIPv6(inner)) return 'Private and reserved IPv6 addresses are not allowed.';
-  }
-
-  return null;
-}
-
-// ── DoH helpers ───────────────────────────────────────────────────────────────
-
-async function dohQuery(name, type) {
-  try {
-    const res = await fetch(
-      `${DOH_BASE}?name=${encodeURIComponent(name)}&type=${type}`,
-      { headers: { Accept: 'application/dns-json', 'User-Agent': SERVICE_UA }, signal: AbortSignal.timeout(DOH_TIMEOUT) }
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    return data.Answer || [];
-  } catch { return []; }
-}
-
-async function checkHostnameSSRF(hostname) {
-  const [aRecs, aaaaRecs] = await Promise.all([
-    dohQuery(hostname, 'A'),
-    dohQuery(hostname, 'AAAA'),
-  ]);
-  for (const rec of [...aRecs, ...aaaaRecs]) {
-    if (rec.data && isPrivateAddress(rec.data)) {
-      return 'Resolved address is in a private or reserved range.';
-    }
-  }
-  return null;
-}
-
-async function ssrfCheck(url) {
-  const err = validateUrl(url);
-  if (err) return err;
-  const parsed = new URL(url);
-  const host = parsed.hostname.toLowerCase();
-  if (!isIPv4Host(host) && !isIPv6Host(host)) {
-    return await checkHostnameSSRF(host);
-  }
-  return null;
-}
-
 // ── Streaming body reader with cap ────────────────────────────────────────────
 
-async function readCapped(res, maxBytes) {
+export async function readCapped(res, maxBytes) {
+  if (!res.body) return { buf: new Uint8Array(0), truncated: false };
   const reader = res.body.getReader();
   const chunks = [];
   let total = 0;
-  let truncated = false;
   try {
-    while (total < maxBytes) {
+    // Read past the cap so that "exactly the cap" is not called truncated
+    while (total <= maxBytes) {
       const { done, value } = await reader.read();
       if (done) break;
       chunks.push(value);
       total += value.length;
     }
-    if (total >= maxBytes) truncated = true;
   } finally {
     reader.cancel().catch(() => {});
   }
-  const buf = new Uint8Array(total);
+  const buf = new Uint8Array(Math.min(total, maxBytes));
   let off = 0;
-  for (const c of chunks) { buf.set(c, off); off += c.length; }
-  return { buf, truncated };
+  for (const c of chunks) {
+    const part = c.subarray(0, buf.length - off);
+    buf.set(part, off);
+    off += part.length;
+  }
+  return { buf, truncated: total > maxBytes };
 }
 
 // ── Hash computation ──────────────────────────────────────────────────────────
@@ -140,14 +70,14 @@ function bufToBase64(ab) {
   return btoa(bin);
 }
 
-async function computeHashes(buffer) {
-  const [raw256, raw512] = await Promise.all([
-    crypto.subtle.digest('SHA-256', buffer),
-    crypto.subtle.digest('SHA-512', buffer),
-  ]);
+export async function computeHashes(buffer) {
+  const [raw256, raw384, raw512] = await Promise.all(
+    ['SHA-256', 'SHA-384', 'SHA-512'].map(alg => crypto.subtle.digest(alg, buffer)),
+  );
   return {
     sha256: bufToHex(raw256),
     sha256b64: bufToBase64(raw256),
+    sha384b64: bufToBase64(raw384),
     sha512: bufToHex(raw512),
     sha512b64: bufToBase64(raw512),
   };
@@ -155,86 +85,50 @@ async function computeHashes(buffer) {
 
 // ── HTML parsing helpers ──────────────────────────────────────────────────────
 
-function extractResources(html, baseUrl) {
-  const base = new URL(baseUrl);
-  const seen = new Set();
-  const results = [];
+/** External scripts and stylesheets as [{ url, integrity }], keyed on the full URL. */
+export function extractResources(html, baseUrl) {
+  const origin = new URL(baseUrl).origin;
+  const found = new Map();
+  const tags = parseTags(html);
+  const scripts = tags.filter(t => t.name === 'script').map(t => [t.attrs.src, t.attrs.integrity]);
+  const styles = tags
+    .filter(t => t.name === 'link' && t.attrs.rel?.toLowerCase().split(/\s+/).includes('stylesheet'))
+    .map(t => [t.attrs.href, t.attrs.integrity]);
 
-  // Collect all src/href matches from script and link tags
-  const patterns = [
-    /<script[^>]+\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi,
-    /<script[^>]+\bsrc\s*=\s*([^\s>]+)[^>]*>/gi,
-    /<link[^>]+\brel\s*=\s*["']stylesheet["'][^>]+\bhref\s*=\s*["']([^"']+)["'][^>]*>/gi,
-    /<link[^>]+\bhref\s*=\s*["']([^"']+)["'][^>]+\brel\s*=\s*["']stylesheet["'][^>]*>/gi,
-  ];
+  for (const [raw, attr] of [...scripts, ...styles]) {
+    if (!raw?.trim()) continue;
+    let url;
+    try { url = new URL(raw.trim(), baseUrl); } catch { continue; }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') continue;
+    if (url.origin === origin) continue;  // same-origin, skip
+    url.hash = '';
 
-  for (const re of patterns) {
-    let m;
-    while ((m = re.exec(html)) !== null && results.length < MAX_RESOURCES) {
-      const raw = m[1].trim();
-      if (!raw || raw.startsWith('data:') || raw.startsWith('blob:')) continue;
-
-      let resolved;
-      try { resolved = new URL(raw, baseUrl).href; } catch { continue; }
-
-      const parsed = new URL(resolved);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
-      if (parsed.origin === base.origin) continue;  // same-origin — skip
-
-      // Dedup key: URL without query/hash
-      const deduped = parsed.origin + parsed.pathname;
-      if (seen.has(deduped)) continue;
-      seen.add(deduped);
-
-      results.push(resolved);
-    }
-    if (results.length >= MAX_RESOURCES) break;
+    const integrity = attr?.trim() || null;
+    const seen = found.get(url.href);
+    if (seen) seen.integrity ||= integrity;
+    else if (found.size < MAX_RESOURCES) found.set(url.href, { url: url.href, integrity });
   }
 
-  return results;
+  return [...found.values()];
 }
 
-function extractSriMap(html) {
-  const map = new Map();
+const PAYMENT_HOSTS = /(^|\.)(js\.stripe\.com|checkout\.stripe\.com|paypal\.com|paypalobjects\.com|braintreegateway\.com|checkout\.razorpay\.com|adyen\.com|squareup\.com|squarecdn\.com|paddle\.com|pay\.google\.com)$/;
+const PAYMENT_FIELD = /credit[-_]?card|card[-_]?(number|num|exp)|\bcc-(number|csc|exp|name)|cvv|cvc|checkout|payment|stripe|paypal/i;
+const PAYMENT_ATTRS = ['name', 'id', 'autocomplete', 'action', 'data-stripe', 'data-braintree-name'];
 
-  // Match script tags: either integrity before src or src before integrity
-  const patterns = [
-    /<script[^>]+\bsrc\s*=\s*["']([^"']+)["'][^>]+\bintegrity\s*=\s*["']([^"']+)["'][^>]*>/gi,
-    /<script[^>]+\bintegrity\s*=\s*["']([^"']+)["'][^>]+\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi,
-    /<link[^>]+\bhref\s*=\s*["']([^"']+)["'][^>]+\bintegrity\s*=\s*["']([^"']+)["'][^>]*>/gi,
-    /<link[^>]+\bintegrity\s*=\s*["']([^"']+)["'][^>]+\bhref\s*=\s*["']([^"']+)["'][^>]*>/gi,
-  ];
+function isPaymentScript(src) {
+  try { return PAYMENT_HOSTS.test(new URL(src, 'https://relative.invalid').hostname); } catch { return false; }
+}
 
-  // Patterns where integrity comes first (groups swapped)
-  const integrityFirstPatterns = new Set([1, 3]);
+export function detectSensitivity(html) {
+  const tags = parseTags(html);
+  const hasAuthForm = tags.some(t => t.name === 'input' && /^(password|email)$/i.test(t.attrs.type || ''));
 
-  patterns.forEach((re, idx) => {
-    let m;
-    while ((m = re.exec(html)) !== null) {
-      let srcRaw, integrityVal;
-      if (integrityFirstPatterns.has(idx)) {
-        integrityVal = m[1];
-        srcRaw = m[2];
-      } else {
-        srcRaw = m[1];
-        integrityVal = m[2];
-      }
-      try {
-        const parsed = new URL(srcRaw);
-        const key = parsed.origin + parsed.pathname;
-        if (!map.has(key)) map.set(key, integrityVal.trim());
-      } catch { /* skip unparseable */ }
-    }
+  const hasPaymentForm = tags.some(({ name, attrs }) => {
+    if (name === 'script') return Boolean(attrs.src) && isPaymentScript(attrs.src);
+    if (name !== 'form' && name !== 'input' && name !== 'select') return false;
+    return PAYMENT_ATTRS.some(a => PAYMENT_FIELD.test(attrs[a] || ''));
   });
-
-  return map;
-}
-
-function detectSensitivity(html) {
-  const hasAuthForm = /<input[^>]+\btype\s*=\s*["']?password["']?/i.test(html)
-    || /<input[^>]+\btype\s*=\s*["']?email["']?/i.test(html);
-
-  const hasPaymentForm = /credit[-_]?card|card[-_]?number|cvv|cvc|expir|stripe|paypal|checkout|payment/i.test(html);
 
   return { hasAuthForm, hasPaymentForm };
 }
@@ -264,7 +158,11 @@ function matchCdnPattern(url) {
   if (u.hostname === 'cdnjs.cloudflare.com' && u.pathname.startsWith('/ajax/libs/')) {
     const path = u.pathname.slice(11);
     const m = path.match(/^([^/]+)\/([^/]+)\/(.+)$/);
-    if (m) return { cdn: 'cdnjs', pkg: m[1], version: m[2], file: m[3] };
+    if (m) {
+      let file = m[3];
+      try { file = decodeURIComponent(file); } catch { /* keep as written */ }
+      return { cdn: 'cdnjs', pkg: m[1], version: m[2], file };
+    }
   }
 
   return null;
@@ -298,26 +196,42 @@ async function npmResolve(url) {
 
 // ── SRI comparison ────────────────────────────────────────────────────────────
 
-function checkSri(hashes, sriValue) {
-  if (!sriValue) return null;
-  const tokens = sriValue.trim().split(/\s+/);
-  for (const token of tokens) {
-    if (token.startsWith('sha256-') && token.slice(7) === hashes.sha256b64) return true;
-    if (token.startsWith('sha512-') && token.slice(7) === hashes.sha512b64) return true;
-  }
-  return false;
+const SRI_ALGORITHMS = ['sha512', 'sha384', 'sha256'];  // strongest first
+
+/** The hashes a browser would enforce (strongest algorithm only), or null. */
+function sriTokens(value) {
+  const tokens = (value || '').trim().split(/\s+/)
+    .map(t => t.match(/^(sha256|sha384|sha512)-([A-Za-z0-9+/_-]+={0,2})(\?.*)?$/))
+    .filter(Boolean);
+  const alg = SRI_ALGORITHMS.find(a => tokens.some(t => t[1] === a));
+  if (!alg) return null;
+  const plain = d => d.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
+  return { alg, digests: tokens.filter(t => t[1] === alg).map(t => plain(t[2])) };
+}
+
+export function checkSri(hashes, sriValue) {
+  const sri = sriTokens(sriValue);
+  if (!sri) return null;
+  return sri.digests.includes(hashes[`${sri.alg}b64`].replace(/=+$/, ''));
+}
+
+// cdnjs publishes a hash of the file itself. The npm registry only hashes the
+// tarball, which cannot be compared with a single file.
+export function npmIntegrityMatch(npmInfo, hashes) {
+  if (!hashes || npmInfo?.integrity_type !== 'file') return null;
+  return checkSri(hashes, npmInfo.integrity);
 }
 
 // ── Per-resource risk scoring ─────────────────────────────────────────────────
 
-function scoreResource(sri_present, sri_match, npm_info, consensus_match) {
+export function scoreResource(sri_present, sri_match, npm_match, consensus_match) {
   let score = 0;
 
   if (!sri_present)                        score += 10;
   if (sri_present && sri_match === false)  score += 40;
-  if (npm_info?.integrity && npm_info.integrity_type === 'file' && !npmIntegrityMatch(npm_info)) score += 20;
+  if (npm_match === false)                 score += 20;
   if (consensus_match === false)           score += 25;
-  if (npm_info?.integrity && npm_info.integrity_type === 'file' && npmIntegrityMatch(npm_info) && !sri_present) score -= 5;
+  if (npm_match === true && !sri_present)  score -= 5;
 
   if (score >= 40) return { score, level: 'critical' };
   if (score >= 20) return { score, level: 'high' };
@@ -325,88 +239,86 @@ function scoreResource(sri_present, sri_match, npm_info, consensus_match) {
   return { score: Math.max(0, score), level: 'low' };
 }
 
-function npmIntegrityMatch(npm_info) {
-  // cdnjs returns exact file SRI — we can compare directly
-  // npm registry returns tarball integrity — not directly comparable to file hash
-  // Only mark npm_match=true for cdnjs (file-level) since we can verify exactly
-  return false; // resource hash vs tarball hash is apples-to-oranges; always inconclusive for npm
-}
-
 // ── Analyze a single resource ─────────────────────────────────────────────────
 
-async function analyzeResource(resourceUrl, sriMap) {
-  // SSRF check on the extracted resource URL
-  const ssrfErr = await ssrfCheck(resourceUrl);
-  if (ssrfErr) {
-    return { src: resourceUrl, error: ssrfErr, risk: 'unknown', risk_score: 0 };
+async function fetchResource(url) {
+  const { res } = await safeFetch(url, {
+    signal: AbortSignal.timeout(RES_TIMEOUT),
+    headers: { 'Accept-Encoding': 'identity', 'User-Agent': SERVICE_UA },
+  });
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new BlockedError(`HTTP ${res.status}`);
   }
+  return readCapped(res, RES_CAP_BYTES);
+}
 
-  let hashes1 = null;
-  let fetchError = null;
+export async function analyzeResource({ url, integrity }) {
+  const sriPresent = sriTokens(integrity) !== null;
+  const base = {
+    src: url,
+    sha256: null, sha256b64: null, sha512: null, sha512b64: null,
+    sri_expected: integrity,
+    sri_present: sriPresent,
+    sri_match: null,
+    consensus_match: null,
+    npm: null,
+    npm_match: null,
+    truncated: false,
+    risk: 'unknown',
+    risk_score: 0,
+    error: null,
+  };
 
+  let first;
   try {
-    const res1 = await fetch(resourceUrl, {
-      signal: AbortSignal.timeout(RES_TIMEOUT),
-      headers: { 'Accept-Encoding': 'identity', 'User-Agent': SERVICE_UA },
-      redirect: 'follow',
-    });
-    const { buf } = await readCapped(res1, RES_CAP_BYTES);
-    hashes1 = await computeHashes(buf.buffer);
-  } catch {
-    fetchError = 'fetch_failed';
+    first = await fetchResource(url);
+  } catch (err) {
+    return { ...base, error: err instanceof BlockedError ? err.message : 'fetch_failed' };
   }
 
-  if (fetchError || !hashes1) {
-    return { src: resourceUrl, error: fetchError || 'fetch_failed', risk: 'unknown', risk_score: 0 };
+  if (first.truncated) {
+    // Nothing can be verified. A missing SRI attribute is still a finding.
+    const known = sriPresent ? {} : { risk: 'medium', risk_score: 10 };
+    return { ...base, ...known, truncated: true, npm: await npmResolve(url) };
   }
 
-  // SRI lookup (dedup key: origin + pathname, no query)
-  const parsed = new URL(resourceUrl);
-  const sriKey = parsed.origin + parsed.pathname;
-  const sriExpected = sriMap.get(sriKey) || null;
-  const sriPresent = sriExpected !== null;
-  const sriMatch = sriPresent ? checkSri(hashes1, sriExpected) : null;
+  const hashes = await computeHashes(first.buf);
+  const sriMatch = sriPresent ? checkSri(hashes, integrity) : null;
 
-  // Second fetch for consensus check — skipped when SRI already confirmed a match
+  // Second fetch for consensus check, skipped when SRI already confirmed a match
   let consensusMatch = null;
-  if (!(sriPresent && sriMatch === true)) {
+  if (sriMatch !== true) {
     try {
-      const res2 = await fetch(resourceUrl, {
-        signal: AbortSignal.timeout(RES_TIMEOUT),
-        headers: { 'Accept-Encoding': 'identity', 'User-Agent': SERVICE_UA },
-        redirect: 'follow',
-      });
-      const { buf: buf2 } = await readCapped(res2, RES_CAP_BYTES);
-      const hashes2 = await computeHashes(buf2.buffer);
-      consensusMatch = hashes1.sha256 === hashes2.sha256;
-    } catch { /* leave as null — network hiccup, not evidence of tampering */ }
+      const second = await fetchResource(url);
+      consensusMatch = !second.truncated && (await computeHashes(second.buf)).sha256 === hashes.sha256;
+    } catch { /* leave as null: network hiccup, not evidence of tampering */ }
   }
 
   // npm registry cross-reference
-  const npmInfo = await npmResolve(resourceUrl);
+  const npmInfo = await npmResolve(url);
+  const npmMatch = npmIntegrityMatch(npmInfo, hashes);
 
-  const { score, level } = scoreResource(sriPresent, sriMatch, npmInfo, consensusMatch);
+  const { score, level } = scoreResource(sriPresent, sriMatch, npmMatch, consensusMatch);
 
   return {
-    src: resourceUrl,
-    sha256: hashes1.sha256,
-    sha256b64: hashes1.sha256b64,
-    sha512: hashes1.sha512,
-    sha512b64: hashes1.sha512b64,
-    sri_expected: sriExpected,
-    sri_present: sriPresent,
+    ...base,
+    sha256: hashes.sha256,
+    sha256b64: hashes.sha256b64,
+    sha512: hashes.sha512,
+    sha512b64: hashes.sha512b64,
     sri_match: sriMatch,
     consensus_match: consensusMatch,
     npm: npmInfo,
+    npm_match: npmMatch,
     risk: level,
     risk_score: score,
-    error: null,
   };
 }
 
 // ── Overall risk computation ──────────────────────────────────────────────────
 
-function computeOverallRisk(resources, sensitivity) {
+export function computeOverallRisk(resources, sensitivity) {
   let total = resources.reduce((s, r) => s + (r.risk_score || 0), 0);
 
   if (sensitivity.hasPaymentForm) total *= 1.5;
@@ -414,7 +326,8 @@ function computeOverallRisk(resources, sensitivity) {
 
   total = Math.round(total);
 
-  const level = total > 60 ? 'critical' : total > 30 ? 'high' : total > 10 ? 'medium' : 'low';
+  let level = total > 60 ? 'critical' : total > 30 ? 'high' : total > 10 ? 'medium' : 'low';
+  if (level === 'low' && resources.some(r => r.error || r.truncated)) level = 'unknown';
   return { overall_score: total, overall_risk: level };
 }
 
@@ -434,59 +347,56 @@ export async function onRequestGet(context) {
     return cors({ error: 'Missing required parameter: url' }, 400);
   }
 
-  // Validate and SSRF-check the target page URL
   const validErr = validateUrl(rawUrl);
   if (validErr) return cors({ error: validErr }, 400);
-
-  const parsedInput = new URL(rawUrl);
-  if (!isIPv4Host(parsedInput.hostname) && !isIPv6Host(parsedInput.hostname)) {
-    const ssrfErr = await checkHostnameSSRF(parsedInput.hostname);
-    if (ssrfErr) return cors({ error: ssrfErr }, 400);
-  }
 
   // Fetch the target page HTML
   let html, fetchedUrl;
   let truncated = false;
   try {
-    const res = await fetch(rawUrl, {
+    const { res, url } = await safeFetch(rawUrl, {
       signal: AbortSignal.timeout(HTML_TIMEOUT),
-      // redirect: 'follow' is intentional here — we want the final HTML, not the redirect chain.
-      // Cloudflare Workers block fetches to private IP ranges at the network level, so redirect
-      // targets that resolve to private IPs are rejected by the platform without further SSRF checks.
-      redirect: 'follow',
       headers: { 'User-Agent': SERVICE_UA, Accept: 'text/html,*/*' },
     });
-    fetchedUrl = res.url;
+    if (!res.ok) {
+      await res.body?.cancel();
+      return cors({ error: `The target URL returned HTTP ${res.status}, so the page could not be audited.` }, 502);
+    }
+    fetchedUrl = url;
     const { buf, truncated: t } = await readCapped(res, HTML_CAP_BYTES);
     truncated = t;
     html = new TextDecoder('utf-8', { fatal: false }).decode(buf);
-  } catch {
+  } catch (err) {
+    if (err instanceof BlockedError) return cors({ error: err.message }, 400);
     return cors({ error: 'Failed to fetch the target URL. It may be unreachable or blocking automated requests.' }, 502);
   }
 
   const sensitivity = detectSensitivity(html);
-  const resourceUrls = extractResources(html, fetchedUrl || rawUrl);
-  const sriMap = extractSriMap(html);
+  const found = extractResources(html, fetchedUrl);
 
   // Analyze all resources concurrently
-  const settled = await Promise.allSettled(
-    resourceUrls.map(u => analyzeResource(u, sriMap))
-  );
+  const settled = await Promise.allSettled(found.map(analyzeResource));
   const resources = settled.map((r, i) =>
     r.status === 'fulfilled'
       ? r.value
-      : { src: resourceUrls[i], error: 'analysis_failed', risk: 'unknown', risk_score: 0 }
+      : {
+        src: found[i].url, sri_present: found[i].integrity !== null, truncated: false,
+        npm_match: null, error: 'analysis_failed', risk: 'unknown', risk_score: 0,
+      }
   );
 
-  const unprotectedCount = resources.filter(r => r.sri_present === false && !r.error).length;
+  // unprotected, unverified and the rest (protected) do not overlap
+  const unverifiedCount = resources.filter(r => r.error || r.truncated).length;
+  const unprotectedCount = resources.filter(r => !r.sri_present && !r.error && !r.truncated).length;
   const { overall_score, overall_risk } = computeOverallRisk(resources, sensitivity);
 
   return cors({
     url: rawUrl,
-    fetched_url: fetchedUrl || rawUrl,
+    fetched_url: fetchedUrl,
     truncated,
     resource_count: resources.length,
     unprotected_count: unprotectedCount,
+    unverified_count: unverifiedCount,
     has_auth_form: sensitivity.hasAuthForm,
     has_payment_form: sensitivity.hasPaymentForm,
     overall_score,

@@ -4,4 +4,20 @@ desc: check if an email is genuine
 order: 3
 note: runs in your browser. nothing is sent unless you run the osint check.
 ---
-<p>todo</p>
+<details>
+  <summary>how to get headers</summary>
+  <ul>
+    <li>gmail: menu &gt; show original &gt; copy to clipboard</li>
+    <li>outlook web: menu &gt; view &gt; view message source</li>
+    <li>outlook desktop: file &gt; properties &gt; internet headers</li>
+    <li>apple mail: view &gt; message &gt; raw source</li>
+    <li>thunderbird: ctrl+u</li>
+  </ul>
+</details>
+<form id="form">
+  <label for="source">email headers or full source</label>
+  <textarea id="source" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+  <button type="submit">analyze</button>
+</form>
+<p id="status" role="status"></p>
+<div id="out" class="out"></div>

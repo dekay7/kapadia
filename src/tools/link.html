@@ -4,4 +4,12 @@ desc: see where a link goes before you open it
 order: 2
 note: fetched at the edge, so the target never sees you. nothing is logged.
 ---
-<p>todo</p>
+<form id="form">
+  <label for="url">url</label>
+  <div class="row">
+    <input id="url" type="text" placeholder="https://example.com/some/path" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" required>
+    <button type="submit">inspect</button>
+  </div>
+</form>
+<p id="status" role="status"></p>
+<div id="out" class="out"></div>

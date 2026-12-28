@@ -1,101 +1,75 @@
-import { LIMITS, analyzeCommand } from './quarantine-core.js';
+import { $, el, findings, onArg, onRun, sec } from '../lib.js';
+import { analyzeCommand } from './quarantine-core.js';
 
-const example = 'curl -fsSL https://example.com/install.sh | sh';
-const severityClass = Object.freeze({ critical: 'risk-critical', high: 'risk-high', medium: 'risk-medium', low: 'risk-low', info: 'risk-info', none: 'risk-info' });
+const EXAMPLE = 'curl -fsSL https://example.com/install.sh | sh';
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-const element = (tag, text, className) => {
-  const node = document.createElement(tag);
-  if (text !== undefined) node.textContent = text;
-  if (className) node.className = className;
-  return node;
-};
-
-const excerpt = (input, evidence) => input.slice(evidence.start, Math.min(evidence.end, evidence.start + 180));
-
-function renderResult(input, result, results) {
-  results.replaceChildren();
-  const summary = element('section', undefined, 'quarantine-summary');
-  summary.appendChild(element('h2', result.summary.findingCount ? `${result.summary.highestSeverity.toUpperCase()} findings detected` : 'No critical findings detected'));
-  summary.appendChild(element('p', `Static analysis found ${result.summary.findingCount} finding${result.summary.findingCount === 1 ? '' : 's'} across ${result.summary.stageCount} stage${result.summary.stageCount === 1 ? '' : 's'}. This is not a safety verdict.`));
-  results.appendChild(summary);
-
-  const stages = element('section');
-  stages.setAttribute('aria-label', 'Observed command stages');
-  stages.appendChild(element('h2', 'Stage Map'));
-  const stageList = element('ol', undefined, 'quarantine-stage-list');
-  for (const stage of result.stages) {
-    const item = element('li');
-    item.appendChild(element('strong', stage.kind));
-    item.appendChild(element('div', stage.label));
-    stageList.appendChild(item);
-  }
-  if (!result.stages.length) stageList.appendChild(element('li', 'No executable stages were recognized.'));
-  stages.appendChild(stageList);
-  results.appendChild(stages);
-
-  const findingSection = element('section');
-  findingSection.setAttribute('aria-label', 'Heuristic findings');
-  findingSection.appendChild(element('h2', 'Findings'));
-  if (!result.findings.length) findingSection.appendChild(element('p', 'No critical findings were detected in the supported subset. Review the limitations before relying on this result.'));
-  for (const finding of result.findings) {
-    const card = element('article', undefined, 'quarantine-finding');
-    const heading = element('h3', `${finding.ruleId}: ${finding.title}`);
-    const badge = element('span', `${finding.severity} severity`, `risk-badge ${severityClass[finding.severity]}`);
-    heading.appendChild(document.createTextNode(' '));
-    heading.appendChild(badge);
-    card.appendChild(heading);
-    card.appendChild(element('p', `Confidence: ${finding.confidence}. ${finding.explanation}`, 'quarantine-meta'));
-    card.appendChild(element('p', finding.explanation));
-    card.appendChild(element('p', excerpt(input, finding.evidence[0]), 'quarantine-evidence'));
-    const guidance = element('ul', undefined, 'quarantine-guidance');
-    for (const item of finding.guidance) guidance.appendChild(element('li', item));
-    card.appendChild(guidance);
-    findingSection.appendChild(card);
-  }
-  results.appendChild(findingSection);
-
-  const limits = element('section', undefined, 'quarantine-limitations');
-  limits.appendChild(element('h2', 'Limitations'));
-  const list = element('ul');
-  for (const limitation of result.limitations) list.appendChild(element('li', limitation));
-  limits.appendChild(list);
-  results.appendChild(limits);
-
-  const copyButton = element('button', 'Copy Report (No Command Text)', 'btn btn-secondary quarantine-copy');
-  copyButton.type = 'button';
-  copyButton.addEventListener('click', async () => {
-    const report = result.findings.map((finding) => `${finding.ruleId} | ${finding.severity} | ${finding.title}`).join('\n');
-    try {
-      await navigator.clipboard.writeText(`Command Quarantine report\n${report || 'No findings.'}\n\nLimitations:\n${result.limitations.join('\n')}`);
-      copyButton.textContent = 'Report Copied';
-    } catch {
-      copyButton.textContent = 'Copy Unavailable';
-    }
-  });
-  results.appendChild(copyButton);
+/** The copyable report. Built only from the analyzer's fixed strings, never from the command. */
+export function report(result) {
+  const lines = result.findings.map(f => `${f.ruleId} | ${f.severity} | ${f.title}`);
+  return [
+    'command quarantine report',
+    ...(lines.length ? lines : ['nothing found. this is not a safety verdict.']),
+    '',
+    'limitations:',
+    ...result.limitations,
+  ].join('\n');
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-  const input = document.getElementById('quarantine-input');
-  const count = document.getElementById('quarantine-count');
-  const analyze = document.getElementById('quarantine-analyze');
-  const clear = document.getElementById('quarantine-clear');
-  const loadExample = document.getElementById('quarantine-example');
-  const status = document.getElementById('quarantine-status');
-  const results = document.getElementById('quarantine-results');
-  const updateCount = () => { count.textContent = `(${input.value.length} / ${LIMITS.maxInputChars / 1024} KiB)`; };
-  const run = () => {
-    analyze.setAttribute('aria-busy', 'true');
-    const result = analyzeCommand(input.value);
-    renderResult(input.value, result, results);
-    results.classList.remove('u-hidden');
-    status.textContent = result.truncated ? 'Analysis completed with configured limits applied.' : 'Analysis completed locally. No command was run.';
-    analyze.removeAttribute('aria-busy');
-    requestAnimationFrame(() => results.focus());
-  };
-  input.addEventListener('input', updateCount);
-  analyze.addEventListener('click', run);
-  clear.addEventListener('click', () => { input.value = ''; updateCount(); results.replaceChildren(); results.classList.add('u-hidden'); status.textContent = 'Input cleared from this tab.'; input.focus(); });
-  loadExample.addEventListener('click', () => { input.value = example; updateCount(); status.textContent = 'Inert example loaded; it has not been executed.'; input.focus(); });
-  updateCount();
-});
+function view(input, result) {
+  const { highestSeverity, findingCount, stageCount } = result.summary;
+  const summary = findingCount
+    ? el('p', '', 'highest severity: ', el('span', highestSeverity, highestSeverity),
+      `. ${count(findingCount, 'finding')} in ${count(stageCount, 'stage')}. this is not a safety verdict.`)
+    : el('p', '', 'nothing found. this is not a safety verdict.');
+
+  const stages = result.stages.map(s => el('li', '', el('span', 'dim', s.kind), ' ', s.label));
+
+  const items = result.findings.map(f => {
+    const { start, end } = f.evidence[0];
+    return {
+      level: f.severity,
+      text: `${f.ruleId} ${f.title.toLowerCase()}`,
+      detail: el('div', '',
+        el('div', '', f.explanation),
+        el('pre', 'ok', input.slice(start, Math.min(end, start + 180))),
+        ...f.guidance.map(line => el('div', '', line)),
+        el('div', '', `confidence: ${f.confidence}`)),
+    };
+  });
+
+  const copy = el('button', '', 'copy report');
+  copy.type = 'button';
+  copy.addEventListener('click', async () => {
+    let failed = false;
+    try { await navigator.clipboard.writeText(report(result)); } catch { failed = true; }
+    $('status').className = failed ? 'err' : 'dim';
+    $('status').textContent = failed ? 'error: could not copy to the clipboard' : 'report copied';
+  });
+
+  return [
+    summary,
+    result.truncated ? el('p', 'warn', 'the input is over the limit. only the first part was analyzed.') : null,
+    // .man gives the list numbers room inside the page.
+    stages.length ? sec('stages', el('div', 'man', el('ol', '', ...stages))) : null,
+    items.length ? sec('findings', findings(items)) : null,
+    el('details', '', el('summary', '', 'limitations'), ...result.limitations.map(line => el('p', 'dim', line))),
+    copy,
+  ];
+}
+
+if (typeof document !== 'undefined') {
+  const form = $('form');
+  const input = $('command');
+  const clear = () => { $('out').replaceChildren(); $('status').textContent = ''; };
+
+  onRun(form, () => {
+    if (!input.value.trim()) throw new Error('enter a command first');
+    return view(input.value, analyzeCommand(input.value));
+  });
+  // Old results must not sit next to a changed command.
+  input.addEventListener('input', clear);
+  form.addEventListener('reset', clear);
+  $('example').addEventListener('click', () => { input.value = EXAMPLE; clear(); });
+  onArg(arg => { input.value = arg; form.requestSubmit(); });
+}

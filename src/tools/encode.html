@@ -4,4 +4,27 @@ desc: encode and decode base64, url, hex, html
 order: 7
 note: runs in your browser. nothing is sent.
 ---
-<p>todo</p>
+<form id="form">
+  <label for="op">operation</label>
+  <select id="op">
+    <option value="b64-encode">base64 encode</option>
+    <option value="b64-decode">base64 decode</option>
+    <option value="url-encode">url encode</option>
+    <option value="url-decode">url decode</option>
+    <option value="hex-encode">hex encode</option>
+    <option value="hex-decode">hex decode</option>
+    <option value="html-encode">html entity encode</option>
+    <option value="html-decode">html entity decode</option>
+  </select>
+  <div class="cols">
+    <div>
+      <label for="input">input</label>
+      <textarea id="input" autocapitalize="none" spellcheck="false"></textarea>
+    </div>
+    <div>
+      <label for="output">output</label>
+      <textarea id="output" spellcheck="false" readonly></textarea>
+    </div>
+  </div>
+</form>
+<p id="status" role="status"></p>

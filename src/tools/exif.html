@@ -5,4 +5,9 @@ order: 8
 note: runs in your browser. photos are never uploaded.
 vendor: exifr.min.js
 ---
-<p>todo</p>
+<label class="drop" id="drop">drop photos here, or choose files. jpeg, png, webp, heic, tiff or avif. up to 10 files, 50 MB each.
+  <input type="file" multiple accept="image/jpeg,image/png,image/webp,image/tiff,image/heic,image/heif,image/avif">
+</label>
+<p id="status" role="status"></p>
+<div id="out" class="out"></div>
+<button type="button" id="clear" hidden>clear</button>

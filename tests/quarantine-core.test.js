@@ -2,7 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { analyzeCommand, LIMITS, parseShellStructure, tokenizeShell } from '../public/js/tools/quarantine-core.js';
-import { CASES, NEGATIVE_CASES } from './fixtures/quarantine-cases.js';
+import { CASES, GAP_CASES, NEGATIVE_CASES, QUIET_CASES } from './fixtures/quarantine-cases.js';
+
+test('previously missed command forms are reported', () => {
+  for (const { source, includes } of GAP_CASES) {
+    const ids = new Set(analyzeCommand(source).findings.map((finding) => finding.ruleId));
+    for (const ruleId of includes) assert.ok(ids.has(ruleId), `${JSON.stringify(source)} should include ${ruleId}`);
+  }
+});
+
+test('ordinary commands stay quiet', () => {
+  for (const source of QUIET_CASES) {
+    assert.deepEqual(analyzeCommand(source).findings.map((finding) => finding.ruleId), [], JSON.stringify(source));
+  }
+});
 
 test('tokenizeShell keeps quoted pipes in a word while recognizing a real pipeline', () => {
   const tokens = tokenizeShell('echo "a | b" | sh');

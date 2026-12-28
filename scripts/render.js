@@ -61,7 +61,7 @@ ${noindex ? '<meta name="robots" content="noindex">' : `<link rel="canonical" hr
 <script type="module" src="/js/shell.js"></script>
 ${scripts.map(s => `${s}\n`).join('')}</head>
 <body>
-${home ? `${main}\n${log}\n${prompt('', true)}` : `${prompt(path)}\n${log}\n${main}`}
+${home ? `${main}\n${log}\n<div class="dock">\n${prompt('', true)}\n</div>` : `${prompt(path)}\n${log}\n${main}`}
 </body>
 </html>
 `;

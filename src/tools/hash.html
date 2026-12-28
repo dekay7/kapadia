@@ -5,4 +5,18 @@ order: 9
 note: runs in your browser. nothing is sent.
 vendor: spark-md5.min.js
 ---
-<p>todo</p>
+<form id="form">
+  <label for="text">text</label>
+  <textarea id="text" autocapitalize="none" spellcheck="false"></textarea>
+  <label class="drop" id="drop">or drop a file here, up to 2 GB
+    <input type="file">
+  </label>
+  <div>
+    <label for="expected">expected hash (optional)</label>
+    <input id="expected" type="text" autocomplete="off" autocapitalize="none" spellcheck="false">
+  </div>
+  <button type="button" id="clear">clear</button>
+</form>
+<p id="status" role="status"></p>
+<p id="match" role="status"></p>
+<div id="out" class="out"></div>

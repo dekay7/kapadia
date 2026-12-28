@@ -105,6 +105,11 @@ a { color: var(--accent); text-underline-offset: 0.2em; text-decoration-thicknes
   flex: none; padding: 0; border: 0; background: none; color: var(--dim); cursor: pointer;
 }
 .prompt-menu button:hover, .prompt-menu button[aria-current] { color: var(--accent); }
+/* On the home page the prompt stays in view while the list scrolls. */
+.dock {
+  position: sticky; bottom: 0; margin-top: 1.25rem;
+  padding-bottom: env(safe-area-inset-bottom); background: var(--bg);
+}
 .prompt-log { white-space: pre-wrap; overflow-wrap: anywhere; }
 .prompt-log:empty { display: none; }
 
@@ -127,9 +132,11 @@ a { color: var(--accent); text-underline-offset: 0.2em; text-decoration-thicknes
 
 /* ── Blocks ───────────────────────────────────────────────────────────── */
 
-main > * + *, .out > * + *, .sec > * + *, form > * + * { margin-top: 1.25rem; }
+main > * + *, .out > * + *, .sec > * + *, main form > * + * { margin-top: 1.25rem; }
+main form > label:not(.drop) + *, main form > legend + *, .cols label + * { margin-top: 0.25rem; }
+#status:empty { margin: 0; }
 .note { color: var(--dim); }
-.note a { color: inherit; }
+.note a { color: inherit; white-space: nowrap; }
 .note a:hover { color: var(--accent); }
 
 /* Section label: "# network" */
@@ -168,7 +175,7 @@ th, td { padding: 0.25rem 2ch 0.25rem 0; text-align: left; vertical-align: top; 
 th { color: var(--dim); font-weight: 400; }
 tr + tr > *, tbody tr > * { border-top: 1px solid var(--line); }
 
-summary { cursor: pointer; color: var(--accent); }
+summary { cursor: pointer; color: var(--accent); overflow-wrap: anywhere; }
 details > summary + * { margin-top: 0.5rem; }
 
 /* ── Forms ────────────────────────────────────────────────────────────── */
@@ -180,6 +187,7 @@ input:not([type=file], [type=radio], [type=checkbox]), select, textarea {
 }
 .prompt-line input:not([type=file]) { padding: 0; border: 0; background: none; }
 textarea { display: block; min-height: 9rem; resize: vertical; }
+main :is(input, select, textarea):focus-visible { outline-offset: -1px; }
 ::placeholder { color: var(--dim); opacity: 1; }
 [aria-invalid=true] { border-color: var(--crimson) !important; }
 
@@ -210,6 +218,10 @@ button:disabled { opacity: 0.5; cursor: progress; }
 .drop { padding: 1.25rem 2ch; border: 1px dashed var(--dim); cursor: pointer; }
 .drop:hover, .drop.over, .drop:focus-within { border-color: var(--accent); color: var(--fg); }
 .drop input { display: block; max-width: 100%; margin-top: 0.5rem; }
+::file-selector-button {
+  margin-right: 1ch; padding: 0.4rem 2ch; font: inherit; color: var(--accent);
+  background: none; border: 1px solid var(--accent); border-radius: 0; cursor: pointer;
+}
 
 /* ── Manual pages ─────────────────────────────────────────────────────── */
 
@@ -244,5 +256,6 @@ button:disabled { opacity: 0.5; cursor: progress; }
   .pick label, summary { padding-block: 0.6rem; }
   .prompt-line input, .prompt-menu button { min-height: 0; }
   .prompt-menu button { padding-block: 0.6rem; }
-  .ls a { padding-block: 0.6rem; }
+  .ls a { padding-block: 0.4rem; min-height: 2.75rem; align-content: center; }
+  .dock { padding-top: 0.6rem; border-top: 1px solid var(--line); }
 }

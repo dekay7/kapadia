@@ -4,4 +4,14 @@ desc: explain a risky shell command
 order: 4
 note: runs in your browser. the command is never run, sent or stored.
 ---
-<p>todo</p>
+<form id="form">
+  <label for="command">posix shell command, up to 32768 characters</label>
+  <textarea id="command" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+  <div class="row">
+    <button type="submit">analyze</button>
+    <button type="button" id="example">load example</button>
+    <button type="reset">clear</button>
+  </div>
+</form>
+<p id="status" role="status"></p>
+<div id="out" class="out"></div>

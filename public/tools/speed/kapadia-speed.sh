@@ -4,7 +4,7 @@
 #
 # Requires: curl, awk, dd  (pre-installed on macOS and most Linux distros)
 # Usage:    sh kapadia-speed.sh
-# Source:   https://kapadia.org/speed/
+# Source:   https://kapadia.org/tools/speed/
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ── Config ────────────────────────────────────────────────────────────────────
@@ -54,6 +54,12 @@ status()  { printf "\r${CLR}  ${DIM}%s${RST}" "$1"; }
 # Count space-separated words in a string
 wcount()  { printf "%s" "$1" | awk '{print NF}'; }
 
+# Report a failed measurement and stop
+fail()    { printf "\r${CLR}  error: %s\n" "$1" >&2; exit 1; }
+
+tmpdir=""; tmpdir2=""
+trap 'rm -rf $tmpdir $tmpdir2' EXIT
+
 # ── Header ────────────────────────────────────────────────────────────────────
 printf "\n  ${BOLD}kapadia-speed v2${RST}  ${DIM}testing against speed.cloudflare.com${RST}\n\n"
 
@@ -63,7 +69,7 @@ printf "\n  ${BOLD}kapadia-speed v2${RST}  ${DIM}testing against speed.cloudflar
 rtt_list=""; loss=0; pop=""; i=0
 
 # First request: capture headers to extract CF-Ray PoP
-first_headers=$(curl -sI "https://speed.cloudflare.com/__down?bytes=0" 2>/dev/null)
+first_headers=$(curl -fsI "https://speed.cloudflare.com/__down?bytes=0" 2>/dev/null)
 pop=$(printf "%s" "$first_headers" | awk '
   tolower($1) == "cf-ray:" {
     n = split($2, a, "-")
@@ -72,11 +78,20 @@ pop=$(printf "%s" "$first_headers" | awk '
 
 while [ "$i" -lt "$PING_COUNT" ]; do
   status "ping $((i + 1))/$PING_COUNT"
-  rtt=$(curl -s -o /dev/null -w "%{time_total}" \
-    "https://speed.cloudflare.com/__down?bytes=0&r=$i" 2>/dev/null) && \
-    rtt_list="$rtt_list $rtt" || loss=$((loss + 1))
+  # Request sent to first byte back, so DNS, TCP and TLS setup are not counted.
+  if out=$(curl -fs -o /dev/null -w "%{http_code} %{time_pretransfer} %{time_starttransfer}" \
+    "https://speed.cloudflare.com/__down?bytes=0&r=$i" 2>/dev/null); then
+    rtt=$(printf "%s" "$out" | awk '{ printf "%.6f", $3 - $2 }')
+    rtt_list="$rtt_list $rtt"
+  else
+    # curl exits 22 on an HTTP error status: a refusal, not packet loss.
+    [ $? -eq 22 ] && fail "ping refused with HTTP ${out%% *}"
+    loss=$((loss + 1))
+  fi
   i=$((i + 1))
 done
+
+[ -z "$rtt_list" ] && fail "could not reach speed.cloudflare.com"
 
 # Feed rtt_list as a single line so awk sees NF = total sample count
 ping_stats=$(printf "%s" "$rtt_list" | awk '{
@@ -106,10 +121,12 @@ dl_total_s=""; dl_ttfb_ms=""; i=0
 tmpdir=$(mktemp -d)
 for i in $(seq 1 $PARALLEL); do
   (
-    result=$(curl -s -o /dev/null \
-      -w "%{speed_download} %{time_starttransfer}" \
+    if result=$(curl -fs -o /dev/null \
+      -w "%{speed_download} %{time_starttransfer} %{http_code}" \
       "https://speed.cloudflare.com/__down?bytes=$((DL_MB * 1048576))&r=${i}" 2>/dev/null)
-    printf "%s" "$result" > "${tmpdir}/dl${i}"
+    then printf "%s" "$result" > "${tmpdir}/dl${i}"
+    else printf "%s" "${result##* }" > "${tmpdir}/err${i}"
+    fi
   ) &
 done
 
@@ -129,7 +146,7 @@ wait
 total_bps=0
 for i in $(seq 1 $PARALLEL); do
   f="${tmpdir}/dl${i}"
-  [ -f "$f" ] || continue
+  [ -f "$f" ] || fail "download failed (HTTP $(cat "${tmpdir}/err${i}" 2>/dev/null))"
   bps=$(awk '{print $1}' < "$f")
   ttfb=$(awk '{print $2}' < "$f")
   total_bps=$(awk "BEGIN { print $total_bps + $bps }")
@@ -151,15 +168,17 @@ tmpdir2=$(mktemp -d)
 for i in $(seq 1 $PARALLEL); do
   bytes=$((UL_MB * 1048576))
   (
-    speed=$(dd if=/dev/zero bs=1048576 count="$UL_MB" 2>/dev/null \
-      | curl -s -X POST \
+    if result=$(dd if=/dev/zero bs=1048576 count="$UL_MB" 2>/dev/null \
+      | curl -fs -X POST \
           --data-binary @- \
           -H "Content-Type: application/octet-stream" \
           -H "Content-Length: $bytes" \
           -o /dev/null \
-          -w "%{speed_upload}" \
+          -w "%{speed_upload} %{http_code}" \
           "https://speed.cloudflare.com/__up?r=${i}" 2>/dev/null)
-    printf "%s" "$speed" > "${tmpdir2}/ul${i}"
+    then printf "%s" "${result%% *}" > "${tmpdir2}/ul${i}"
+    else printf "%s" "${result##* }" > "${tmpdir2}/err${i}"
+    fi
   ) &
 done
 
@@ -175,7 +194,7 @@ wait
 
 for i in $(seq 1 $PARALLEL); do
   f="${tmpdir2}/ul${i}"
-  [ -f "$f" ] || continue
+  [ -f "$f" ] || fail "upload failed (HTTP $(cat "${tmpdir2}/err${i}" 2>/dev/null))"
   bps=$(cat "$f")
   ul_total_bps=$(awk "BEGIN { print $ul_total_bps + $bps }")
 done

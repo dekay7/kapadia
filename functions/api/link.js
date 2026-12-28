@@ -10,15 +10,17 @@
  *   - Private/reserved IP ranges blocked (SSRF prevention)
  *   - DoH pre-resolution checks all resolved IPs before fetching
  *   - Each redirect hop re-validated before following
- *   - Max 10 hops, 8 s timeout per hop; body never downloaded
+ *   - Max 10 hops, 8 s timeout per hop; only the first 16 KB of HTML is read
  *   - CORS restricted to kapadia.org; responses never cached
  */
 
-import { parseIPv4, isPrivateIPv4, isPrivateIPv6, isPrivateAddress } from '../lib/ip.js';
+import { isIPHost, normalizeHost } from '../lib/ip.js';
+import { dohLookup } from '../lib/doh.js';
+import { ssrfCheck, validateUrl } from '../lib/safe-fetch.js';
+import { decodeEntities, parseTags } from '../lib/html.js';
 import { cors, corsOptions } from '../lib/cors.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
 
-const DOH_BASE   = 'https://cloudflare-dns.com/dns-query';
 const RDAP_BASE  = 'https://rdap.org/domain/';
 
 // Mimics a real browser to defeat trivial bot-detection and anti-forensics by threat actors
@@ -29,7 +31,6 @@ const SERVICE_UA = 'kapadia.org-link/1.0 (https://kapadia.org/tools/link/)';
 const MAX_HOPS        = 10;
 const HOP_TIMEOUT_MS  = 8000;
 const RDAP_TIMEOUT_MS = 5000;
-const DOH_TIMEOUT_MS  = 4000;
 const BODY_PEEK_BYTES = 16384; // 16 KB — enough to cover the <head> of any page
 
 // ── Static lookup sets ────────────────────────────────────────────────────────
@@ -48,11 +49,6 @@ const URL_SHORTENERS = new Set([
   'bc.vc', 'lnkd.in', 'dlvr.it',
 ]);
 
-const BLOCKED_HOSTS = new Set([
-  'localhost', 'metadata.google.internal', 'computemetadata.internal',
-  'metadata.internal', '169.254.169.254', '0.0.0.0',
-]);
-
 const CAPTURE_HEADERS = [
   'server', 'x-powered-by', 'content-type', 'strict-transport-security',
   'x-frame-options', 'x-content-type-options', 'content-security-policy',
@@ -60,7 +56,7 @@ const CAPTURE_HEADERS = [
   'x-xss-protection', 'cache-control',
 ];
 
-// ── IP utilities — imported from ../lib/ip.js ─────────────────────────────────
+// ── IP utilities: see ../lib/ip.js ────────────────────────────────────────────
 
 function isIPv4Host(h) { return /^\d{1,3}(\.\d{1,3}){3}$/.test(h); }
 function isIPv6Host(h) { return h.startsWith('[') && h.endsWith(']'); }
@@ -72,13 +68,20 @@ const TWO_LEVEL_TLDS = new Set([
   'net.au', 'com.br', 'co.in', 'co.za', 'co.kr', 'com.mx',
 ]);
 
-function getBaseDomain(hostname) {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (isIPv4Host(h) || h.includes(':')) return h;
+// Second-level labels that act as part of the suffix under a two-letter TLD
+const SECOND_LEVEL = new Set([
+  'com', 'co', 'org', 'net', 'edu', 'gov', 'ac', 'go', 'ne', 'or',
+  'gob', 'nom', 'ltd', 'plc', 'sch', 'mil',
+]);
+
+export function getBaseDomain(hostname) {
+  const h = normalizeHost(hostname);
+  if (isIPHost(h)) return h;
   const parts = h.split('.');
   if (parts.length <= 2) return h;
-  const last2 = parts.slice(-2).join('.');
-  return TWO_LEVEL_TLDS.has(last2) ? parts.slice(-3).join('.') : parts.slice(-2).join('.');
+  const [second, tld] = parts.slice(-2);
+  const three = TWO_LEVEL_TLDS.has(`${second}.${tld}`) || (tld.length === 2 && SECOND_LEVEL.has(second));
+  return parts.slice(three ? -3 : -2).join('.');
 }
 
 function getTld(hostname) {
@@ -89,59 +92,6 @@ function getTld(hostname) {
 
 function hasPunycode(hostname) {
   return hostname.split('.').some(l => l.toLowerCase().startsWith('xn--'));
-}
-
-// ── URL validation (SSRF prevention) ─────────────────────────────────────────
-
-function validateUrl(raw) {
-  let parsed;
-  try { parsed = new URL(raw); } catch { return 'Invalid URL format.'; }
-
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return `Scheme "${parsed.protocol}" is not allowed. Only http and https are supported.`;
-  }
-
-  const host = parsed.hostname.toLowerCase();
-  if (BLOCKED_HOSTS.has(host)) return `Host "${host}" is not allowed.`;
-
-  if (isIPv4Host(host)) {
-    const o = parseIPv4(host);
-    if (o && isPrivateIPv4(o)) return 'Private and reserved IP addresses are not allowed.';
-  }
-
-  if (isIPv6Host(parsed.hostname)) {
-    const inner = parsed.hostname.slice(1, -1);
-    if (isPrivateIPv6(inner)) return 'Private and reserved IPv6 addresses are not allowed.';
-  }
-
-  return null;
-}
-
-// ── DoH helpers ───────────────────────────────────────────────────────────────
-
-async function dohQuery(name, type) {
-  try {
-    const res = await fetch(
-      `${DOH_BASE}?name=${encodeURIComponent(name)}&type=${type}`,
-      { headers: { Accept: 'application/dns-json' }, signal: AbortSignal.timeout(DOH_TIMEOUT_MS) }
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    return data.Answer || [];
-  } catch { return []; }
-}
-
-async function checkHostnameSSRF(hostname) {
-  const [aRecs, aaaaRecs] = await Promise.all([
-    dohQuery(hostname, 'A'),
-    dohQuery(hostname, 'AAAA'),
-  ]);
-  for (const rec of [...aRecs, ...aaaaRecs]) {
-    if (rec.data && isPrivateAddress(rec.data)) {
-      return `Resolved address "${rec.data}" is in a private or reserved range.`;
-    }
-  }
-  return null;
 }
 
 // ── Header capture ────────────────────────────────────────────────────────────
@@ -232,7 +182,7 @@ class CookieJar {
 // Reads up to BODY_PEEK_BYTES of an HTML response body; returns null for non-HTML
 async function peekHtmlBody(res) {
   const ct = (res.headers.get('content-type') || '').toLowerCase();
-  if (!ct.includes('html')) { await res.body?.cancel(); return null; }
+  if (!ct.includes('html') || !res.body) { await res.body?.cancel(); return null; }
   const reader = res.body.getReader();
   const chunks = [];
   let total = 0;
@@ -253,14 +203,18 @@ async function peekHtmlBody(res) {
 }
 
 // Returns the URL from a <meta http-equiv="refresh"> tag, or null if absent
-function detectMetaRefresh(html) {
+export function detectMetaRefresh(html) {
   if (!html) return null;
-  const m =
-    html.match(/<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]+content\s*=\s*["']([^"']+)["']/i) ||
-    html.match(/<meta[^>]+content\s*=\s*["']([^"']+)["'][^>]+http-equiv\s*=\s*["']?refresh["']?/i);
-  if (!m) return null;
-  const urlM = m[1].match(/url\s*=\s*['"]?([^'">\s]+)/i);
-  return urlM ? urlM[1].replace(/^['"]|['"]$/g, '') : null;
+  for (const { name, attrs } of parseTags(html)) {
+    if (name !== 'meta' || attrs['http-equiv']?.trim().toLowerCase() !== 'refresh') continue;
+    const m = (attrs.content || '').match(/^\s*[\d.]+\s*[;,\s]\s*(?:url\s*=\s*)?(\S[\s\S]*)$/i);
+    if (!m) continue;
+    const quoted = m[1].match(/^(["'])([\s\S]*?)(?:\1|$)/);
+    const url = (quoted ? quoted[2] : m[1]).trim();
+    // A second pass covers pages that double-encode the query string
+    if (url) return decodeEntities(url);
+  }
+  return null;
 }
 
 // Returns true if the HTML contains common JavaScript redirect patterns
@@ -283,15 +237,9 @@ async function followRedirects(startUrl) {
   let hasJsRedirect  = false;
 
   for (let i = 0; i < MAX_HOPS; i++) {
+    const blocked = await ssrfCheck(current);
+    if (blocked) { hops.push({ url: current, error: blocked }); break; }
     const parsed = new URL(current);
-
-    const validErr = validateUrl(current);
-    if (validErr) { hops.push({ url: current, error: validErr }); break; }
-
-    if (!isIPv4Host(parsed.hostname) && !isIPv6Host(parsed.hostname)) {
-      const ssrfErr = await checkHostnameSSRF(parsed.hostname);
-      if (ssrfErr) { hops.push({ url: current, error: ssrfErr }); break; }
-    }
 
     const reqHeaders = browserHeaders(current, prevUrl);
     const cookieHdr  = jar.get(parsed.hostname);
@@ -326,7 +274,11 @@ async function followRedirects(startUrl) {
       if (!location) { hops.push(hop); break; }
 
       let nextUrl;
-      try { nextUrl = new URL(location, current).href; } catch { hops.push(hop); break; }
+      try { nextUrl = new URL(location, current).href; } catch {
+        hop.error = 'The redirect target is not a valid URL.';
+        hops.push(hop);
+        break;
+      }
 
       const curBase  = getBaseDomain(parsed.hostname);
       const nextBase = getBaseDomain(new URL(nextUrl).hostname);
@@ -342,25 +294,32 @@ async function followRedirects(startUrl) {
       hop.headers = captureHeaders(res.headers);
 
       // Peek into the HTML body to catch non-HTTP redirect techniques
-      const html    = await peekHtmlBody(res);
+      let html = null;
+      try {
+        html = await peekHtmlBody(res);
+      } catch {
+        hop.error = 'The page body could not be read.';
+      }
       const metaUrl = detectMetaRefresh(html);
 
-      if (metaUrl && i + 1 < MAX_HOPS) {
-        let nextUrl;
-        try { nextUrl = new URL(metaUrl, current).href; } catch { /* malformed — skip */ }
-        if (nextUrl && !validateUrl(nextUrl)) {
-          hasMetaRefresh = true;
-          const curBase  = getBaseDomain(parsed.hostname);
-          const nextBase = getBaseDomain(new URL(nextUrl).hostname);
-          hop.metaRefresh   = nextUrl;
-          hop.domainChanged = curBase !== nextBase;
-          if (hop.domainChanged) domainChanges++;
-          hops.push(hop);
-          prevProtocol = parsed.protocol;
-          prevUrl      = current;
-          current      = nextUrl;
-          continue;
-        }
+      let nextUrl = null;
+      if (metaUrl) {
+        try { nextUrl = new URL(metaUrl, current).href; } catch { hop.error = 'The meta refresh target is not a valid URL.'; }
+      }
+      // A page refreshing itself is not a redirect. Blocked targets are
+      // rejected at the top of the loop and leave the chain unverified.
+      if (nextUrl && nextUrl !== current) {
+        hasMetaRefresh = true;
+        const curBase  = getBaseDomain(parsed.hostname);
+        const nextBase = getBaseDomain(new URL(nextUrl).hostname);
+        hop.metaRefresh   = nextUrl;
+        hop.domainChanged = curBase !== nextBase;
+        if (hop.domainChanged) domainChanges++;
+        hops.push(hop);
+        prevProtocol = parsed.protocol;
+        prevUrl      = current;
+        current      = nextUrl;
+        continue;
       }
 
       if (detectJsRedirect(html)) hasJsRedirect = true;
@@ -418,17 +377,28 @@ async function rdapLookup(domain) {
 async function getDnsRecords(hostname) {
   if (isIPv4Host(hostname)) return { a: [hostname], aaaa: [] };
   if (isIPv6Host(hostname)) return { a: [], aaaa: [hostname.slice(1, -1)] };
-  const [aRecs, aaaaRecs] = await Promise.all([
-    dohQuery(hostname, 'A'),
-    dohQuery(hostname, 'AAAA'),
+  const [a, aaaa] = await Promise.all([
+    dohLookup(normalizeHost(hostname), 'A'),
+    dohLookup(normalizeHost(hostname), 'AAAA'),
   ]);
   return {
-    a:    aRecs.filter(r => r.type === 1).map(r => r.data),
-    aaaa: aaaaRecs.filter(r => r.type === 28).map(r => r.data),
+    a:    a.records.map(r => r.data),
+    aaaa: aaaa.records.map(r => r.data),
   };
 }
 
 // ── Scoring ───────────────────────────────────────────────────────────────────
+
+// Why the final destination could not be inspected, or null if it was
+function unverifiedReason(hops) {
+  const last = hops[hops.length - 1];
+  if (!last) return 'no response';
+  if (last.error) return `destination could not be checked. ${last.error}`;
+  if (last.unreachable) return 'destination is unreachable';
+  if (last.status >= 400) return `destination returned HTTP ${last.status}`;
+  if (last.status >= 300 || last.metaRefresh) return 'the redirect chain did not reach a final page';
+  return null;
+}
 
 function computeScore({
   inputScheme, inputIsIP, finalIsIP, hasPunycode: punycodeFlag, isShortener,
@@ -507,6 +477,12 @@ function computeScore({
 
   if (isShortener) flag('Input URL uses a known link shortener — final destination may differ');
 
+  const unverified = unverifiedReason(hops);
+  if (unverified) {
+    if (finalHop?.error) signals.push({ level: 'high', reason: finalHop.error, deduction: 0 });
+    return { verified: false, score: null, grade: null, verdict: `Unverified: ${unverified}`, signals };
+  }
+
   score = Math.max(0, Math.min(100, score));
   let grade, verdict;
   if      (score >= 85) { grade = 'A'; verdict = 'Looks safe'; }
@@ -515,7 +491,7 @@ function computeScore({
   else if (score >= 30) { grade = 'D'; verdict = 'Suspicious'; }
   else                  { grade = 'F'; verdict = 'High risk'; }
 
-  return { score, grade, verdict, signals };
+  return { verified: true, score, grade, verdict, signals };
 }
 
 // ── Handlers ──────────────────────────────────────────────────────────────────
@@ -538,7 +514,7 @@ export async function onRequestGet(context) {
   const inputScheme   = inputParsed.protocol;
   const inputIsIP     = isIPv4Host(inputHostname) || isIPv6Host(inputHostname);
   const punycodeFlag  = !inputIsIP && hasPunycode(inputHostname);
-  const isShortener   = URL_SHORTENERS.has(inputHostname.toLowerCase());
+  const isShortener   = URL_SHORTENERS.has(normalizeHost(inputHostname));
 
   const { hops, hasDowngrade, domainChanges, hasMetaRefresh, hasJsRedirect } = await followRedirects(rawUrl);
 
@@ -566,7 +542,7 @@ export async function onRequestGet(context) {
   let daysUntilExpiry = null;
   let rdapError   = false;
 
-  if (!finalIsIP) {
+  if (!finalIsIP && finalHostname) {
     const [rdapData, dns] = await Promise.all([
       rdapLookup(finalBaseDomain),
       getDnsRecords(finalHostname),
@@ -598,7 +574,7 @@ export async function onRequestGet(context) {
     }
   }
 
-  const { score, grade, verdict, signals } = computeScore({
+  const { verified, score, grade, verdict, signals } = computeScore({
     inputScheme, inputIsIP, finalIsIP, hasPunycode: punycodeFlag, isShortener,
     hops, hasDowngrade, domainChanges, domainAge, daysUntilExpiry,
     rdapError, suspiciousTld, finalTld, hasMetaRefresh, hasJsRedirect,
@@ -623,6 +599,7 @@ export async function onRequestGet(context) {
     domain,
     rdapError,
     dns: dnsData,
+    verified,
     score,
     grade,
     verdict,

@@ -5,6 +5,23 @@
 
 import { cors, corsOptions } from '../lib/cors.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
+import { dohLookup } from '../lib/doh.js';
+
+const TYPES = ['A', 'AAAA', 'MX', 'TXT', 'CNAME', 'NS', 'SOA'];
+
+/** Accepts a pasted URL. Returns the bare domain, or null if it is not one. */
+export function normalizeDomain(raw) {
+  const domain = raw.trim().toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .split(/[/?#]/)[0]
+    .replace(/\.$/, '');
+  const labels = domain.split('.');
+  const valid = domain.length <= 253
+    && labels.length >= 2
+    && labels.every(l => /^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$/.test(l))
+    && /^([a-z]{2,}|xn--[a-z0-9-]+)$/.test(labels.at(-1));
+  return valid ? domain : null;
+}
 
 export async function onRequestGet(context) {
   const { request, env } = context;
@@ -13,42 +30,23 @@ export async function onRequestGet(context) {
   const limited = await enforceRateLimit(env, 'dns', ip);
   if (limited) return limited;
 
-  const url = new URL(request.url);
-  const rawDomain = url.searchParams.get('domain');
+  const rawDomain = new URL(request.url).searchParams.get('domain');
+  if (!rawDomain) return cors({ error: 'Missing domain parameter' }, 400);
 
-  if (!rawDomain) {
-    return cors({ error: 'Missing domain parameter' }, 400);
-  }
+  const domain = normalizeDomain(rawDomain);
+  if (!domain) return cors({ error: 'Invalid domain format' }, 400);
 
-  // Normalise: strip protocol and path (tolerant of user pasting a full URL)
-  const domain = rawDomain.replace(/^https?:\/\//, '').split('/')[0].toLowerCase().trim();
-
-  // Validate: must look like a real domain (matches the guard in /api/osint)
-  if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]{2,}$/.test(domain)) {
-    return cors({ error: 'Invalid domain format' }, 400);
-  }
-
-  const types = ['A', 'AAAA', 'MX', 'TXT', 'CNAME', 'NS', 'SOA'];
+  const lookups = await Promise.all(TYPES.map(type => dohLookup(domain, type)));
   const results = {};
-
-  const settled = await Promise.allSettled(types.map(async (type) => {
-    const fetchUrl = `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=${type}`;
-    const res = await fetch(fetchUrl, {
-      headers: { Accept: 'application/dns-json' },
-      signal: AbortSignal.timeout(4000),
-    });
-    if (!res.ok) return { type, records: [] };
-    const data = await res.json();
-    if (!data.Answer) return { type, records: [] };
-    return {
-      type,
-      records: data.Answer.map(ans => ({ name: ans.name, ttl: ans.TTL, data: ans.data })),
-    };
-  }));
-
-  settled.forEach((result, i) => {
-    results[types[i]] = result.status === 'fulfilled' ? result.value.records : [];
+  TYPES.forEach((type, i) => {
+    results[type] = lookups[i].records.map(r => ({ name: r.name, ttl: r.TTL, data: r.data }));
   });
+
+  if (lookups.every(l => !l.records.length)) {
+    if (lookups.some(l => l.status === 3)) return cors({ error: 'domain does not exist' }, 404);
+    // An empty result is only trustworthy if every lookup worked.
+    if (lookups.some(l => !l.ok)) return cors({ error: 'dns lookup failed. try again' }, 502);
+  }
 
   return cors(results);
 }

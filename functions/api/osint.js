@@ -11,13 +11,12 @@
  */
 
 import { parseIPv4, isPrivateIPv4, isPrivateIPv6 } from '../lib/ip.js';
+import { dohLookup, txtValue } from '../lib/doh.js';
 import { cors, corsOptions } from '../lib/cors.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
 
-const DOH_BASE = 'https://cloudflare-dns.com/dns-query';
 const DEFAULT_HEADERS = { 'User-Agent': 'kapadia.org-osint/1.0 (https://kapadia.org/tools/osint/)' };
 
-const DOH_TIMEOUT_MS      = 4000;
 const GEO_TIMEOUT_MS      = 5000;
 const RDAP_TIMEOUT_MS     = 5000;
 const CERT_TIMEOUT_MS     = 8000;
@@ -25,22 +24,16 @@ const PLATFORM_TIMEOUT_MS = 5000;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-async function dohQuery(name, type) {
-  try {
-    const url = `${DOH_BASE}?name=${encodeURIComponent(name)}&type=${type}`;
-    const res = await fetch(url, {
-      headers: { Accept: 'application/dns-json' },
-      signal: AbortSignal.timeout(DOH_TIMEOUT_MS),
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return data.Answer || [];
-  } catch {
-    return [];
-  }
+class DnsError extends Error {}
+
+/** Records of one type, TXT already unquoted. required: fail rather than report "none". */
+async function dohQuery(name, type, required = false) {
+  const { ok, records } = await dohLookup(name, type);
+  if (required && !ok) throw new DnsError('dns lookup failed. try again');
+  return type === 'TXT' ? records.map(r => ({ ...r, data: txtValue(r.data) })) : records;
 }
 
-function analyzeSPF(spf) {
+export function analyzeSPF(spf) {
   if (!spf) return { present: false, strong: false, detail: 'Missing' };
   const isPermissive = spf.includes('+all');     // explicitly allow-all
   const isNeutral    = spf.includes('?all');     // neutral — treated as no policy
@@ -64,8 +57,7 @@ function analyzeSPF(spf) {
 function analyzeDMARC(dmarc) {
   if (!dmarc) return { present: false, strong: false, policy: 'none (missing)', detail: 'Missing' };
 
-  const pMatch = dmarc.match(/p=([^;]+)/i);
-  const policy = pMatch ? pMatch[1].toLowerCase().trim() : 'none';
+  const { policy } = parseDMARC(dmarc);
   const strong = policy === 'reject' || policy === 'quarantine';
 
   return {
@@ -80,13 +72,11 @@ function analyzeDMARC(dmarc) {
  * Parse all DMARC tags from a DMARC TXT record string.
  * All values treated as untrusted text — never executed or fetched.
  */
-function parseDMARC(record) {
+export function parseDMARC(record) {
   if (!record) return null;
-  // DNS TXT data values are wrapped in double-quotes — strip them before tag parsing
-  const r = record.replace(/^"+|"+$/g, '');
 
   const tag = (name) => {
-    const m = r.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`, 'i'));
+    const m = record.match(new RegExp(`(?:^|;)\\s*${name}\\s*=([^;]+)`, 'i'));
     return m ? m[1].trim() : null;
   };
 
@@ -116,7 +106,7 @@ function parseDMARC(record) {
   };
 }
 
-function getSpoofingVerdict(spf, dmarc) {
+export function getSpoofingVerdict(spf, dmarc) {
   const s = analyzeSPF(spf);
   const d = analyzeDMARC(dmarc);
 
@@ -134,11 +124,12 @@ function getSpoofingVerdict(spf, dmarc) {
  * Only counts top-level — does not recursively follow includes (SSRF risk).
  * Returns { count, warning } where warning is null | 'approaching' | 'exceeded'.
  */
-function countSPFLookups(spf) {
+export function countSPFLookups(spf) {
   if (!spf) return { count: 0, warning: null };
-  // Mechanisms that cost a lookup: include, a, mx, ptr, exists, redirect
-  const mechanisms = spf.match(/\b(?:include:|a(?::|$)|mx(?::|$)|ptr(?::|$)|exists:|redirect=)/gi) || [];
-  const count = mechanisms.length;
+  // include, a, mx, ptr, exists and redirect cost a lookup, with any qualifier
+  const count = spf.split(/\s+/)
+    .filter(term => /^[+?~-]?(include:|exists:|redirect=|(a|mx|ptr)([:/]|$))/i.test(term))
+    .length;
   const warning = count > 10 ? 'exceeded' : count >= 8 ? 'approaching' : null;
   return { count, warning };
 }
@@ -163,7 +154,7 @@ async function probeDKIM(domain) {
       // Extract key length from p= value using SubtleCrypto to get the true modulus size,
       // bypassing the ~38-byte ASN.1 DER overhead that raw byte-counting includes.
       let keyBits = null;
-      const pMatch = record.data.match(/p=([A-Za-z0-9+/=\s]+)/i);
+      const pMatch = record.data.match(/(?:^|;)\s*p\s*=([A-Za-z0-9+/=\s]+)/i);
       if (pMatch) {
         const b64 = pMatch[1].replace(/\s/g, '');
         try {
@@ -352,11 +343,11 @@ function classifyIP(ip) {
 async function checkDomain(domain) {
   const dnsTypes = ['A', 'AAAA', 'MX', 'TXT', 'CNAME', 'NS', 'SOA'];
 
-  const [dnsResult, rdapResult, certsResult, dmarcResult] = await Promise.allSettled([
+  const [dnsResult, rdapResult, certsResult, dmarcResult, txtResult] = await Promise.allSettled([
     // All DNS record types in parallel
     Promise.all(
       dnsTypes.map(async (type) => {
-        const records = await dohQuery(domain, type);
+        const { records } = await dohLookup(domain, type);
         return {
           type,
           records: records.map(r => ({ ttl: r.TTL, data: r.data, name: r.name })),
@@ -377,8 +368,15 @@ async function checkDomain(domain) {
     ),
 
     // DMARC record (specifically)
-    dohQuery(`_dmarc.${domain}`, 'TXT'),
+    dohQuery(`_dmarc.${domain}`, 'TXT', true),
+
+    // SPF: a failed lookup must not read as "no record"
+    dohQuery(domain, 'TXT', true),
   ]);
+
+  for (const r of [dmarcResult, txtResult]) {
+    if (r.status === 'rejected') throw r.reason;
+  }
 
   // ── DNS
   const dns = {};
@@ -389,13 +387,10 @@ async function checkDomain(domain) {
   }
 
   // Extract useful parsed values
-  const spf   = dns.TXT?.find(r => r.data.includes('v=spf1'))?.data || null;
+  const spf = txtResult.value.find(r => r.data.includes('v=spf1'))?.data || null;
 
   // DMARC records must be at _dmarc.<domain> per RFC 7489 — do not check root TXT
-  let dmarc = null;
-  if (dmarcResult.status === 'fulfilled') {
-    dmarc = dmarcResult.value.find(r => r.data.includes('v=DMARC1'))?.data || null;
-  }
+  const dmarc = dmarcResult.value.find(r => r.data.includes('v=DMARC1'))?.data || null;
 
   const security = getSpoofingVerdict(spf, dmarc);
 
@@ -488,16 +483,14 @@ async function checkDomain(domain) {
 
 // ── Mode: Username Lookup ─────────────────────────────────────────────────────
 
-async function checkUsername(username) {
+export async function checkUsername(username) {
   const platforms = [
     {
       id:         'github',
       label:      'GitHub',
       apiUrl:     `https://api.github.com/users/${encodeURIComponent(username)}`,
       profileUrl: `https://github.com/${username}`,
-      async parse(res) {
-        if (!res.ok) return { found: false };
-        const j = await res.json();
+      parse(j) {
         return {
           found: true,
           data: {
@@ -523,10 +516,9 @@ async function checkUsername(username) {
       label:      'GitLab',
       apiUrl:     `https://gitlab.com/api/v4/users?username=${encodeURIComponent(username)}&per_page=1`,
       profileUrl: `https://gitlab.com/${username}`,
-      async parse(res) {
-        if (!res.ok) return { found: false };
-        const j = await res.json();
-        if (!Array.isArray(j) || j.length === 0) return { found: false };
+      parse(j) {
+        if (!Array.isArray(j)) throw new Error('unexpected reply');
+        if (j.length === 0) return { found: false };
         return {
           found: true,
           data: {
@@ -543,9 +535,7 @@ async function checkUsername(username) {
       label:      'Hacker News',
       apiUrl:     `https://hacker-news.firebaseio.com/v0/user/${encodeURIComponent(username)}.json`,
       profileUrl: `https://news.ycombinator.com/user?id=${username}`,
-      async parse(res) {
-        if (!res.ok) return { found: false };
-        const j = await res.json();
+      parse(j) {
         if (j === null) return { found: false };
         return {
           found: true,
@@ -562,9 +552,7 @@ async function checkUsername(username) {
       label:      'Docker Hub',
       apiUrl:     `https://hub.docker.com/v2/users/${encodeURIComponent(username)}/`,
       profileUrl: `https://hub.docker.com/u/${username}`,
-      async parse(res) {
-        if (!res.ok) return { found: false };
-        const j = await res.json();
+      parse(j) {
         return {
           found: true,
           data: {
@@ -581,29 +569,20 @@ async function checkUsername(username) {
       label:      'npm',
       apiUrl:     `https://registry.npmjs.org/-/user/org.couchdb.user:${encodeURIComponent(username)}`,
       profileUrl: `https://www.npmjs.com/~${encodeURIComponent(username)}`,
-      async parse(res) {
-        if (res.status === 404) return { found: false };
-        if (!res.ok)            return { found: false };
-        try {
-          const j = await res.json();
-          // npm's CouchDB registry may expose the account email publicly;
-          // we surface it here only because the subject made it public on npm.
-          return {
-            found: true,
-            data: { email: j.email || null },
-          };
-        } catch {
-          return { found: true, data: null };
-        }
-      },
+      // npm's CouchDB registry may expose the account email publicly;
+      // we surface it here only because the subject made it public on npm.
+      parse: j => ({ found: true, data: j ? { email: j.email || null } : null }),
+      allowBadJson: true,
     },
   ];
 
   const results = await Promise.allSettled(
     platforms.map(async (p) => {
       const res = await fetch(p.apiUrl, { headers: DEFAULT_HEADERS, signal: AbortSignal.timeout(PLATFORM_TIMEOUT_MS) });
-      const { found, data } = await p.parse(res);
-      return { id: p.id, label: p.label, found, data, profileUrl: p.profileUrl };
+      // Only a 404 means "no such account". Anything else is a failed lookup.
+      if (res.status === 404) return { found: false };
+      if (!res.ok) return { found: false, error: `HTTP ${res.status}` };
+      return p.parse(p.allowBadJson ? await res.json().catch(() => null) : await res.json());
     })
   );
 
@@ -613,7 +592,8 @@ async function checkUsername(username) {
   results.forEach((r, i) => {
     const { id, label, profileUrl } = platforms[i];
     if (r.status === 'fulfilled') {
-      output[id] = { label, found: r.value.found, data: r.value.data, profileUrl };
+      const { found, data = null, error } = r.value;
+      output[id] = { label, found, data, profileUrl, ...(error && { error }) };
     } else {
       const timedOut = isTimedOut(r.reason);
       output[id] = { label, found: false, data: null, profileUrl, timedOut, error: timedOut ? 'timeout' : 'request failed' };
@@ -625,7 +605,7 @@ async function checkUsername(username) {
 
 // ── Mode: Email Footprint ─────────────────────────────────────────────────────
 
-async function checkEmail(email) {
+export async function checkEmail(email) {
   const atIdx = email.indexOf('@');
   if (atIdx < 1) throw new Error('Invalid email format');
 
@@ -636,10 +616,10 @@ async function checkEmail(email) {
 
   // All DNS lookups in parallel — DNS-only, no SSRF risk
   const [mxRecords, aRecords, txtRecords, dmarcRecords, mtaStsRecords, tlsRptRecords, bimiRecords, dkimResult] = await Promise.all([
-    dohQuery(domain, 'MX'),
+    dohQuery(domain, 'MX', true),
     dohQuery(domain, 'A'),
-    dohQuery(domain, 'TXT'),
-    dohQuery(`_dmarc.${domain}`, 'TXT'),
+    dohQuery(domain, 'TXT', true),
+    dohQuery(`_dmarc.${domain}`, 'TXT', true),
     dohQuery(`_mta-sts.${domain}`, 'TXT'),
     dohQuery(`_smtp._tls.${domain}`, 'TXT'),
     dohQuery(`default._bimi.${domain}`, 'TXT'),
@@ -813,7 +793,7 @@ export async function onRequestGet(context) {
 
       case 'username': {
         const clean = target.trim();
-        if (!/^[a-zA-Z0-9_.-]{1,64}$/.test(clean)) {
+        if (!/^[a-zA-Z0-9_.-]{1,64}$/.test(clean) || /^\.+$/.test(clean)) {
           return cors({ error: 'Invalid username format (alphanumeric, hyphens, underscores, dots; max 64 chars)' }, 400);
         }
         data = await checkUsername(clean);
@@ -833,6 +813,7 @@ export async function onRequestGet(context) {
     return cors({ mode, target, timestamp: new Date().toISOString(), data });
 
   } catch (err) {
+    if (err instanceof DnsError) return cors({ error: err.message }, 502);
     return cors({ error: 'Internal error during OSINT check.' }, 500);
   }
 }

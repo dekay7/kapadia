@@ -4,4 +4,9 @@ desc: decode a json web token
 order: 10
 note: runs in your browser. nothing is sent. the signature is not verified.
 ---
-<p>todo</p>
+<form id="form">
+  <label for="token">token</label>
+  <textarea id="token" autocapitalize="none" spellcheck="false"></textarea>
+</form>
+<p id="status" role="status"></p>
+<div id="out" class="out"></div>
