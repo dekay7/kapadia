@@ -96,7 +96,7 @@ export function render(data) {
   const t = tally(data);
   const capped = data.resources.length >= MAX_RESOURCES;
   const riskClass = { unknown: 'warn', low: 'ok' }[t.risk] || t.risk;
-  const riskIcon = { low: '✅', medium: '⚠️', unknown: '⚠️', high: '🚨', critical: '🚨' }[t.risk] || '';
+  const riskTag = { low: '[PASS]', medium: '[WARN]', unknown: '[WARN]', high: '[RISK]', critical: '[RISK]' }[t.risk] || '';
   const notes = [
     data.has_payment_form ? 'payment form on this page: a compromised script could capture what is typed into it' : null,
     data.has_auth_form ? 'login form on this page: a compromised script could capture what is typed into it' : null,
@@ -107,7 +107,7 @@ export function render(data) {
 
   return [
     el('div', '',
-      el('p', `big ${riskClass}`, `${riskIcon ? `${riskIcon} ` : ''}${t.risk} risk, score ${data.overall_score}`),
+      el('p', `big ${riskClass}`, `${riskTag ? `${riskTag} ` : ''}${t.risk} risk, score ${data.overall_score}`),
       clean ? el('p', 'dim', 'no signs of tampering found') : null,
       t.unverified ? el('p', 'warn', 'some external files could not be checked') : null),
     kv([

@@ -294,14 +294,14 @@ export function rateClass(kind, value) {
   return '';
 }
 
-/** Emoji indicator matching a speed metric's quality tier. */
-export function rateIcon(kind, value) {
+/** Bracketed CLI tag matching a speed metric's quality tier. */
+export function rateTag(kind, value) {
   if (value == null) return '';
-  if (kind === 'download') return value >= 500 ? '🚀' : value >= 100 ? '⚡' : value >= 25 ? '🟡' : '🐢';
-  if (kind === 'upload') return value >= 250 ? '🚀' : value >= 50 ? '⚡' : value >= 10 ? '🟡' : '🐢';
-  if (kind === 'ping') return value <= 15 ? '🚀' : value <= 30 ? '⚡' : value <= 80 ? '🟡' : '🐢';
-  if (kind === 'jitter') return value <= 10 ? '🟢' : value <= 30 ? '🟡' : '🔴';
-  if (kind === 'loss') return value === 0 ? '🟢' : value <= 2 ? '🟡' : '🔴';
+  if (kind === 'download') return value >= 500 ? '[BLAZING]' : value >= 100 ? '[FAST]' : value >= 25 ? '[FAIR]' : '[SLOW]';
+  if (kind === 'upload') return value >= 250 ? '[BLAZING]' : value >= 50 ? '[FAST]' : value >= 10 ? '[FAIR]' : '[SLOW]';
+  if (kind === 'ping') return value <= 15 ? '[BLAZING]' : value <= 30 ? '[FAST]' : value <= 80 ? '[FAIR]' : '[SLOW]';
+  if (kind === 'jitter') return value <= 10 ? '[GOOD]' : value <= 30 ? '[FAIR]' : '[POOR]';
+  if (kind === 'loss') return value === 0 ? '[GOOD]' : value <= 2 ? '[FAIR]' : '[POOR]';
   return '';
 }
 
@@ -328,7 +328,7 @@ function start() {
   let drawn = 0;
   let asked = 0;
 
-  function meter(label, text, progress, barCls, valueCls, icon) {
+  function meter(label, text, progress, barCls, valueCls, tag) {
     if (text == null && progress == null) return null;
     const width = matchMedia('(max-width: 40rem)').matches ? 10 : 20;
     const { filled, empty, pct } = barParts(progress, width);
@@ -342,7 +342,7 @@ function start() {
     bar.setAttribute('aria-valuemin', '0');
     bar.setAttribute('aria-valuemax', '100');
     bar.setAttribute('aria-valuenow', String(pct));
-    const display = text == null ? 'waiting...' : `${icon ? `${icon} ` : ''}${text}`;
+    const display = text == null ? 'waiting...' : `${text}${tag ? ` ${tag}` : ''}`;
     return [label, el('div', '', el('span', text == null ? 'dim' : `big ${valueCls}`.trim(), display), bar)];
   }
 
@@ -351,14 +351,14 @@ function start() {
     const r = result;
     const conn = r.finished ? navigator.connection : null;
     const active = Boolean(run || r.finished || r.pingProgress != null);
-    const withIcon = (kind, value, text) => (text == null ? null : `${rateIcon(kind, value)} ${text}`);
+    const withTag = (kind, value, text) => (text == null ? null : `${text} ${rateTag(kind, value)}`);
     $('out').replaceChildren(kv([
       ['ip', info.ipv4 || info.ipv6],
-      active && meter('ping', unit(r.ping, 0, 'ms'), r.pingProgress ?? 0, 'p-ping', rateClass('ping', r.ping), rateIcon('ping', r.ping)),
-      active && meter('download', speedText(r.download), r.downProgress ?? 0, 'p-down', rateClass('download', r.download), rateIcon('download', r.download)),
-      active && meter('upload', speedText(r.upload), r.upProgress ?? 0, 'p-up', rateClass('upload', r.upload), rateIcon('upload', r.upload)),
-      ['jitter', withIcon('jitter', r.jitter, unit(r.jitter, 1, 'ms')), `big ${rateClass('jitter', r.jitter)}`.trim()],
-      ['packet loss', withIcon('loss', r.loss, r.loss == null ? null : `${r.loss.toFixed(1)}%`), rateClass('loss', r.loss)],
+      active && meter('ping', unit(r.ping, 0, 'ms'), r.pingProgress ?? 0, 'p-ping', rateClass('ping', r.ping), rateTag('ping', r.ping)),
+      active && meter('download', speedText(r.download), r.downProgress ?? 0, 'p-down', rateClass('download', r.download), rateTag('download', r.download)),
+      active && meter('upload', speedText(r.upload), r.upProgress ?? 0, 'p-up', rateClass('upload', r.upload), rateTag('upload', r.upload)),
+      ['jitter', withTag('jitter', r.jitter, unit(r.jitter, 1, 'ms')), `big ${rateClass('jitter', r.jitter)}`.trim()],
+      ['packet loss', withTag('loss', r.loss, r.loss == null ? null : `${r.loss.toFixed(1)}%`), rateClass('loss', r.loss)],
       ['test server', r.edge || (r.finished ? info.colo : null)],
       ['first byte (ttfb)', ms(r.ttfb)],
       ['dns lookup', ms(r.dns)],

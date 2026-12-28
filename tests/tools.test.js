@@ -8,7 +8,7 @@ import * as exif from '../public/js/tools/exif.js';
 import { decode, pretty, times } from '../public/js/tools/jwt.js';
 import * as link from '../public/js/tools/link.js';
 import { detect, sortPlatforms } from '../public/js/tools/osint.js';
-import { barParts, nextChunkSize, pingStats, rateClass, rateIcon, serverTimeMs, steadyRate, uploadRate } from '../public/js/tools/speed.js';
+import { barParts, nextChunkSize, pingStats, rateClass, rateTag, serverTimeMs, steadyRate, uploadRate } from '../public/js/tools/speed.js';
 import { subnet } from '../public/js/tools/subnet.js';
 
 test('subnet: ordinary, /0, /31, /32 and masks', () => {
@@ -239,6 +239,6 @@ test('speed: steady-state download and upload math handle fast and slow links', 
   assert.deepEqual([rateClass('ping', 15), rateClass('ping', 50), rateClass('ping', 120)], ['good', 'mid', 'bad']);
   assert.deepEqual([rateClass('jitter', 2), rateClass('jitter', 20), rateClass('jitter', 45)], ['good', 'mid', 'bad']);
   assert.deepEqual([rateClass('loss', 0), rateClass('loss', 1), rateClass('loss', 5)], ['good', 'mid', 'bad']);
-  assert.deepEqual([rateIcon('download', 800), rateIcon('download', 200), rateIcon('download', 50), rateIcon('download', 5)], ['🚀', '⚡', '🟡', '🐢']);
-  assert.deepEqual([rateIcon('ping', 8), rateIcon('ping', 25), rateIcon('ping', 60), rateIcon('ping', 150)], ['🚀', '⚡', '🟡', '🐢']);
+  assert.deepEqual([rateTag('download', 800), rateTag('download', 200), rateTag('download', 50), rateTag('download', 5)], ['[BLAZING]', '[FAST]', '[FAIR]', '[SLOW]']);
+  assert.deepEqual([rateTag('ping', 8), rateTag('ping', 25), rateTag('ping', 60), rateTag('ping', 150)], ['[BLAZING]', '[FAST]', '[FAIR]', '[SLOW]']);
 });

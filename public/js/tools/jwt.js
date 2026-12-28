@@ -53,8 +53,8 @@ export function times(payload, now = Date.now()) {
     const date = new Date(typeof seconds === 'number' ? seconds * 1000 : NaN);
     if (Number.isNaN(date.getTime())) return [name, 'invalid: not a unix time in seconds', 'bad'];
     const when = date.toUTCString();
-    if (name === 'exp') return date <= now ? [name, `❌ ${when} (expired)`, 'bad'] : [name, `✅ ${when} (not expired)`, 'ok'];
-    if (name === 'nbf' && date > now) return [name, `⚠️ ${when} (not valid yet)`, 'warn'];
+    if (name === 'exp') return date <= now ? [name, `[FAIL] ${when} (expired)`, 'bad'] : [name, `[OK] ${when} (not expired)`, 'ok'];
+    if (name === 'nbf' && date > now) return [name, `[WARN] ${when} (not valid yet)`, 'warn'];
     return [name, when];
   });
   if (!Object.hasOwn(payload, 'exp')) rows.unshift(['exp', 'not set, so no expiry date']);
