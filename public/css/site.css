@@ -97,11 +97,16 @@ a { color: var(--accent); text-underline-offset: 0.2em; text-decoration-thicknes
   caret-color: var(--accent); caret-shape: underscore; -webkit-appearance: none; appearance: none;
 }
 .prompt-ghost { color: var(--dim); pointer-events: none; user-select: none; }
+.prompt-ghost::after { content: '\200b'; }
 .prompt-ghost span { visibility: hidden; }
 .prompt-ghost i { font-style: normal; }
 
-.prompt-menu, .prompt-log { min-height: 1.6em; }
-.prompt-menu { display: flex; gap: 2ch; overflow-x: auto; scrollbar-width: none; }
+.prompt-log { min-height: 1.6em; }
+.prompt-menu {
+  display: flex; align-items: center; gap: 2ch;
+  height: 1.6em; overflow-x: auto; scrollbar-width: none;
+}
+.prompt-menu::-webkit-scrollbar { display: none; }
 .prompt-menu button {
   flex: none; padding: 0; border: 0; background: none; color: var(--dim); cursor: pointer;
 }
@@ -261,6 +266,7 @@ button:disabled { opacity: 0.5; cursor: progress; }
   input:not([type=file], [type=radio]), select, button, .button, .pick label, summary { min-height: 2.75rem; }
   .pick label, summary { padding-block: 0.6rem; }
   .prompt-line input, .prompt-menu button { min-height: 0; }
+  .prompt-menu { height: 2.75rem; }
   .prompt-menu button { padding-block: 0.6rem; }
   .ls a { padding-block: 0.4rem; min-height: 2.75rem; align-content: center; }
   .dock { padding-top: 0.6rem; border-top: 1px solid var(--line); }

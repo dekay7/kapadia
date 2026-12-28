@@ -157,6 +157,13 @@ function start(form) {
     }
   });
 
+  // Clicking anywhere in empty background space focuses the prompt, like a terminal.
+  document.addEventListener('click', e => {
+    if (e.defaultPrevented || getSelection()?.toString()) return;
+    if (e.target.closest('a, button, input, select, textarea, label, summary, pre, code')) return;
+    input.focus({ preventScroll: true });
+  });
+
   // Coming back with the back button can restore old text.
   addEventListener('pageshow', () => set(''));
   if (form.hasAttribute('data-focus') && !matchMedia('(pointer: coarse)').matches) input.focus({ preventScroll: true });
