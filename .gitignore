@@ -7,6 +7,8 @@ public/**/*.html
 public/**/*.md
 public/llms.txt
 public/llms-full.txt
+public/openapi.json
+public/.well-known/mcp.json
 .env
 .env.*
 *.local

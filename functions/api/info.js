@@ -54,4 +54,15 @@ export async function onRequestGet(context) {
   return cors(payload);
 }
 
+export const meta = {
+  path: '/api/info',
+  tool: null,
+  mcpName: 'my_ip',
+  summary: 'Return caller IPv4/IPv6 address, approximate geolocation, ASN, and Cloudflare edge location.',
+  returns: 'your IP, location, network, edge',
+  rateLimit: 'none',
+  params: [],
+  responses: {},
+};
+
 export { corsOptions as onRequestOptions };

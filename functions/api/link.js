@@ -14,6 +14,19 @@
  *   - CORS restricted to kapadia.org; responses never cached
  */
 
+export const meta = {
+  path: '/api/link',
+  tool: 'link',
+  mcpName: 'inspect_link',
+  summary: 'Safely trace a public URL from the server and return redirects, safety score/grade, RDAP registration, and security headers.',
+  returns: 'redirects, safety grade, RDAP, headers',
+  rateLimit: '10/min',
+  params: [
+    { name: 'url', description: 'Public http(s) URL to inspect', required: true, format: 'uri' },
+  ],
+  responses: { 400: 'Invalid or private/internal URL', 429: 'Rate limit exceeded' },
+};
+
 import { isIPHost, normalizeHost } from '../lib/ip.js';
 import { dohLookup } from '../lib/doh.js';
 import { ssrfCheck, validateUrl } from '../lib/safe-fetch.js';

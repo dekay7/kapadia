@@ -1,14 +1,23 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { onRequest as middleware } from '../functions/_middleware.js';
+import { API_ENDPOINTS } from '../functions/lib/api-registry.js';
 import { MCP_TOOLS, onRequestGet as mcpGet, onRequestOptions as mcpOptions, onRequestPost as mcpPost } from '../functions/mcp.js';
 import { manuals, tools } from '../public/js/commands.js';
 
 const root = fileURLToPath(new URL('../public/', import.meta.url));
+const apiDir = fileURLToPath(new URL('../functions/api/', import.meta.url));
+
+test('every functions/api/*.js endpoint is registered in api-registry and MCP', () => {
+  const apiFiles = readdirSync(apiDir).filter(f => f.endsWith('.js')).map(f => `/api/${f.replace(/\.js$/, '')}`).sort();
+  const registered = API_ENDPOINTS.map(e => e.meta?.path).sort();
+  assert.deepEqual(registered, apiFiles);
+  assert.deepEqual(MCP_TOOLS.map(t => t.name), API_ENDPOINTS.map(e => e.meta.mcpName));
+});
 
 test('agent discovery files exist and cover every tool and manual', () => {
   const llms = readFileSync(join(root, 'llms.txt'), 'utf8');

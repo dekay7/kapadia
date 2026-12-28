@@ -3,12 +3,7 @@
  * Reuses the existing /api/* handlers directly so SSRF checks, validation,
  * and per-IP rate limits stay identical across web, REST, and MCP.
  */
-import { onRequestGet as auditChain } from './api/chain.js';
-import { onRequestGet as dnsLookup } from './api/dns.js';
-import { onRequestGet as myIp } from './api/info.js';
-import { onRequestGet as connectionInfo } from './api/leak.js';
-import { onRequestGet as inspectLink } from './api/link.js';
-import { onRequestGet as osintLookup } from './api/osint.js';
+import { API_ENDPOINTS } from './lib/api-registry.js';
 
 const PROTOCOL_VERSION = '2025-03-26';
 const SERVER_INFO = { name: 'kapadia-org', version: '2.0.0' };
@@ -29,94 +24,40 @@ const READ_ONLY = {
   openWorldHint: true,
 };
 
-export const MCP_TOOLS = [
-  {
-    name: 'dns_lookup',
-    description: 'Look up A, AAAA, CNAME, MX, NS, TXT, and SOA DNS records for a domain.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        domain: { type: 'string', description: 'Domain name to query, e.g. example.com' },
-      },
-      required: ['domain'],
-      additionalProperties: false,
-    },
-    annotations: READ_ONLY,
-  },
-  {
-    name: 'inspect_link',
-    description: 'Safely trace a public URL from the server and return redirects, safety score/grade, RDAP registration, and security headers.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        url: { type: 'string', description: 'Public http(s) URL to inspect' },
-      },
-      required: ['url'],
-      additionalProperties: false,
-    },
-    annotations: READ_ONLY,
-  },
-  {
-    name: 'audit_chain',
-    description: 'Audit external scripts and stylesheets loaded by a public web page for SRI hashes, npm matches, and supply-chain risk.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        url: { type: 'string', description: 'Public http(s) web page URL to audit' },
-      },
-      required: ['url'],
-      additionalProperties: false,
-    },
-    annotations: READ_ONLY,
-  },
-  {
-    name: 'osint_lookup',
-    description: 'Look up public intelligence for an IP (or "self"), domain (RDAP, DNS, SPF/DMARC, crt.sh), username, or email domain security.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        mode: { type: 'string', enum: ['ip', 'domain', 'username', 'email'], description: 'Lookup type' },
-        target: { type: 'string', description: 'IP address (or "self"), domain name, username, or email address' },
-      },
-      required: ['mode', 'target'],
-      additionalProperties: false,
-    },
-    annotations: READ_ONLY,
-  },
-  {
-    name: 'my_ip',
-    description: 'Return the caller IPv4/IPv6 address, approximate geolocation, ASN, and Cloudflare edge location.',
-    inputSchema: {
-      type: 'object',
-      properties: {},
-      additionalProperties: false,
-    },
-    annotations: READ_ONLY,
-  },
-  {
-    name: 'connection_info',
-    description: 'Return the caller IP, HTTP/TLS connection properties, and non-sensitive request headers.',
-    inputSchema: {
-      type: 'object',
-      properties: {},
-      additionalProperties: false,
-    },
-    annotations: READ_ONLY,
-  },
-];
+function schemaFor(params) {
+  const properties = {};
+  const required = [];
+  for (const p of params) {
+    properties[p.name] = {
+      type: 'string',
+      description: p.description,
+      ...(p.enum ? { enum: p.enum } : {}),
+    };
+    if (p.required) required.push(p.name);
+  }
+  return {
+    type: 'object',
+    properties,
+    ...(required.length ? { required } : {}),
+    additionalProperties: false,
+  };
+}
 
-const DISPATCH = {
-  dns_lookup: (args) => ({ handler: dnsLookup, path: '/api/dns', params: { domain: String(args.domain ?? '') } }),
-  inspect_link: (args) => ({ handler: inspectLink, path: '/api/link', params: { url: String(args.url ?? '') } }),
-  audit_chain: (args) => ({ handler: auditChain, path: '/api/chain', params: { url: String(args.url ?? '') } }),
-  osint_lookup: (args) => ({
-    handler: osintLookup,
-    path: '/api/osint',
-    params: { mode: String(args.mode ?? ''), target: String(args.target ?? '') },
+export const MCP_TOOLS = API_ENDPOINTS.map(({ meta }) => ({
+  name: meta.mcpName,
+  description: meta.summary,
+  inputSchema: schemaFor(meta.params),
+  annotations: READ_ONLY,
+}));
+
+const DISPATCH = Object.fromEntries(API_ENDPOINTS.map(({ meta, onRequestGet }) => [
+  meta.mcpName,
+  (args) => ({
+    handler: onRequestGet,
+    path: meta.path,
+    params: Object.fromEntries(meta.params.map(p => [p.name, String(args[p.name] ?? '')])),
   }),
-  my_ip: () => ({ handler: myIp, path: '/api/info', params: {} }),
-  connection_info: () => ({ handler: connectionInfo, path: '/api/leak', params: {} }),
-};
+]));
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {

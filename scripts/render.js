@@ -7,6 +7,7 @@ import { marked } from 'marked';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { API_ENDPOINTS } from '../functions/lib/api-registry.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SITE = 'https://kapadia.org';
@@ -121,11 +122,20 @@ write('man/index.html', page({
   body: ls(manuals.map(m => [`/man/${m.name}/`, m.name, m.desc, m.was || `tool-${m.name}`])),
 }));
 
+const apiTableRows = [
+  ...API_ENDPOINTS.map(({ meta }) => {
+    const params = meta.params.length ? meta.params.map(p => `<code>${esc(p.name)}</code>`).join(', ') : 'none';
+    return `    <tr><td>GET</td><td><code>${esc(meta.path)}</code></td><td>${params}</td><td>${esc(meta.rateLimit)}</td><td>${esc(meta.returns)}</td></tr>`;
+  }),
+  '    <tr><td>GET</td><td><code>/</code> (CLI)</td><td>none</td><td>none</td><td>plain-text IP for curl, wget, HTTPie</td></tr>',
+].join('\n');
+
 for (const p of pages) {
   const is404 = p.name === '404';
+  const body = p.body.replace('<!-- API_TABLE -->', apiTableRows);
   write(is404 ? '404.html' : `${p.name}/index.html`, page({
     url: `/${p.name}/`, path: `/${p.name}`, title: p.title, desc: p.desc, noindex: is404,
-    body: is404 ? p.body : `<article class="man">\n${p.body}\n</article>`,
+    body: is404 ? body : `<article class="man">\n${body}\n</article>`,
   }));
 }
 
@@ -149,13 +159,15 @@ export const pages = ${JSON.stringify(sitePages.map(p => p.name))};
 export const manuals = ${JSON.stringify(manuals.map(m => m.name))};
 `);
 
-const API_TOOLS = {
-  dns: 'GET /api/dns?domain=<host> | MCP: dns_lookup',
-  link: 'GET /api/link?url=<url> | MCP: inspect_link',
-  chain: 'GET /api/chain?url=<url> | MCP: audit_chain',
-  osint: 'GET /api/osint?mode=<ip|domain|username|email>&target=<value> | MCP: osint_lookup',
-  leak: 'GET /api/leak | MCP: connection_info',
-};
+const apiByTool = new Map(API_ENDPOINTS.filter(e => e.meta.tool).map(({ meta }) => {
+  const qs = meta.params.length ? `?${meta.params.map(p => `${p.name}=<${p.enum ? p.enum.join('|') : p.name}>`).join('&')}` : '';
+  return [meta.tool, `GET ${meta.path}${qs} | MCP: ${meta.mcpName}`];
+}));
+
+const llmsApiRows = API_ENDPOINTS.map(({ meta }) => {
+  const params = meta.params.length ? meta.params.map(p => `\`${p.name}\``).join(', ') : 'none';
+  return `| \`GET ${meta.path}\` | ${params} | ${meta.rateLimit} | \`${meta.mcpName}\` | ${meta.returns} |`;
+}).join('\n');
 
 const llmsTxt = `# kapadia.org
 
@@ -174,16 +186,11 @@ const llmsTxt = `# kapadia.org
 
 | Endpoint | Params | Rate limit | MCP tool | Returns |
 | --- | --- | --- | --- | --- |
-| \`GET /api/info\` | none | none | \`my_ip\` | Caller IP, location, ASN, edge |
-| \`GET /api/dns\` | \`domain\` | 20/min | \`dns_lookup\` | A, AAAA, CNAME, MX, NS, TXT, SOA |
-| \`GET /api/link\` | \`url\` | 10/min | \`inspect_link\` | Redirects, safety grade, RDAP, headers |
-| \`GET /api/chain\` | \`url\` | 5/min | \`audit_chain\` | External scripts, SRI/npm hashes, risk |
-| \`GET /api/osint\` | \`mode\`, \`target\` | 5/min | \`osint_lookup\` | IP, domain, username, or email intel |
-| \`GET /api/leak\` | none | 30/min | \`connection_info\` | Caller IP, HTTP/TLS info, headers |
+${llmsApiRows}
 
 ## Tools
 
-${tools.map(t => `- [${t.name}](${SITE}/${t.name}/): ${t.desc}${API_TOOLS[t.name] ? ` (${API_TOOLS[t.name]})` : ' (browser-only)'}`).join('\n')}
+${tools.map(t => `- [${t.name}](${SITE}/${t.name}/): ${t.desc}${apiByTool.has(t.name) ? ` (${apiByTool.get(t.name)})` : ' (browser-only)'}`).join('\n')}
 
 ## Manuals (Markdown)
 
@@ -193,4 +200,50 @@ ${manuals.map(m => `- [${m.title}](${SITE}/man/${m.name}.md): ${m.desc}`).join('
 write('llms.txt', llmsTxt);
 write('llms-full.txt', `${llmsTxt}\n---\n\n${manuals.map(m => `# Manual: ${m.title}\n\n${m.body.replace(/^> \[!\w+\]\r?\n/gm, '')}`).join('\n\n---\n\n')}\n`);
 
-console.log(`rendered ${tools.length} tools, ${manuals.length} manuals, ${pages.length} pages`);
+const openapi = {
+  openapi: '3.1.0',
+  info: {
+    title: 'kapadia.org API',
+    version: '2.0.0',
+    description: 'Privacy-first security and network lookup endpoints. Uncached JSON, per-IP per-minute rate limits, nothing logged by kapadia.org.',
+  },
+  servers: [{ url: SITE }],
+  paths: Object.fromEntries(API_ENDPOINTS.map(({ meta }) => [
+    meta.path,
+    {
+      get: {
+        operationId: meta.mcpName,
+        summary: meta.rateLimit === 'none' ? meta.summary : `${meta.summary} (${meta.rateLimit})`,
+        ...(meta.params.length ? {
+          parameters: meta.params.map(p => ({
+            name: p.name,
+            in: 'query',
+            required: Boolean(p.required),
+            description: p.description,
+            schema: { type: 'string', ...(p.enum ? { enum: p.enum } : {}), ...(p.format ? { format: p.format } : {}) },
+          })),
+        } : {}),
+        responses: {
+          200: { description: meta.returns, content: { 'application/json': { schema: { type: 'object' } } } },
+          ...Object.fromEntries(Object.entries(meta.responses).map(([code, desc]) => [code, { description: desc }])),
+        },
+      },
+    },
+  ])),
+};
+write('openapi.json', `${JSON.stringify(openapi, null, 2)}\n`);
+
+const mcpManifest = {
+  name: 'kapadia-org',
+  description: 'Privacy-first security and network lookup tools from kapadia.org.',
+  endpoint: `${SITE}/mcp`,
+  transport: 'streamable-http',
+  protocolVersion: '2025-03-26',
+  authentication: { type: 'none' },
+  documentation: `${SITE}/llms.txt`,
+  openapi: `${SITE}/openapi.json`,
+  tools: API_ENDPOINTS.map(({ meta }) => meta.mcpName),
+};
+write('.well-known/mcp.json', `${JSON.stringify(mcpManifest, null, 2)}\n`);
+
+console.log(`rendered ${tools.length} tools, ${manuals.length} manuals, ${pages.length} pages, ${API_ENDPOINTS.length} APIs`);

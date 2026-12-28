@@ -15,6 +15,19 @@
  *   - CORS restricted to kapadia.org; responses never cached
  */
 
+export const meta = {
+  path: '/api/chain',
+  tool: 'chain',
+  mcpName: 'audit_chain',
+  summary: 'Audit external scripts and stylesheets loaded by a public web page for SRI hashes, npm matches, and supply-chain risk.',
+  returns: 'external scripts, SRI/npm hashes, risk',
+  rateLimit: '5/min',
+  params: [
+    { name: 'url', description: 'Public http(s) web page URL to audit', required: true, format: 'uri' },
+  ],
+  responses: { 400: 'Invalid or private/internal URL', 429: 'Rate limit exceeded', 502: 'Target page unreachable' },
+};
+
 import { cors, corsOptions } from '../lib/cors.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
 import { BlockedError, safeFetch, validateUrl } from '../lib/safe-fetch.js';

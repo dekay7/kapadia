@@ -9,6 +9,19 @@ import { dohLookup } from '../lib/doh.js';
 
 const TYPES = ['A', 'AAAA', 'MX', 'TXT', 'CNAME', 'NS', 'SOA'];
 
+export const meta = {
+  path: '/api/dns',
+  tool: 'dns',
+  mcpName: 'dns_lookup',
+  summary: 'Look up A, AAAA, CNAME, MX, NS, TXT, and SOA DNS records for a domain.',
+  returns: 'A, AAAA, CNAME, MX, NS, TXT, SOA',
+  rateLimit: '20/min',
+  params: [
+    { name: 'domain', description: 'Domain name to query, e.g. example.com', required: true },
+  ],
+  responses: { 400: 'Invalid domain', 429: 'Rate limit exceeded', 502: 'Upstream DNS lookup failed' },
+};
+
 /** Accepts a pasted URL. Returns the bare domain, or null if it is not one. */
 export function normalizeDomain(raw) {
   const domain = raw.trim().toLowerCase()

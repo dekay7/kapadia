@@ -36,4 +36,15 @@ export async function onRequestGet(context) {
   return cors(payload);
 }
 
+export const meta = {
+  path: '/api/leak',
+  tool: 'leak',
+  mcpName: 'connection_info',
+  summary: 'Return caller IP, HTTP/TLS connection properties, and non-sensitive request headers.',
+  returns: 'your IP, HTTP/TLS info, request headers',
+  rateLimit: '30/min',
+  params: [],
+  responses: { 429: 'Rate limit exceeded' },
+};
+
 export { corsOptions as onRequestOptions };

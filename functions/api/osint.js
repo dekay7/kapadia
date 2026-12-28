@@ -13,6 +13,20 @@
 import { parseIPv4, parseIPv6, isPrivateIPv4, isPrivateIPv6 } from '../lib/ip.js';
 import { dohLookup, txtValue } from '../lib/doh.js';
 import { cors, corsOptions } from '../lib/cors.js';
+
+export const meta = {
+  path: '/api/osint',
+  tool: 'osint',
+  mcpName: 'osint_lookup',
+  summary: 'Look up public intelligence for an IP (or "self"), domain (RDAP, DNS, SPF/DMARC, crt.sh), username, or email domain security.',
+  returns: 'ip, domain, username, or email intel',
+  rateLimit: '5/min',
+  params: [
+    { name: 'mode', description: 'Lookup type', required: true, enum: ['ip', 'domain', 'username', 'email'] },
+    { name: 'target', description: 'IP address (or "self"), domain name, username, or email address', required: true },
+  ],
+  responses: { 400: 'Invalid mode or target', 429: 'Rate limit exceeded', 502: 'Essential upstream lookup failed' },
+};
 import { enforceRateLimit } from '../lib/rate-limit.js';
 import { fetchRdapJson } from '../lib/rdap.js';
 
