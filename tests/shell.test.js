@@ -29,6 +29,12 @@ test('every tool and manual is reachable', () => {
     assert.deepEqual(parse(`cd ${name}`), { go: `/${name}/` });
   }
   for (const name of manuals) assert.deepEqual(parse(`man ${name}`), { go: `/man/${name}/` });
+  for (const dir of ['man', 'api', 'about', 'privacy']) {
+    assert.deepEqual(parse(`cd ${dir}`), { go: `/${dir}/` });
+    assert.ok(complete('cd ').includes(`cd ${dir}`), dir);
+  }
+  assert.deepEqual(parse('cd man/dns'), { go: '/man/dns/' });
+  assert.deepEqual(parse('cd docs'), { go: '/man/' });
 });
 
 test('input is passed to the tool in the fragment', () => {

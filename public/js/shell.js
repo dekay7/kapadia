@@ -1,6 +1,7 @@
 // The prompt on every page. Links still work without it.
 import { tools, manuals } from './commands.js';
 
+const dirs = ['api', 'about', 'privacy', 'man'];
 const builtins = ['man', 'ls', 'cd', 'api', 'about', 'privacy', 'help', 'clear'];
 const usage = [
   '<tool> [input]   open a tool, e.g. dns example.com',
@@ -19,7 +20,7 @@ export function complete(line) {
   const all = [
     ...tools, ...builtins,
     ...manuals.map(name => `man ${name}`),
-    ...tools.map(name => `cd ${name}`),
+    ...[...tools, ...dirs].map(name => `cd ${name}`),
   ];
   const hits = all.filter(c => c.startsWith(text) && c !== text);
   // Offer "man", not "man dns", until the space has been typed.
@@ -44,7 +45,10 @@ export function parse(line) {
   if (name === 'cd') {
     const to = clean(arg);
     if (['', '~', '..', 'tools'].includes(to)) return { go: '/' };
-    if (tools.includes(to)) return { go: `/${to}/` };
+    if (tools.includes(to) || dirs.includes(to)) return { go: `/${to}/` };
+    if (to === 'docs') return { go: '/man/' };
+    const sub = to.replace(/^(?:man|docs)\//, '');
+    if (sub !== to && manuals.includes(sub)) return { go: `/man/${sub}/` };
     return { print: [`cd: no such directory: ${arg}`] };
   }
   if (name === 'man' || name === 'docs') {
