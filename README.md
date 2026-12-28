@@ -6,23 +6,31 @@ Small security and network tools that run in your browser or at Cloudflare's edg
 
 ## Tools
 
-Speed test, link inspector, email header analyzer, Command Quarantine, supply chain auditor, DNS lookup, encoder, EXIF inspector, hash generator, JWT decoder, browser fingerprint, OSINT lookup and subnet calculator. Each has a manual at `/man/<name>/`. The JSON API is described at `/man/api/`.
+Speed test, link inspector, email header analyzer, Command Quarantine, supply chain auditor, DNS lookup, encoder, EXIF inspector, hash generator, JWT decoder, browser fingerprint, OSINT lookup and subnet calculator. Each lives at `/<name>/` with a manual at `/man/<name>/`. The JSON API cheatsheet is at `/api/` (full reference at `/man/api/`).
+
+Terminal shortcuts work across the site: `Tab` autocomplete, `↑`/`↓` history, `Esc`/`Ctrl+C` to stop a running test or clear the prompt, `Ctrl+L` to clear output, `Ctrl+A`/`E`/`U` to edit the prompt line, `/` to focus the prompt, and `Ctrl+Enter` to submit a tool form.
+
+## Agent & MCP access
+
+- **Remote MCP server:** `https://kapadia.org/mcp` (stateless Streamable HTTP, JSON-RPC 2.0, no auth; exposes `my_ip`, `dns_lookup`, `inspect_link`, `audit_chain`, `osint_lookup`, `connection_info`).
+- **Discovery:** `/llms.txt` (compact index), `/llms-full.txt` (all manuals), `/openapi.json` (OpenAPI 3.1), `/.well-known/mcp.json`.
+- **Markdown negotiation:** send `Accept: text/markdown` to `/`, `/api/`, `/man/`, `/man/<name>/`, or any `/<tool>/` page (or fetch `/man/<name>.md` directly).
 
 ## Structure
 
 ```
 src/tools/          one file per tool: frontmatter and body
-src/pages/          other pages (privacy, 404)
+src/pages/          other pages (api, about, privacy, 404)
 content/man/        manual pages in markdown
 public/             what is served: css, js, fonts, headers, curl-ip templates
 public/js/tools/    tool code
-functions/          Pages Functions: /api/*, shared lib, curl middleware
-scripts/            render.js builds every page from one template
+functions/          Pages Functions: /api/*, /mcp, lib/api-registry.js, middleware
+scripts/            render.js builds pages, commands.js, llms.txt, openapi.json, mcp.json
 http-handler.js     Worker for plain HTTP curl requests
 tests/              node tests
 ```
 
-HTML files under `public/` and `public/js/commands.js` are generated and not committed.
+Generated files under `public/` (`**/*.html`, `**/*.md`, `js/commands.js`, `llms.txt`, `llms-full.txt`, `openapi.json`, `.well-known/mcp.json`) are built by `npm run render` and not committed.
 
 ## Run locally
 
@@ -34,17 +42,17 @@ npm run dev     # http://localhost:8788
 npm test
 ```
 
-`npm run dev` renders once. Run `npm run render` again after editing `src/` or `content/`.
+`npm run dev` renders once. Run `npm run render` again after editing `src/`, `content/`, or `functions/api/`.
 
 ## Add a tool
 
 1. `src/tools/<name>.html` with `title`, `desc`, `order` and `note` (where the data goes), then the body.
 2. `public/js/tools/<name>.js`.
 3. `content/man/<name>.md` with `title`, `desc` and `order`.
-4. If it needs the edge: `functions/api/<name>.js`, a limit in `functions/lib/rate-limit.js`, and `src/pages/privacy.html` if it contacts a new service.
+4. If it needs the edge: add `functions/api/<name>.js` with an exported `meta` object, register it in `functions/lib/api-registry.js`, add a limit in `functions/lib/rate-limit.js`, and update `src/pages/privacy.html` if it contacts a new service.
 5. `npm test`.
 
-The home list, the prompt's completion and the manual index update themselves. Read [AGENTS.md](AGENTS.md) first.
+The home list, prompt completion, manual index, `/api/` table, `/mcp` tools, `/openapi.json`, `/.well-known/mcp.json`, and `/llms.txt` all update automatically. Read [AGENTS.md](AGENTS.md) first.
 
 ## Deploy
 
