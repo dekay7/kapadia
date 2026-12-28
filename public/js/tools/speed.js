@@ -12,11 +12,25 @@ const MIN_CHUNK = 32 * 1024;
 const MAX_CHUNK = 25 * 1024 * 1024;
 const TARGET_CHUNK_MS = 600;
 
+/** Server-side processing time reported by Cloudflare's Server-Timing header, in ms. */
+export function serverTimeMs(header) {
+  if (!header) return 0;
+  const req = Number(header.match(/cfRequestDuration;dur=([\d.]+)/)?.[1]);
+  if (Number.isFinite(req)) return req;
+  const edge = Number(header.match(/cfSpeedEdge;dur=([\d.]+)/)?.[1]) || 0;
+  const worker = Number(header.match(/cfSpeedWorker;dur=([\d.]+)/)?.[1]) || 0;
+  return edge + worker;
+}
+
 export function pingStats(rtts, lost) {
   const used = rtts.length > WARMUP ? rtts.slice(WARMUP) : rtts;
-  const mean = used.reduce((a, b) => a + b, 0) / used.length;
-  const jitter = Math.sqrt(used.reduce((a, t) => a + (t - mean) ** 2, 0) / used.length);
-  return { ping: mean, jitter, loss: (lost / (rtts.length + lost)) * 100 };
+  const sorted = [...used].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const ping = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  let diffSum = 0;
+  for (let i = 1; i < used.length; i++) diffSum += Math.abs(used[i] - used[i - 1]);
+  const jitter = used.length > 1 ? diffSum / (used.length - 1) : 0;
+  return { ping, jitter, loss: (lost / (rtts.length + lost)) * 100 };
 }
 
 export const mbps = (bytes, ms) => (ms > 0 ? (bytes * 8) / ms / 1000 : 0);
@@ -119,10 +133,16 @@ export async function measurePing(signal, update) {
   let limit = PINGS;
   for (let i = 0; i < limit; i++) {
     const { phase, done } = child(signal, 5000);
+    const url = `${HOST}/__down?bytes=0&r=${i}`;
     const start = performance.now();
     try {
-      const res = await request(`${HOST}/__down?bytes=0&r=${i}`, { method: 'HEAD', signal: phase.signal });
-      rtts.push(performance.now() - start);
+      const res = await request(url, { signal: phase.signal });
+      const wall = performance.now() - start;
+      await res.arrayBuffer();
+      const entry = performance.getEntriesByName(url).at(-1);
+      const raw = entry && entry.requestStart > 0 ? entry.responseStart - entry.requestStart : wall;
+      const net = Math.max(0.5, raw - serverTimeMs(res.headers.get('server-timing')));
+      rtts.push(net);
       edge ||= res.headers.get('cf-ray')?.split('-')[1]?.toUpperCase() || null;
       // On high-latency connections, finish ping sooner so the test stays responsive.
       if (i === WARMUP && pingStats(rtts, lost).ping > 400) limit = SLOW_PINGS;

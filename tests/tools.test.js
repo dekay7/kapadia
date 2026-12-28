@@ -8,7 +8,7 @@ import * as exif from '../public/js/tools/exif.js';
 import { decode, pretty, times } from '../public/js/tools/jwt.js';
 import * as link from '../public/js/tools/link.js';
 import { detect, sortPlatforms } from '../public/js/tools/osint.js';
-import { barParts, nextChunkSize, steadyRate, uploadRate } from '../public/js/tools/speed.js';
+import { barParts, nextChunkSize, pingStats, serverTimeMs, steadyRate, uploadRate } from '../public/js/tools/speed.js';
 import { subnet } from '../public/js/tools/subnet.js';
 
 test('subnet: ordinary, /0, /31, /32 and masks', () => {
@@ -225,4 +225,11 @@ test('speed: steady-state download and upload math handle fast and slow links', 
   assert.deepEqual(barParts(0, 10), { filled: '', empty: '░░░░░░░░░░', pct: 0 });
   assert.deepEqual(barParts(0.5, 10), { filled: '█████', empty: '░░░░░', pct: 50 });
   assert.deepEqual(barParts(1.5, 10), { filled: '██████████', empty: '', pct: 100 });
+
+  // Server-Timing parsing and median ping / consecutive jitter.
+  assert.equal(serverTimeMs('cfSpeedEdge;dur=4, cfSpeedWorker;dur=28'), 32);
+  assert.equal(serverTimeMs('cfRequestDuration;dur=19.5'), 19.5);
+  assert.equal(serverTimeMs(null), 0);
+  const p = pingStats([100, 90, 80, 6, 8, 7, 200, 7], 0);
+  assert.equal(p.ping, 7);
 });
