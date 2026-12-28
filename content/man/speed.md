@@ -1,6 +1,6 @@
 ---
 title: Speed test
-desc: measure download, upload and latency
+desc: measure download, upload, and latency
 order: 1
 ---
 ## Results
@@ -20,7 +20,7 @@ Speeds are in megabits per second. They measure your path to the nearest Cloudfl
 
 ## Terminal script
 
-Run from a shell (needs `curl`, `awk` and `dd`):
+Run from a shell (needs `curl`, `awk`, and `dd`):
 
 ```sh
 curl -O https://kapadia.org/tools/speed/kapadia-speed.sh
@@ -31,4 +31,4 @@ Or pipe it directly with `curl -sL https://kapadia.org/tools/speed/kapadia-speed
 
 ## Privacy
 
-Your browser sends the test traffic straight to `speed.cloudflare.com`. Cloudflare sees your IP address, your browser's user agent and that the request came from kapadia.org (the referrer). The page also asks `/api/info` for your IP, network and location to show next to the results. This site does not send or save your results.
+Your browser sends the test traffic straight to `speed.cloudflare.com`. Cloudflare sees your IP address, your browser's user agent, and that the request came from kapadia.org (the referrer). The page also asks `/api/info` for your IP, network, and location to show next to the results. This site does not send or save your results.

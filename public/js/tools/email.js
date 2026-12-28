@@ -217,7 +217,7 @@ export function analyze(headers) {
   else if (posedAs) verdict = 'suspected impersonation: the display name does not match the real sender';
   else if (!checked) verdict = 'unverified: there are no authentication results to judge by';
   else if (METHODS.some(m => auth[m] !== 'pass')) verdict = 'not every authentication check succeeded. read the problems below';
-  else if (score >= 90) verdict = 'looks genuine: spf, dkim and dmarc passed';
+  else if (score >= 90) verdict = 'looks genuine: spf, dkim, and dmarc passed';
   else if (score >= 75) verdict = 'mostly genuine: minor issues found';
   else verdict = 'some concerns: read the problems below';
 

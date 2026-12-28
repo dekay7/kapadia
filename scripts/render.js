@@ -118,7 +118,7 @@ for (const m of manuals) {
 
 // v1 linked to /docs/#tool-dns (which redirects to /man/#tool-dns). Those ids still land on the right row.
 write('man/index.html', page({
-  url: '/man/', path: '/man', title: 'Manuals', desc: 'Manuals for every tool, the JSON API and curl kapadia.org.',
+  url: '/man/', path: '/man', title: 'Manuals', desc: 'Manuals for every tool, the JSON API, and curl kapadia.org.',
   body: ls(manuals.map(m => [`/man/${m.name}/`, m.name, m.desc, m.was || `tool-${m.name}`])),
 }));
 

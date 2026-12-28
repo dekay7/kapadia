@@ -10,10 +10,10 @@ A static reading of POSIX shell (`sh`, `bash`) commands. It lists the stages of 
 | Rule | Meaning |
 |---|---|
 | CQ001 | a remote response flows into a shell or interpreter |
-| CQ002 | text is evaluated through `eval`, `source` or an interpreter's `-c` |
-| CQ003 | elevated privileges are requested |
-| CQ004 | decoded, decrypted or extracted data feeds execution |
-| CQ005 | a scheduled task, service or startup location is changed |
+| CQ002 | text is evaluated through `eval`, `source`, or an interpreter's `-c` |
+| CQ003 | privilege escalation (`sudo`, `doas`, `su`) |
+| CQ004 | decoded, decrypted, or extracted data feeds execution |
+| CQ005 | a scheduled task, service, or startup location is changed |
 | CQ006 | a path that commonly holds credentials is referenced |
 | CQ007 | a broad destructive deletion |
 | CQ008 | sensitive local data may be uploaded |
@@ -28,8 +28,8 @@ A finding is something to inspect, not proof of bad intent. `curl ... | sh` may 
 
 ## Limits
 
-- No finding does not mean harmless. Variables, aliases, functions, remote content and local files are not evaluated, and here-documents are not parsed.
-- PowerShell, CMD, Fish and other languages are not supported.
+- No finding does not mean harmless. Variables, aliases, functions, remote content, and local files are not evaluated, and here-documents are not parsed.
+- PowerShell, CMD, Fish, and other languages are not supported.
 - Up to 32768 characters and 4096 tokens are analyzed.
 
 ## Privacy

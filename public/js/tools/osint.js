@@ -264,7 +264,7 @@ if (typeof document !== 'undefined') {
   onRun(form, async () => {
     const own = self;
     const { mode, target } = own ? { mode: 'ip', target: 'self' } : detect(input.value, form.elements.mode.value);
-    if (!target) throw new Error('enter an ip, domain, username or email');
+    if (!target) throw new Error('enter an ip, domain, username, or email');
     const json = await api('/api/osint', { mode, target });
     return [
       kv([

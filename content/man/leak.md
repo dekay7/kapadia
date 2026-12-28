@@ -7,11 +7,11 @@ What a site you visit can learn about you. Each value is common, but together th
 
 | Group | Contents |
 |---|---|
-| network | IP address, HTTP and TLS version, TLS cipher, TCP round trip and the Cloudflare location, as seen by the server |
-| headers | the request headers your browser sent |
-| browser | what a script can read: user agent, platform, languages, screen and window size, timezone, processor threads, memory and graphics card (WebGL) |
+| network | IP address, HTTP and TLS version, TLS cipher, TCP round trip, and the Cloudflare location, as seen by the server |
+| headers | the HTTP headers your browser sent |
+| browser | what a script can read: user agent, platform, languages, screen and window size, timezone, processor threads, memory, and graphics card (WebGL) |
 
-"not reported" means your browser or the server did not give a value. This is not every fingerprinting method (canvas, fonts and audio are not tried) and no uniqueness score is worked out.
+"not reported" means your browser or the server did not give a value. This is not every fingerprinting method (canvas, fonts, and audio are not tried) and no uniqueness score is worked out.
 
 The headers shown leave out `cookie` and `authorization`, and a few added by Cloudflare. 30 requests per minute.
 

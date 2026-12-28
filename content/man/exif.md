@@ -3,7 +3,7 @@ title: EXIF inspector
 desc: read and strip photo metadata
 order: 8
 ---
-Reads the metadata in JPEG, PNG, WebP, HEIC, TIFF and AVIF files. The format is taken from the file's contents, not its name. Up to 10 files, 50 MB each.
+Reads the metadata in JPEG, PNG, WebP, HEIC, TIFF, and AVIF files. The format is taken from the file's contents, not its name. Up to 10 files, 50 MB each.
 
 ## Privacy score
 
@@ -13,7 +13,7 @@ The score starts at 100. Each row counts once.
 |---|---|
 | GPS coordinates | -40 |
 | camera or lens serial number | -20 |
-| artist, author, owner, creator, credit or copyright | -15 |
+| artist, author, owner, creator, credit, or copyright | -15 |
 | time the photo was taken | -10 |
 | camera or lens make and model | -10 |
 | software | -5 |
@@ -26,7 +26,7 @@ The score starts at 100. Each row counts once.
 | 40 to 59 | D |
 | 0 to 39 | F |
 
-The score covers only these fields. Read the other tags too: comments, captions and place names can give you away. If the metadata cannot be fully read, no score is given.
+The score covers only these fields. Read the other tags too: comments, captions, and place names can give you away. If the metadata cannot be fully read, no score is given.
 
 ## Stripping
 

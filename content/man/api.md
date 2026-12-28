@@ -26,13 +26,13 @@ Your connection as Cloudflare sees it. No parameters, no limit. Unknown values a
 { "A": [{ "name": "example.com", "ttl": 300, "data": "192.0.2.1" }], "AAAA": [] }
 ```
 
-Keys are `A`, `AAAA`, `CNAME`, `MX`, `NS`, `TXT` and `SOA`, each holding only records of that type. 400 for a missing or bad domain, 404 if it does not exist, 502 if the lookup failed.
+Keys are `A`, `AAAA`, `CNAME`, `MX`, `NS`, `TXT`, and `SOA`, each holding only records of that type. 400 for a missing or bad domain, 404 if it does not exist, 502 if the lookup failed.
 
 ## /api/link
 
 `url` (required, URL-encoded). 10 per minute.
 
-- `hops`: each request, with `url`, `status`, and where they apply `location`, `metaRefresh`, `domainChanged`, `downgrade`, `unreachable`, `error` and `headers`
+- `hops`: each request, with `url`, `status`, and where they apply `location`, `metaRefresh`, `domainChanged`, `downgrade`, `unreachable`, `error`, and `headers`
 - `input`, `inputScheme`, `inputIsIP`, `hasPunycode`, `isShortener`
 - `finalUrl`, `finalHostname`, `finalBaseDomain`, `finalTld`, `suspiciousTld`
 - `hasDowngrade`, `domainChanges`, `hasMetaRefresh`, `hasJsRedirect`
@@ -49,16 +49,16 @@ When `verified` is false the destination could not be inspected: `score` and `gr
 - `url`, `fetched_url`, `truncated` (the page was cut at 128 KB), `timestamp`
 - `resource_count`, `unprotected_count`, `unverified_count` (failed or too big, not counted as protected)
 - `has_auth_form`, `has_payment_form`
-- `overall_score`, `overall_risk`: `low`, `medium`, `high`, `critical` or `unknown`
+- `overall_score`, `overall_risk`: `low`, `medium`, `high`, `critical`, or `unknown`
 - `resources`, see below
 
-Each resource has `src`, `sha256`, `sha256b64`, `sha512`, `sha512b64`, `sri_expected`, `sri_present`, `sri_match`, `consensus_match`, `npm`, `npm_match`, `truncated`, `risk`, `risk_score` and `error`. The match fields are `true`, `false` or `null` when nothing could be compared. `truncated` means over 256 KB and not hashed. A resource that could not be fetched has `error` set and risk `unknown`.
+Each resource has `src`, `sha256`, `sha256b64`, `sha512`, `sha512b64`, `sri_expected`, `sri_present`, `sri_match`, `consensus_match`, `npm`, `npm_match`, `truncated`, `risk`, `risk_score`, and `error`. The match fields are `true`, `false`, or `null` when nothing could be compared. `truncated` means over 256 KB and not hashed. A resource that could not be fetched has `error` set and risk `unknown`.
 
 400 for a URL that is invalid or not allowed, 502 if the page could not be fetched.
 
 ## /api/osint
 
-`mode` (`ip`, `domain`, `username` or `email`) and `target`, both required. `mode=ip&target=self` is your own address. 5 per minute.
+`mode` (`ip`, `domain`, `username`, or `email`) and `target`, both required. `mode=ip&target=self` is your own address. 5 per minute.
 
 ```json
 { "mode": "ip", "target": "192.0.2.1", "timestamp": "...", "data": {} }
@@ -71,10 +71,10 @@ Each resource has `src`, `sha256`, `sha256b64`, `sha512`, `sha512b64`, `sri_expe
 | username | `username`, `platforms` |
 | email | `email`, `localPart`, `domain`, `mx`, `mailProvider`, `hasMailRecords`, `domainHasWebsite`, `isFreeProvider`, `isDisposable`, `isSpoofable`, `spf`, `hasSPF`, `spfStatus`, `spfLookupCount`, `spfLookupWarning`, `dmarc`, `hasDMARC`, `dmarcStatus`, `dmarcParsed`, `dkim`, `mtaSts`, `tlsRpt`, `bimi` |
 
-`null` means a DNS lookup failed, not that nothing exists: `dns.<type>`, `reverseDns` (`""` is no name; always `null` for `self`), `domainHasWebsite`, and `present` in `mtaSts`, `tlsRpt` and `bimi`. `dkim.failedCount` counts selectors not checked.
+`null` means a DNS lookup failed, not that nothing exists: `dns.<type>`, `reverseDns` (`""` is no name; always `null` for `self`), `domainHasWebsite`, and `present` in `mtaSts`, `tlsRpt`, and `bimi`. `dkim.failedCount` counts selectors not checked.
 
 Each platform is `{ found, label, profileUrl, data }`. If the lookup itself failed, `found` is false and it also has `timedOut: true` or `error`. Do not read that as not found.
 
 ## /api/leak
 
-Your own request: `ip`, `httpProtocol`, `tlsVersion`, `tlsCipher`, `clientTcpRtt`, `colo` and `headers`. `cookie`, `authorization` and Cloudflare Access tokens are removed. No parameters. 30 per minute.
+Your own request: `ip`, `httpProtocol`, `tlsVersion`, `tlsCipher`, `clientTcpRtt`, `colo`, and `headers`. `cookie`, `authorization`, and Cloudflare Access tokens are removed. No parameters. 30 per minute.
