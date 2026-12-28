@@ -67,20 +67,39 @@ export function onRun(form, work) {
   const status = $('status');
   const out = $('out');
   let newest = 0;
+  let running = false;
+
+  addEventListener('kapadia:cancel', e => {
+    if (!running) return;
+    e.preventDefault();
+    newest++;
+    running = false;
+    status.className = 'dim';
+    status.textContent = 'stopped';
+  });
+  addEventListener('kapadia:clear', () => {
+    if (running) return;
+    out.replaceChildren();
+    status.textContent = '';
+  });
+
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const mine = ++newest; // a later run replaces this one
+    running = true;
     status.className = 'dim';
     status.textContent = 'running...';
     out.replaceChildren();
     try {
       const nodes = [await work()].flat().filter(Boolean);
       if (mine !== newest) return;
+      running = false;
       out.replaceChildren(...nodes);
       status.className = 'sr-only';
       status.textContent = 'results ready';
     } catch (err) {
       if (mine !== newest) return;
+      running = false;
       status.className = 'err';
       status.textContent = `error: ${err.message}`;
     }

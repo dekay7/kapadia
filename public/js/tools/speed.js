@@ -434,13 +434,16 @@ function start() {
     idle();
   }
 
-  button.addEventListener('click', () => {
-    if (!run) return test();
+  const stop = () => {
+    if (!run) return false;
     run.abort();
     say('stopped');
     draw();
     idle();
-  });
+    return true;
+  };
+  button.addEventListener('click', () => { if (!stop()) test(); });
+  addEventListener('kapadia:cancel', e => { if (stop()) e.preventDefault(); });
   loadInfo();
 }
 

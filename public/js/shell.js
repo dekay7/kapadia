@@ -11,6 +11,14 @@ const usage = [
   'ls, cd           go back to kapadia.org',
   'privacy          what this site does with your data',
   'clear            clear this output',
+  '',
+  'shortcuts:',
+  'esc / ctrl+c     stop running test or clear prompt',
+  'ctrl+l           clear output',
+  'ctrl+a / ctrl+e  start / end of prompt line',
+  'ctrl+u           clear prompt before cursor',
+  '/                focus prompt',
+  'ctrl+enter       run current tool form',
 ];
 
 /** Every full line that could follow what has been typed. */
@@ -159,8 +167,57 @@ function start(form) {
       cycle = null;
       set(history[at] ?? draft);
     } else if (e.key === 'Escape') {
+      if (!dispatchEvent(new CustomEvent('kapadia:cancel', { cancelable: true }))) return;
       cycle = null;
       set('');
+    } else if (e.ctrlKey && !e.metaKey && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'a') {
+        e.preventDefault();
+        input.setSelectionRange(0, 0);
+        paint();
+      } else if (k === 'e') {
+        e.preventDefault();
+        input.setSelectionRange(input.value.length, input.value.length);
+        paint();
+      } else if (k === 'u') {
+        e.preventDefault();
+        cycle = null;
+        input.value = input.value.slice(input.selectionEnd);
+        input.setSelectionRange(0, 0);
+        paint();
+      }
+    }
+  });
+
+  // Global terminal shortcuts: Esc / Ctrl+C to cancel, Ctrl+L to clear, / to focus prompt, Ctrl+Enter to submit a tool.
+  document.addEventListener('keydown', e => {
+    const k = e.key.toLowerCase();
+    const editing = Boolean(e.target?.closest?.('input, textarea, select, [contenteditable="true"]'));
+    const hasSelection = Boolean(getSelection()?.toString());
+
+    if (e.key === 'Escape' && e.target !== input) {
+      if (!dispatchEvent(new CustomEvent('kapadia:cancel', { cancelable: true }))) e.preventDefault();
+    } else if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && k === 'c' && !hasSelection) {
+      const cancelled = !dispatchEvent(new CustomEvent('kapadia:cancel', { cancelable: true }));
+      if (cancelled) {
+        e.preventDefault();
+      } else if (e.target === input && input.value) {
+        e.preventDefault();
+        cycle = null;
+        set('');
+      }
+    } else if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && k === 'l') {
+      e.preventDefault();
+      log.textContent = '';
+      dispatchEvent(new CustomEvent('kapadia:clear'));
+    } else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !editing) {
+      e.preventDefault();
+      input.focus();
+      input.scrollIntoView({ block: 'nearest' });
+    } else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === 'Enter' && e.target?.form && e.target.form !== form) {
+      e.preventDefault();
+      e.target.form.requestSubmit();
     }
   });
 
