@@ -26,4 +26,4 @@ curl -6 kapadia.org
 
 The plain text reply is sent to `curl`, `wget`, HTTPie and PowerShell, recognised by their user agent. Anything else gets the web page. The `X-IP-Version` header says `v4` or `v6`.
 
-For location and network too, use [`/api/info`](/man/api/). To run your own, see [selfhost](/man/selfhost/).
+For location and network too, use [`/api/info`](/man/api/).

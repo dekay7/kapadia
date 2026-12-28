@@ -1,10 +1,10 @@
 # Development manual
 
-Rules for anyone, human or agent, changing kapadia.org. `README.md` has the layout and commands, `PLAN.md` the reasons for v2.
+Rules for anyone, human or agent, changing kapadia.org. `README.md` has the layout and commands.
 
 ## Principles
 
-- Same tools and same URLs under `/tools/`, `/api/` and `/curl-ip/`. `curl kapadia.org` keeps working.
+- Same tools and URLs under `/<name>/` and `/api/`. `curl kapadia.org` keeps working.
 - Only necessary content. No headings that repeat the tool name, no intros, icons, emoji or animations.
 - JavaScript only where a tool or the prompt needs it. No frameworks or bundler. `marked` is build time only.
 - Branch `master` is the live site. Do not push to it without the owner's approval.
@@ -12,7 +12,7 @@ Rules for anyone, human or agent, changing kapadia.org. `README.md` has the layo
 ## Build
 
 - `scripts/render.js` wraps `src/tools`, `src/pages` and `content/man` in one template and writes `public/**/*.html` and `public/js/commands.js`. Never edit generated files.
-- `scripts/check-sync.js` runs first. The IP helpers are copied between `functions/_middleware.js`, `http-handler.js` and `public/curl-ip/`, which cannot share modules. Change them together.
+- `scripts/check-sync.js` runs first. The IP helpers are copied between `functions/_middleware.js` and `http-handler.js`, which cannot share modules. Change them together.
 - Frontmatter: `title`, `desc` (under 45 characters, lower case, no full stop). Tools also need `order` and `note`, and may set `vendor`.
 
 ## Writing and design

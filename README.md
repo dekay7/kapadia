@@ -22,7 +22,7 @@ Terminal shortcuts work across the site: `Tab` autocomplete, `↑`/`↓` history
 src/tools/          one file per tool: frontmatter and body
 src/pages/          other pages (api, about, privacy, 404)
 content/man/        manual pages in markdown
-public/             what is served: css, js, fonts, headers, curl-ip templates
+public/             what is served: css, js, fonts, headers, redirects
 public/js/tools/    tool code
 functions/          Pages Functions: /api/*, /mcp, lib/api-registry.js, middleware
 scripts/            render.js builds pages, commands.js, llms.txt, openapi.json, mcp.json
