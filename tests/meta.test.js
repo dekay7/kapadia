@@ -764,3 +764,136 @@ test('meta security: EPUB scrub is not cut short by a fake </metadata> or rebuil
     assert.doesNotMatch(out, /<!--|<dc:creator/, opf);
   }
 });
+
+// ── Pictures and clips inside documents ─────────────────────────────────────
+
+const SECRET = 'SecretCam 1.0';
+const holds = (bytes, text) => Buffer.from(bytes).includes(text);
+
+/** The test JPEG with an EXIF segment holding Orientation 6 and a camera name. */
+function makeRotatedJpeg() {
+  const jpg = makeJpegWithMeta();
+  const exif = concat([
+    encodeUtf8('Exif\0\0II*\0'), Uint8Array.from([8, 0, 0, 0, 2, 0]),
+    Uint8Array.from([0x0f, 0x01, 2, 0, 8, 0, 0, 0, 38, 0, 0, 0]),
+    Uint8Array.from([0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0]),
+    Uint8Array.from([0, 0, 0, 0]), encodeUtf8('HideMe!\0'),
+  ]);
+  return concat([jpg.subarray(0, 2), Uint8Array.from([0xff, 0xe1, 0, exif.length + 2]), exif, jpg.subarray(2)]);
+}
+
+test('meta embedded: photos inside Office, OpenDocument and EPUB files are inspected and cleaned', async () => {
+  const jpg = makeRotatedJpeg();
+  const cases = {
+    'word/media/image1.jpg': [{ name: 'word/document.xml', data: encodeUtf8('<w:document/>') }],
+    'xl/media/image1.jpeg': [{ name: 'xl/workbook.xml', data: encodeUtf8('<workbook/>') }],
+    'ppt/media/image1.JPG': [{ name: 'ppt/presentation.xml', data: encodeUtf8('<p:presentation/>') }],
+    'Pictures/a.jpg': [{ name: 'meta.xml', data: encodeUtf8('<a/>') }, { name: 'content.xml', data: encodeUtf8('<a/>') }],
+    'OEBPS/a.jpg': [{ name: 'META-INF/container.xml', data: encodeUtf8('<container/>') }],
+  };
+  for (const [name, parts] of Object.entries(cases)) {
+    const doc = await buildZip([...parts, { name, data: jpg }]);
+    const type = meta.detectType(doc);
+    const before = await meta.readMeta(doc, type, null);
+    assert.equal(before.meta.CreatorTool, SECRET, name);
+    assert.ok(before.warnings.some(w => w.includes(name)), name);
+
+    const res = await meta.stripBytes(doc, type);
+    assert.deepEqual(res.kept, [], name);
+    const photo = await readZipEntry(parseZip(res.bytes).entries.find(e => e.name === name));
+    for (const text of [SECRET, 'Jane Doe', 'HideMe!', 'confidential', 'hidden-trailing-payload']) assert.ok(!holds(photo, text), `${name}: ${text}`);
+    // Orientation 6 is the one tag that stays, so the photo is not shown sideways.
+    assert.deepEqual([...photo.subarray(2, 38)], [
+      0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1,
+      0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0]);
+    assert.deepEqual((await meta.readMeta(res.bytes, type, null)).warnings, [], name);
+  }
+});
+
+test('meta embedded: a file that cannot be cleaned is named, never passed as clean', async () => {
+  const type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const doc = await buildZip([
+    { name: 'word/document.xml', data: encodeUtf8('<w:document/>') },
+    { name: 'word/media/broken.jpg', data: makeJpegWithMeta().subarray(0, 60) },
+    { name: 'word/media/scan.tiff', data: encodeUtf8('II*\0rest of a tiff') },
+    { name: 'word/embeddings/sheet.xlsx', data: encodeUtf8('PK') },
+  ]);
+  const { kept, note } = await meta.stripBytes(doc, type);
+  assert.deepEqual(kept, ['word/media/broken.jpg', 'word/media/scan.tiff', 'word/embeddings/sheet.xlsx']);
+  assert.match(note, /not cleaned inside: word\/media\/broken\.jpg/);
+  assert.ok((await meta.readMeta(doc, type, null)).warnings.some(w => /could not be checked.*sheet\.xlsx/.test(w)));
+
+  const zip = await buildZip([{ name: 'photo.jpg', data: makeJpegWithMeta() }]);
+  assert.ok((await meta.readMeta(zip, 'application/zip', null)).warnings.some(w => /inside this archive are not checked/.test(w)));
+});
+
+test('meta embedded: Excel saved folder and comment authors are shown and removed', async () => {
+  const type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const doc = await buildZip([
+    { name: 'xl/workbook.xml', data: encodeUtf8('<workbook><mc:Choice Requires="x15"><x15ac:absPath url="C:\\Users\\jane\\" xmlns:x15ac="u"/></mc:Choice><sheets/></workbook>') },
+    { name: 'xl/persons/person.xml', data: encodeUtf8('<personList><person displayName="Jane Doe" id="{1}" userId="jane@example.com" providerId="AD"/></personList>') },
+  ]);
+  const before = await meta.readMeta(doc, type, null);
+  assert.equal(before.meta.SavedPath, 'C:\\Users\\jane\\');
+  assert.equal(before.meta.Reviewers, 'Jane Doe, jane@example.com');
+  assert.ok(meta.sortTags(before.meta).flagged.some(f => f.key === 'SavedPath' && f.level === 'critical'));
+  const { bytes } = await meta.stripBytes(doc, type);
+  const entries = parseZip(bytes).entries;
+  assert.equal(utf8(await readZipEntry(entries[0])), '<workbook><mc:Choice Requires="x15"></mc:Choice><sheets/></workbook>');
+  assert.match(utf8(await readZipEntry(entries[1])), /displayName="Author" id="\{1\}" userId="Author"/);
+  assert.deepEqual((await meta.readMeta(bytes, type, null)).meta, {});
+});
+
+test('meta embedded: photos inside PDF and SVG files are inspected and cleaned', async () => {
+  const jpg = makeJpegWithMeta();
+  const packed = await deflate(jpg, 'deflate');
+  const object = (n, filter, data) => [encodeUtf8(`${n} 0 obj\n<< /Type /XObject /Subtype /Image /Filter ${filter} /Length ${data.length} >>\nstream\n`), data, encodeUtf8('\nendstream\nendobj\n')];
+  const pdf = concat([encodeUtf8('%PDF-1.7\n'), ...object(1, '/DCTDecode', jpg), ...object(2, '[ /FlateDecode /DCTDecode ]', packed),
+    ...object(3, '/JPXDecode', encodeUtf8('jpeg 2000')), encodeUtf8('trailer\n<< /Size 4 >>\n%%EOF\n')]);
+  const before = await meta.readMeta(pdf, 'application/pdf', null);
+  assert.equal(before.meta.CreatorTool, SECRET);
+  assert.ok(before.warnings.some(w => /picture in object 1, picture in object 2/.test(w)));
+
+  const res = await meta.stripBytes(pdf, 'application/pdf');
+  assert.equal(res.bytes.length, pdf.length);
+  assert.deepEqual(res.kept, ['picture in object 3']);
+  for (const text of [SECRET, 'Jane Doe', 'confidential', 'hidden-trailing-payload']) assert.ok(!holds(res.bytes, text), text);
+  assert.deepEqual((await meta.readMeta(res.bytes, 'application/pdf', null)).meta, {});
+
+  const svg = encodeUtf8(`<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/jpeg;base64,${Buffer.from(jpg).toString('base64')}"/></svg>`);
+  assert.equal((await meta.readMeta(svg, 'image/svg+xml', null)).meta.CreatorTool, SECRET);
+  const clean = utf8((await meta.stripBytes(svg, 'image/svg+xml')).bytes);
+  const inside = Buffer.from(clean.match(/base64,([^"]+)/)[1], 'base64');
+  assert.ok(inside.length > 20 && !holds(inside, SECRET));
+});
+
+test('meta embedded: a sensor track is reported, and its samples are erased from the video', async () => {
+  const box = (type, ...parts) => {
+    const body = concat(parts);
+    const out = new Uint8Array(8 + body.length);
+    w32be(out, 0, out.length);
+    out.set(encodeUtf8(type), 4);
+    out.set(body, 8);
+    return out;
+  };
+  const words = (...values) => { const out = new Uint8Array(values.length * 4); values.forEach((v, i) => w32be(out, i * 4, v)); return out; };
+  const track = (handler, sizes, offsets) => box('trak', box('mdia',
+    box('hdlr', words(0, 0), encodeUtf8(handler), words(0, 0, 0)),
+    box('minf', box('stbl',
+      box('stsz', words(0, 0, sizes.length, ...sizes)),
+      box('stsc', words(0, 1, 1, sizes.length / offsets.length, 1)),
+      box('stco', words(0, offsets.length, ...offsets))))));
+  const ftyp = box('ftyp', encodeUtf8('isom'), words(0));
+  const start = ftyp.length + 8;
+  const mdat = box('mdat', encodeUtf8('FRAMEONE40.68,-74.04FRAMETWO40.69,-74.05'));
+  const file = concat([ftyp, mdat, box('moov', track('vide', [8, 8], [start, start + 20]), track('meta', [5, 7, 5, 7], [start + 8, start + 28]))]);
+
+  const before = await meta.readMeta(file, 'video/mp4', null);
+  assert.match(before.meta.SensorTrack, /^1 data track/);
+  assert.ok(meta.scoreMetadata(before.meta).score <= 60);
+  const { bytes, note } = await meta.stripBytes(file, 'video/mp4');
+  assert.match(note, /sensor track removed/);
+  assert.ok(holds(bytes, 'FRAMEONE') && holds(bytes, 'FRAMETWO') && holds(bytes, 'vide'));
+  for (const text of ['40.6', '-74.0', 'meta']) assert.ok(!holds(bytes, text), text);
+  assert.deepEqual((await meta.readMeta(bytes, 'video/mp4', null)).meta, {});
+});

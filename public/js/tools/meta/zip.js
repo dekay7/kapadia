@@ -4,6 +4,11 @@ import {
   deflate, encodeUtf8, inflate, MAX_INFLATE, newMeta, stripXmlTags,
   u16le, u32le, utf8, w16le, w32le,
 } from './util.js';
+import { embeddedKind, embeddedReport, listNames, readEmbedded, stripEmbedded } from './embedded.js';
+
+// Pictures and clips are far larger than the XML the default limits are meant for.
+const MAX_EMBEDDED = 64 * 1024 * 1024;
+const MAX_EMBEDDED_TOTAL = 256 * 1024 * 1024;
 
 /** Parse a ZIP archive from its Central Directory. */
 export function parseZip(bytes) {
@@ -75,13 +80,13 @@ export function parseZip(bytes) {
 }
 
 /** Decompress a single ZIP entry to raw bytes, respecting an optional shared file budget. */
-export async function readZipEntry(entry, budget = null) {
+export async function readZipEntry(entry, budget = null, maxBytes = MAX_INFLATE) {
   if (entry.flags & 0x01) throw new Error('encrypted zip entries are not supported');
   if (entry.method === 0) {
     consumeBudget(budget, entry.compressedData.length);
     return entry.compressedData;
   }
-  if (entry.method === 8) return inflate(entry.compressedData, 'deflate-raw', MAX_INFLATE, budget);
+  if (entry.method === 8) return inflate(entry.compressedData, 'deflate-raw', maxBytes, budget);
   throw new Error(`unsupported zip compression method ${entry.method}`);
 }
 
@@ -267,8 +272,9 @@ function inspectUnixExtra(extra) {
   return ids;
 }
 
-const OOXML_COMMENT_RE = /^(?:word\/comments\.xml|xl\/comments(?:\d+|\/comment\d+)\.xml|ppt\/comments\/comment\d+\.xml)$/i;
+const OOXML_COMMENT_RE = /^(?:word\/comments\.xml|xl\/threadedComments\/[^/]+\.xml|xl\/comments(?:\d+|\/comment\d+)\.xml|ppt\/comments\/comment\d+\.xml)$/i;
 const OOXML_PRINTER_RE = /^(?:word|xl|ppt)\/printerSettings\//i;
+const isThumbnail = name => /^(?:docProps\/thumbnail\.|Thumbnails\/)/i.test(name);
 const isMacJunk = name => name.startsWith('__MACOSX/') || name === '.DS_Store' || name.endsWith('/.DS_Store');
 
 /** Resolve a relationship Target relative to its .rels file's owning directory inside the ZIP. */
@@ -297,8 +303,12 @@ function isLeakySettingsRel(tag) {
   return /^(?:file:|\\\\|https?:)/i.test(t);
 }
 
+// Excel writes the folder a workbook was last saved in, which often holds the Windows user name.
+const ABS_PATH = /<(?:\w+:)?absPath\b[^>]*?(?:\/>|>\s*<\/(?:\w+:)?absPath\s*>)/gi;
+const EXCEL_PEOPLE = /^xl\/persons\/[^/]+\.xml$/i;
+
 /** Inspect metadata in DOCX, XLSX, PPTX, ODT, ODS, ODP, EPUB, or generic ZIP. */
-export async function readZipMeta(bytes, type) {
+export async function readZipMeta(bytes, type, exifr = null) {
   const zip = parseZip(bytes);
   const byName = new Map(zip.entries.map(e => [e.name, e]));
   const meta = newMeta();
@@ -361,6 +371,18 @@ export async function readZipMeta(bytes, type) {
         const vals = [...peopleList].filter(Boolean);
         if (vals.length) meta.Reviewers = vals.join(', ');
       }
+
+      // Excel's list of people in threaded comments.
+      const excelPeople = new Set();
+      for (const entry of zip.entries.filter(e => EXCEL_PEOPLE.test(e.name))) {
+        const xml = utf8(await readZipEntry(entry, budget));
+        for (const m of xml.matchAll(/\b(?:displayName|userId)="(?!Author")([^"]+)"/gi)) excelPeople.add(decodeXmlEntities(m[1]).trim());
+      }
+      if (excelPeople.size) meta.Reviewers = [...excelPeople].join(', ');
+
+      const workbook = await readText('xl/workbook.xml');
+      const saved = workbook?.match(ABS_PATH)?.[0].match(/\burl="([^"]*)"/i)?.[1];
+      if (saved) meta.SavedPath = decodeXmlEntities(saved);
 
       // Attached template or external path references in word/_rels/settings.xml.rels.
       const settingsRels = await readText('word/_rels/settings.xml.rels');
@@ -493,6 +515,25 @@ export async function readZipMeta(bytes, type) {
       if (uids.size) meta.UnixOwner = [...uids].join('; ');
       if (newest) meta.ModifyDate = newest;
       if (zip.entries.some(e => isMacJunk(e.name))) meta.Software = 'macOS Archive Utility (__MACOSX)';
+      if (zip.entries.some(e => embeddedKind(e.name))) {
+        warnings.push('the files inside this archive are not checked or cleaned. unpack it and check them one by one');
+      }
+    }
+
+    if (type !== 'application/zip') {
+      const embedded = embeddedReport();
+      const mediaBudget = createBudget(MAX_EMBEDDED_TOTAL);
+      for (const entry of zip.entries) {
+        const kind = isMacJunk(entry.name) || isThumbnail(entry.name) ? null : embeddedKind(entry.name);
+        if (kind === 'other') embedded.unread(entry.name);
+        if (kind !== 'media') continue;
+        try {
+          embedded.add(entry.name, await readEmbedded(await readZipEntry(entry, mediaBudget, MAX_EMBEDDED), exifr));
+        } catch {
+          embedded.unread(entry.name);
+        }
+      }
+      embedded.finish(meta, warnings);
     }
   } catch (err) {
     warnings.push(err.message || 'archive metadata could not be fully read');
@@ -519,7 +560,27 @@ export async function stripZipFile(bytes, type) {
   const zip = parseZip(bytes);
   const outEntries = [];
   const caveats = [];
+  const kept = []; // embedded files that still hold whatever they held
   const budget = createBudget();
+  const mediaBudget = createBudget(MAX_EMBEDDED_TOTAL);
+
+  /** Copy an entry across, cleaning it first when it is a picture or clip. */
+  const copyEntry = async entry => {
+    const same = {
+      name: entry.name, method: entry.method, crc: entry.crc,
+      uncompSize: entry.uncompSize, compressedData: entry.compressedData,
+    };
+    const kind = embeddedKind(entry.name);
+    if (kind === 'other') kept.push(entry.name);
+    if (kind !== 'media') return same;
+    try {
+      const data = stripEmbedded(await readZipEntry(entry, mediaBudget, MAX_EMBEDDED));
+      return { name: entry.name, data };
+    } catch {
+      kept.push(entry.name);
+      return same;
+    }
+  };
 
   if (OOXML_TYPES.has(type)) {
     const removed = new Set();
@@ -530,6 +591,7 @@ export async function stripZipFile(bytes, type) {
         entry.name === 'docProps/custom.xml' ||
         /^docProps\/thumbnail\./i.test(entry.name) ||
         entry.name === 'word/people.xml' ||
+        entry.name === 'docMetadata/LabelInfo.xml' ||
         OOXML_PRINTER_RE.test(entry.name) ||
         (entry.name === 'ppt/commentAuthors.xml' && !hasPptComments)
       ) {
@@ -545,6 +607,15 @@ export async function stripZipFile(bytes, type) {
           .replace(/\bname="[^"]*"/gi, 'name=""')
           .replace(/\binitials="[^"]*"/gi, 'initials=""');
         outEntries.push({ name: entry.name, data: encodeUtf8(xml) });
+      } else if (entry.name === 'xl/workbook.xml') {
+        const xml = utf8(await readZipEntry(entry, budget)).replace(ABS_PATH, '');
+        outEntries.push({ name: entry.name, data: encodeUtf8(xml) });
+      } else if (EXCEL_PEOPLE.test(entry.name)) {
+        // The comments point at these ids, so the people stay but lose their names and accounts.
+        const xml = utf8(await readZipEntry(entry, budget))
+          .replace(/\bdisplayName="[^"]*"/gi, 'displayName="Author"')
+          .replace(/\buserId="[^"]*"/gi, 'userId="Author"');
+        outEntries.push({ name: entry.name, data: encodeUtf8(xml) });
       } else if (entry.name === 'word/settings.xml') {
         const xml = utf8(await readZipEntry(entry, budget))
           .replace(/<w:attachedTemplate\b[^>]*\/>/gi, '')
@@ -555,10 +626,7 @@ export async function stripZipFile(bytes, type) {
           .replace(/<Relationship\b[^>]*\/?>/gi, tag => (isLeakySettingsRel(tag) ? '' : tag));
         outEntries.push({ name: entry.name, data: encodeUtf8(xml) });
       } else {
-        outEntries.push({
-          name: entry.name, method: entry.method, crc: entry.crc,
-          uncompSize: entry.uncompSize, compressedData: entry.compressedData,
-        });
+        outEntries.push(await copyEntry(entry));
       }
     }
     if (removed.size) {
@@ -605,10 +673,7 @@ export async function stripZipFile(bytes, type) {
           .replace(/<manifest:file-entry\b[^>]*manifest:full-path="Thumbnails\/thumbnail\.png"[^>]*\/>/gi, '');
         outEntries.push({ name: entry.name, data: encodeUtf8(xml) });
       } else {
-        outEntries.push({
-          name: entry.name, method: entry.method, crc: entry.crc,
-          uncompSize: entry.uncompSize, compressedData: entry.compressedData,
-        });
+        outEntries.push(await copyEntry(entry));
       }
     }
     // Re-check manifest if Thumbnails/thumbnail.png appeared after META-INF/manifest.xml.
@@ -642,10 +707,7 @@ export async function stripZipFile(bytes, type) {
           .replace(/<meta\b[^>]*\bproperty="dcterms:modified"[^>]*>[\s\S]*?<\/meta>/gi, '');
         outEntries.push({ name: entry.name, data: encodeUtf8(xml) });
       } else {
-        outEntries.push({
-          name: entry.name, method: entry.method, crc: entry.crc,
-          uncompSize: entry.uncompSize, compressedData: entry.compressedData,
-        });
+        outEntries.push(await copyEntry(entry));
       }
     }
   } else {
@@ -661,5 +723,6 @@ export async function stripZipFile(bytes, type) {
   }
 
   const out = await buildZip(outEntries);
-  return { bytes: out, type, note: caveats.length ? `lossless (${caveats.join(', ')})` : 'lossless' };
+  if (kept.length) caveats.push(`not cleaned inside: ${listNames(kept)}`);
+  return { bytes: out, type, note: caveats.length ? `lossless (${caveats.join(', ')})` : 'lossless', kept };
 }
