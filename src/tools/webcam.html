@@ -13,8 +13,13 @@ note: video goes directly from your phone to obs, encrypted. kapadia.org only co
   </div>
   <div class="sec">
     <h2>2. open it on your phone</h2>
-    <p class="dim">scan this with your phone's camera, then press start camera:</p>
-    <div id="qr" class="qr"></div>
+    <p class="dim">tap the qr code to show or hide it, then scan with your phone's camera:</p>
+    <button type="button" id="qr-toggle" class="qr-toggle" aria-pressed="false" aria-label="show qr code">
+      <span id="qr" class="qr"></span>
+      <span class="qr-veil" aria-hidden="true">
+        <span class="qr-eye"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="3"/></svg></span>
+      </span>
+    </button>
   </div>
   <p class="dim">both links keep working, so you only set this up once. bookmark the page on your phone. keep them private: anyone who has either one can watch or replace your video.</p>
   <div class="row"><button type="button" id="new-link">new links</button></div>

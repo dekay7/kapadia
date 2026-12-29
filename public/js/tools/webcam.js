@@ -90,11 +90,18 @@ const addIce = (pc, data) => pc.addIceCandidate(data).catch(() => {});
 // ── Setup: the computer ───────────────────────────────────────────────────
 
 function showSetup() {
+  const toggle = $('qr-toggle');
+  const setShown = shown => {
+    toggle.setAttribute('aria-pressed', String(shown));
+    toggle.setAttribute('aria-label', shown ? 'hide qr code' : 'show qr code');
+  };
   const fresh = () => {
     const secret = generatePairSecret();
     $('obs-link').dataset.copy = streamLink(location.origin, 'view', secret);
     $('qr').replaceChildren(qrSvg(streamLink(location.origin, 'camera', secret), 'qr code that opens the camera page on your phone'));
+    setShown(false);
   };
+  toggle.addEventListener('click', () => setShown(toggle.getAttribute('aria-pressed') !== 'true'));
   $('new-link').addEventListener('click', fresh);
   fresh();
   $('setup').hidden = false;

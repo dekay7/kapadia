@@ -107,4 +107,5 @@ test('the camera page warns, before the start button, that the link maker can wa
   const camera = html.slice(html.indexOf('id="camera"'));
   const warning = camera.indexOf('whoever made this link can watch your camera');
   assert.ok(warning > 0 && warning < camera.indexOf('id="start"'));
+  assert.match(html, /id="qr-toggle"[^>]*aria-pressed="false"/);
 });
