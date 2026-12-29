@@ -34,6 +34,7 @@ const byId = id => (nodes[id] ??= new FakeNode());
 byId('drop-zone').input = byId('file-input');
 let socket;
 let channel;
+let peerConn;
 let openHash;
 
 Object.assign(globalThis, {
@@ -50,17 +51,35 @@ Object.assign(globalThis, {
   WebSocket: class extends Emitter {
     static OPEN = 1;
     readyState = 1;
+    sent = [];
     constructor() { super(); socket = this; }
-    send() {}
+    send(d) { this.sent.push(d); }
     close() {}
   },
   RTCPeerConnection: class extends Emitter {
+    remoteDescription = null;
+    addedIce = [];
+    connectionState = 'new';
+    iceConnectionState = 'new';
+    constructor() { super(); peerConn = this; }
     createDataChannel() {
       channel = Object.assign(new Emitter(), { readyState: 'open', bufferedAmount: 0, sent: [], send(d) { this.sent.push(d); }, close() { this.readyState = 'closed'; } });
       return channel;
     }
     async createOffer() { return { type: 'offer', sdp: 'v=0' }; }
-    async setLocalDescription(d) { this.localDescription = { ...d, toJSON: () => d }; }
+    async createAnswer() { return { type: 'answer', sdp: 'v=0' }; }
+    async setLocalDescription(d) {
+      this.localDescription = { ...d, toJSON: () => d };
+      if (this.onSetLocal) this.onSetLocal(d);
+    }
+    async setRemoteDescription(d) {
+      if (this.onSetRemote) await this.onSetRemote(d);
+      this.remoteDescription = { ...d, toJSON: () => d };
+    }
+    async addIceCandidate(c) {
+      if (!this.remoteDescription) throw new DOMException('remote description is null', 'InvalidStateError');
+      this.addedIce.push(c);
+    }
     close() {}
   },
 });
@@ -202,4 +221,86 @@ test('drop qr: the device showing the code still checks a typed-code device by e
   assert.doesNotMatch(out.textContent, /VERIFIED/);
   out.button('cancel').emit('click');
   await nothingSent(receiver);
+});
+
+test('drop signaling: early ICE candidates are buffered until remote description is set', async () => {
+  byId('create-code').emit('click');
+  socket.emit('message', { data: JSON.stringify({
+    type: 'welcome', self: { id: 'me', name: 'red-fox', device: 'mac' }, peers: [{ id: 'other', name: 'blue-owl', device: 'iphone' }],
+  }) });
+  byId('file-input').files = [new File(['abc'], 'a.txt')];
+  byId('file-input').emit('change');
+  await until(() => socket.sent.some(m => JSON.parse(m).kind === 'offer'), 'offer signal');
+
+  // An ICE candidate arrives before the answer (and another while setRemoteDescription is still pending).
+  let releaseSrd;
+  peerConn.onSetRemote = () => new Promise(r => { releaseSrd = r; });
+  const c1 = { candidate: 'candidate:1 1 udp 1677729535 198.51.100.2 50000 typ srflx', sdpMid: '0', sdpMLineIndex: 0 };
+  const c2 = { candidate: 'candidate:2 1 udp 1677729535 198.51.100.2 50001 typ srflx', sdpMid: '0', sdpMLineIndex: 0 };
+  socket.emit('message', { data: JSON.stringify({ type: 'signal', from: 'other', kind: 'ice', data: c1 }) });
+  socket.emit('message', { data: JSON.stringify({ type: 'signal', from: 'other', kind: 'answer', data: { type: 'answer', sdp: 'v=0' } }) });
+  socket.emit('message', { data: JSON.stringify({ type: 'signal', from: 'other', kind: 'ice', data: c2 }) });
+  await until(() => typeof releaseSrd === 'function', 'setRemoteDescription started');
+  releaseSrd();
+  await until(() => peerConn.addedIce.length === 2, 'both buffered ICE candidates applied');
+  assert.deepEqual(peerConn.addedIce, [c1, c2]);
+
+  // Clean up active transfer for subsequent tests.
+  peerConn.iceConnectionState = 'failed';
+  peerConn.emit('iceconnectionstatechange');
+  assert.match(byId('status').textContent, /error:/);
+});
+
+test('drop signaling: offer is always sent before local ICE candidates gathered during setLocalDescription', async () => {
+  const OrigPC = globalThis.RTCPeerConnection;
+  globalThis.RTCPeerConnection = class extends OrigPC {
+    async setLocalDescription(d) {
+      await super.setLocalDescription(d);
+      const cand = { candidate: 'candidate:early 1 udp 1 198.51.100.1 1234 typ srflx', toJSON() { return { candidate: this.candidate }; } };
+      this.emit('icecandidate', { candidate: cand });
+    }
+  };
+  try {
+    byId('create-code').emit('click');
+    socket.emit('message', { data: JSON.stringify({
+      type: 'welcome', self: { id: 'me', name: 'red-fox', device: 'mac' }, peers: [{ id: 'other', name: 'blue-owl', device: 'iphone' }],
+    }) });
+    byId('file-input').files = [new File(['abc'], 'a.txt')];
+    byId('file-input').emit('change');
+    await until(() => socket.sent.filter(m => JSON.parse(m).type === 'signal').length >= 2, 'offer and ice signals');
+    const kinds = socket.sent.map(m => JSON.parse(m)).filter(m => m.type === 'signal').map(m => m.kind);
+    assert.deepEqual(kinds.slice(0, 2), ['offer', 'ice']);
+    peerConn.iceConnectionState = 'failed';
+    peerConn.emit('iceconnectionstatechange');
+  } finally {
+    globalThis.RTCPeerConnection = OrigPC;
+  }
+});
+
+test('drop signaling: a failed answer does not leave the UI stuck on connecting', async () => {
+  byId('create-code').emit('click');
+  socket.emit('message', { data: JSON.stringify({
+    type: 'welcome', self: { id: 'me', name: 'red-fox', device: 'mac' }, peers: [{ id: 'other', name: 'blue-owl', device: 'iphone' }],
+  }) });
+  byId('file-input').files = [new File(['abc'], 'a.txt')];
+  byId('file-input').emit('change');
+  await until(() => socket.sent.some(m => JSON.parse(m).kind === 'offer'), 'offer signal');
+  peerConn.onSetRemote = async () => { throw new Error('invalid SDP'); };
+  socket.emit('message', { data: JSON.stringify({ type: 'signal', from: 'other', kind: 'answer', data: { type: 'answer', sdp: 'bad' } }) });
+  await until(() => byId('status').textContent.startsWith('error:'), 'error status shown');
+});
+
+test('drop signaling: receiver queues ICE arriving right behind offer while keygen and SDP setup run', async () => {
+  byId('create-code').emit('click');
+  socket.emit('message', { data: JSON.stringify({
+    type: 'welcome', self: { id: 'me', name: 'red-fox', device: 'mac' }, peers: [{ id: 'other', name: 'blue-owl', device: 'iphone' }],
+  }) });
+  const c1 = { candidate: 'candidate:rx1 1 udp 1677729535 198.51.100.3 51000 typ srflx', sdpMid: '0', sdpMLineIndex: 0 };
+  socket.emit('message', { data: JSON.stringify({ type: 'signal', from: 'other', kind: 'offer', data: { type: 'offer', sdp: 'v=0' } }) });
+  socket.emit('message', { data: JSON.stringify({ type: 'signal', from: 'other', kind: 'ice', data: c1 }) });
+  await until(() => peerConn.addedIce.length === 1, 'receiver applied ICE candidate');
+  assert.deepEqual(peerConn.addedIce, [c1]);
+  assert.ok(socket.sent.some(m => JSON.parse(m).kind === 'answer'));
+  peerConn.iceConnectionState = 'failed';
+  peerConn.emit('iceconnectionstatechange');
 });

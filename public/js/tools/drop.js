@@ -292,6 +292,7 @@ function initPage() {
 
     renderSelf('CONNECTING');
     renderPeers();
+    const signalQueue = createSerialQueue();
     let socket;
     try {
       socket = new WebSocket(wsUrlFor(location, { mode, code, device }));
@@ -348,11 +349,18 @@ function initPage() {
       }
 
       if (msg.type === 'signal') {
-        try {
-          await handleSignal(msg);
-        } catch {
-          cleanupTransfer(false);
-        }
+        signalQueue(
+          () => {
+            if (mine !== connectSeq) return;
+            return handleSignal(msg);
+          },
+          () => {
+            if (mine !== connectSeq) return;
+            const wasSending = activeTransfer?.role === 'send';
+            cleanupTransfer(false);
+            if (wasSending) setStatus('error: could not negotiate direct connection', 'err');
+          },
+        );
       }
     });
 
@@ -493,6 +501,10 @@ function initPage() {
       sending: false,
       handshakeTimer: null,
       ackTimer: null,
+      sdpSent: false,
+      outboundIce: [],
+      remoteReady: false,
+      pendingIce: [],
     };
     activeTransfer = t;
 
@@ -504,16 +516,21 @@ function initPage() {
     }, HANDSHAKE_TIMEOUT_MS);
 
     pc.addEventListener('icecandidate', ev => {
-      if (ev.candidate && !t.cancelled) sendSignal(peerId, 'ice', ev.candidate.toJSON());
+      if (!ev.candidate || t.cancelled) return;
+      const cand = ev.candidate.toJSON();
+      if (t.sdpSent) sendSignal(peerId, 'ice', cand);
+      else t.outboundIce.push(cand);
     });
 
-    pc.addEventListener('connectionstatechange', () => {
+    const onSendConnChange = () => {
       if (t.cancelled) return;
-      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+      if (pc.connectionState === 'failed' || pc.iceConnectionState === 'failed') {
         cleanupTransfer(false);
-        setStatus('error: direct peer-to-peer connection failed (network firewall may block WebRTC)', 'err');
+        setStatus('error: direct peer-to-peer connection failed (network firewall or strict NAT blocked WebRTC)', 'err');
       }
-    });
+    };
+    pc.addEventListener('connectionstatechange', onSendConnChange);
+    pc.addEventListener('iceconnectionstatechange', onSendConnChange);
 
     let view = null;
     const enqueue = createSerialQueue();
@@ -682,10 +699,26 @@ function initPage() {
     try {
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
+      if (t.cancelled) return;
       sendSignal(peerId, 'offer', pc.localDescription.toJSON());
+      t.sdpSent = true;
+      for (const cand of t.outboundIce) {
+        if (!t.cancelled) sendSignal(peerId, 'ice', cand);
+      }
+      t.outboundIce = [];
     } catch (err) {
       cleanupTransfer(false);
       setStatus(`error: ${err.message}`, 'err');
+    }
+  }
+
+  async function flushPendingIce(t) {
+    t.remoteReady = true;
+    const queued = t.pendingIce;
+    t.pendingIce = [];
+    for (const cand of queued) {
+      if (t.cancelled) return;
+      try { await t.pc.addIceCandidate(cand); } catch { /* ignore stale candidate */ }
     }
   }
 
@@ -726,6 +759,10 @@ function initPage() {
       view: null,
       handshakeTimer: null,
       ackTimer: null,
+      sdpSent: false,
+      outboundIce: [],
+      remoteReady: false,
+      pendingIce: [],
     };
     activeTransfer = t;
 
@@ -737,16 +774,21 @@ function initPage() {
     }, HANDSHAKE_TIMEOUT_MS);
 
     pc.addEventListener('icecandidate', ev => {
-      if (ev.candidate && !t.cancelled) sendSignal(peerId, 'ice', ev.candidate.toJSON());
+      if (!ev.candidate || t.cancelled) return;
+      const cand = ev.candidate.toJSON();
+      if (t.sdpSent) sendSignal(peerId, 'ice', cand);
+      else t.outboundIce.push(cand);
     });
 
-    pc.addEventListener('connectionstatechange', () => {
+    const onRecvConnChange = () => {
       if (t.cancelled) return;
-      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+      if (pc.connectionState === 'failed' || pc.iceConnectionState === 'failed') {
         cleanupTransfer(false);
-        if (t.meta) setStatus('error: direct peer-to-peer connection failed', 'err');
+        if (t.meta || t.asked) setStatus('error: direct peer-to-peer connection failed', 'err');
       }
-    });
+    };
+    pc.addEventListener('connectionstatechange', onRecvConnChange);
+    pc.addEventListener('iceconnectionstatechange', onRecvConnChange);
 
     const enqueue = createSerialQueue();
 
@@ -972,9 +1014,17 @@ function initPage() {
 
     try {
       await pc.setRemoteDescription(offerData);
+      if (t.cancelled) return;
+      await flushPendingIce(t);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
+      if (t.cancelled) return;
       sendSignal(peerId, 'answer', pc.localDescription.toJSON());
+      t.sdpSent = true;
+      for (const cand of t.outboundIce) {
+        if (!t.cancelled) sendSignal(peerId, 'ice', cand);
+      }
+      t.outboundIce = [];
     } catch {
       cleanupTransfer(false);
     }
@@ -987,11 +1037,18 @@ function initPage() {
       return;
     }
     if (kind === 'answer' && activeTransfer?.role === 'send' && activeTransfer.peerId === from) {
-      await activeTransfer.pc.setRemoteDescription(data);
+      const t = activeTransfer;
+      await t.pc.setRemoteDescription(data);
+      if (activeTransfer === t && !t.cancelled) await flushPendingIce(t);
       return;
     }
     if (kind === 'ice' && activeTransfer?.peerId === from && data) {
-      try { await activeTransfer.pc.addIceCandidate(data); } catch { /* ignore stale candidate */ }
+      const t = activeTransfer;
+      if (!t.remoteReady) {
+        if (t.pendingIce.length < 64) t.pendingIce.push(data);
+        return;
+      }
+      try { await t.pc.addIceCandidate(data); } catch { /* ignore stale candidate */ }
       return;
     }
     if (kind === 'bye' && activeTransfer?.peerId === from) {
