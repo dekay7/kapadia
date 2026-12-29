@@ -1,4 +1,4 @@
-import { $, api, el, kv, related, sec, secret } from '../lib.js';
+import { $, api, el, kv, related, sec } from '../lib.js';
 
 // Added by the edge, and either repeated under network or of no interest.
 const SKIP = new Set(['cf-connecting-ip', 'cf-ray', 'cf-visitor', 'x-forwarded-proto', 'x-real-ip']);
@@ -54,24 +54,15 @@ function browserRows() {
   ];
 }
 
-const SENSITIVE_LABELS = new Set(['ip address', 'nearest server', 'timezone', 'utc offset']);
-
-function maskSensitive(rows) {
-  return rows.map(([label, value, cls]) => {
-    if (!SENSITIVE_LABELS.has(label) || !value || value === 'not reported') return [label, value, cls];
-    return [label, secret(value, label), cls];
-  });
-}
-
 async function start() {
   const status = $('status');
-  const browser = sec('your browser & device', kv(maskSensitive(browserRows())));
+  const browser = sec('your browser & device', kv(browserRows()));
   $('out').replaceChildren(browser, related(['scan', 'open ports and reputation of your ip address', 'self']));
   status.className = 'dim';
   status.textContent = 'checking your connection...';
   try {
     const { network, headers } = serverRows(await api('/api/leak'));
-    browser.before(sec('your connection', kv(maskSensitive(network))), sec('request headers sent by your browser', kv(headers)));
+    browser.before(sec('your connection', kv(network)), sec('request headers sent by your browser', kv(headers)));
     status.textContent = '';
   } catch (err) {
     status.className = 'err';

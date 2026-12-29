@@ -74,7 +74,7 @@ function topbar(url) {
 
 function terminalHero() {
   return `<div class="terminal" id="terminal">
-  <dl class="kv" id="visitor" data-revealed="false" hidden></dl>
+  <dl class="kv" id="visitor" hidden></dl>
   <div class="terminal-body">
     <output class="prompt-log" id="prompt-log"></output>
     <form class="prompt" id="prompt" data-focus>
