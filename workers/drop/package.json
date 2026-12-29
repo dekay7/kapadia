@@ -1,0 +1,13 @@
+{
+  "name": "kapadia-drop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "cf deploy --dry-run",
+    "deploy": "cf deploy"
+  },
+  "devDependencies": {
+    "cf": "^1.4.0",
+    "wrangler": "^4.177.0"
+  }
+}

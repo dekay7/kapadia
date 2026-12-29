@@ -1,4 +1,5 @@
 .wrangler/
+.cloudflare/
 node_modules/
 package-lock.json
 # built by npm run render

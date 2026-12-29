@@ -24,6 +24,7 @@ src/pages/          other pages (api, about, privacy, 404)
 content/man/        manual pages in markdown
 public/             what is served: css, js, fonts, headers, redirects
 public/js/tools/    tool code
+workers/drop/       config for the file drop signaling Worker (cf)
 functions/          Pages Functions: /api/*, /mcp, lib/api-registry.js, middleware
 scripts/            render.js builds pages, commands.js, llms.txt, openapi.json, mcp.json
 http-handler.js     Worker for plain HTTP curl requests
@@ -58,9 +59,17 @@ The home list, prompt completion, manual index, `/api/` table, `/mcp` tools, `/o
 
 The site is a Cloudflare Pages project. Pushing to `master` deploys it. The Pages build command must be `npm run build` with output directory `public`, because the HTML is generated. Rate limiting runs in edge memory and Cache API; the `RATE_LIMIT` KV namespace in `wrangler.toml` holds the 6-hour security scan threat-intel cache and daily provider budgets.
 
-The plain HTTP Worker and WebRTC signaling Worker are deployed separately:
+The file drop signaling Worker uses the Cloudflare CLI (`cf`), configured in `workers/drop/cloudflare.config.ts`. Pushing does not deploy it:
+
+```bash
+npx cf auth login        # once per machine
+npm run deploy:drop
+```
+
+The plain HTTP Worker is built by Workers Builds on push. To deploy it by hand:
 
 ```bash
 npx wrangler deploy --config wrangler-http.toml
-npx wrangler deploy --config wrangler-drop.toml
 ```
+
+The site and the HTTP Worker still use Wrangler. `cf migrate` does not support Pages projects yet, and the HTTP Worker's build command is set in the Cloudflare dashboard, so its config file has to stay until that changes.

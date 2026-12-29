@@ -432,5 +432,7 @@ test('signaling: floods end the connection, oversized messages included', async 
 });
 
 test('drop config: the signaling worker has no KV to exhaust', () => {
-  assert.doesNotMatch(readFileSync(new URL('../wrangler-drop.toml', import.meta.url), 'utf8'), /kv_namespaces/);
+  const config = readFileSync(new URL('../workers/drop/cloudflare.config.ts', import.meta.url), 'utf8');
+  assert.match(config, /bindings\.durableObject/);
+  assert.doesNotMatch(config, /bindings\.kv/);
 });
