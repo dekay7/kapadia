@@ -37,10 +37,15 @@ export function complete(line) {
 }
 
 /** Turn a line into { go: url }, { print: lines } or { clear: true }. */
+const ALIASES = { exif: 'meta' };
+
 export function parse(line) {
   const [, word = '', arg = ''] = line.trim().match(/^(\S+)\s*([\s\S]*)$/) ?? [];
   // Paths still work: cd ~/tools/dns, /tools/dns/, tools/dns
-  const clean = s => s.toLowerCase().replace(/^~?\/+/, '').replace(/^tools\//, '').replace(/\/+$/, '');
+  const clean = s => {
+    const c = s.toLowerCase().replace(/^~?\/+/, '').replace(/^tools\//, '').replace(/\/+$/, '');
+    return Object.hasOwn(ALIASES, c) ? ALIASES[c] : c;
+  };
   const name = clean(word);
 
   if (!word) return {};
@@ -54,8 +59,10 @@ export function parse(line) {
     if (['', '~', '..', 'tools'].includes(to)) return { go: '/' };
     if (tools.includes(to) || dirs.includes(to)) return { go: `/${to}/` };
     if (to === 'docs') return { go: '/man/' };
-    const sub = to.replace(/^(?:man|docs)\//, '');
-    if (sub !== to && manuals.includes(sub)) return { go: `/man/${sub}/` };
+    const sub = clean(to.replace(/^(?:man|docs)\//, ''));
+    if (to.startsWith('man/') || to.startsWith('docs/')) {
+      if (manuals.includes(sub)) return { go: `/man/${sub}/` };
+    }
     return { print: [`cd: no such directory: ${arg}`] };
   }
   if (name === 'man' || name === 'docs') {
