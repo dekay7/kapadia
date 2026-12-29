@@ -1,5 +1,6 @@
 // Homepage terminal hero + site-wide copy buttons and tool shortcuts. Links still work without it.
 import { tools, pages, manuals } from './commands.js';
+import { setRevealed } from './lib.js';
 
 const dirs = [...pages, 'docs'];
 const builtins = ['docs', 'man', 'ls', 'cd', ...pages, 'help', 'clear'];
@@ -114,6 +115,13 @@ function wireSite(form) {
       e.preventDefault();
       e.target.form.requestSubmit();
     }
+  });
+
+  // Unified reveal/hide toggle for all [data-reveal] controls (homepage, speed, leak, webcam QR).
+  document.addEventListener('click', e => {
+    const btn = e.target.closest('button[data-reveal]');
+    if (!btn) return;
+    setRevealed(btn, btn.getAttribute('aria-pressed') !== 'true');
   });
 
   // One-click copy for any [data-copy] button (curl commands, manual code blocks, share links).

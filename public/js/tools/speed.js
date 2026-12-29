@@ -1,4 +1,4 @@
-import { $, api, el, kv, tag } from '../lib.js';
+import { $, api, el, kv, secret, tag } from '../lib.js';
 
 const HOST = 'https://speed.cloudflare.com';
 const PINGS = 20;
@@ -323,6 +323,7 @@ function start() {
   const button = $('run');
   const status = $('status');
   let info = {};
+  let ipRevealed = false;
   let result = {};
   let run = null;
   let drawn = 0;
@@ -359,7 +360,7 @@ function start() {
       return el('span', '', el('span', `${bold ? 'big ' : ''}${cls}`.trim(), text), ' ', tag(rateTag(kind, value), cls));
     };
     $('out').replaceChildren(kv([
-      ['ip', info.ipv4 || info.ipv6],
+      ['ip', secret(info.ipv4 || info.ipv6, 'ip address', { revealed: ipRevealed, onToggle: shown => { ipRevealed = shown; } })],
       active && meter('ping', unit(r.ping, 0, 'ms'), r.pingProgress ?? 0, 'p-ping', rateClass('ping', r.ping), rateTag('ping', r.ping)),
       active && meter('download', speedText(r.download), r.downProgress ?? 0, 'p-down', rateClass('download', r.download), rateTag('download', r.download)),
       active && meter('upload', speedText(r.upload), r.upProgress ?? 0, 'p-up', rateClass('upload', r.upload), rateTag('upload', r.upload)),

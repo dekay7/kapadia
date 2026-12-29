@@ -2,7 +2,7 @@
 // kapadia.org only relays the handshake. One page, three uses, chosen by the link's fragment:
 // no fragment sets up a pair of links, #camera is the phone, #view is the OBS browser source.
 
-import { $, el, onArg, tag } from '../lib.js';
+import { $, el, onArg, setRevealed, tag } from '../lib.js';
 import { createSerialQueue, detectDevice, generatePairSecret, ICE_SERVERS } from './drop/proto.js';
 import { qrSvg } from './drop/qr.js';
 import { deriveStream, parseStreamFragment, retryDelay, signSdp, streamLink, streamWsUrl, verifySdp } from './webcam/proto.js';
@@ -91,17 +91,12 @@ const addIce = (pc, data) => pc.addIceCandidate(data).catch(() => {});
 
 function showSetup() {
   const toggle = $('qr-toggle');
-  const setShown = shown => {
-    toggle.setAttribute('aria-pressed', String(shown));
-    toggle.setAttribute('aria-label', shown ? 'hide qr code' : 'show qr code');
-  };
   const fresh = () => {
     const secret = generatePairSecret();
     $('obs-link').dataset.copy = streamLink(location.origin, 'view', secret);
     $('qr').replaceChildren(qrSvg(streamLink(location.origin, 'camera', secret), 'qr code that opens the camera page on your phone'));
-    setShown(false);
+    setRevealed(toggle, false);
   };
-  toggle.addEventListener('click', () => setShown(toggle.getAttribute('aria-pressed') !== 'true'));
   $('new-link').addEventListener('click', fresh);
   fresh();
   $('setup').hidden = false;

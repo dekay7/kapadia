@@ -1,3 +1,4 @@
+import { visitorRows } from '../functions/_middleware.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -121,4 +122,23 @@ test('every page has social preview metadata and assets exist', () => {
     if (!html.includes('rel="apple-touch-icon"')) missing.push('apple-touch-icon');
     return missing;
   });
+});
+
+test('homepage visitor block starts hidden with a reveal button next to the IP', () => {
+  const home = readFileSync(join(root, 'index.html'), 'utf8');
+  assert.match(home, /<dl class="kv" id="visitor" data-revealed="false" hidden><\/dl>/);
+
+  const req = new Request('https://kapadia.org/', {
+    headers: { 'CF-Connecting-IP': '198.51.100.42' },
+  });
+  req.cf = { city: 'Chicago', region: 'IL', country: 'US', timezone: 'America/Chicago', asOrganization: 'Example <ISP>' };
+  const html = visitorRows(req);
+  assert.equal((html.match(/class="reveal-btn"/g) ?? []).length, 1);
+  assert.match(html, /data-reveal-target="visitor"/);
+  assert.match(html, /aria-pressed="false"/);
+  assert.match(html, /<span class="secret-val">198\.51\.100\.42<\/span>/);
+  assert.match(html, /Example &lt;ISP&gt;/);
+
+  const webcam = readFileSync(join(root, 'webcam', 'index.html'), 'utf8');
+  assert.match(webcam, /id="qr-toggle"[^>]*data-reveal[^>]*data-revealed="false"[^>]*data-reveal-label="qr code"/);
 });

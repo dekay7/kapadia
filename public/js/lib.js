@@ -10,6 +10,65 @@ export function el(tag, cls, ...kids) {
   return node;
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const EYE_SHOW = [
+  ['path', { d: 'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z' }],
+  ['circle', { cx: '12', cy: '12', r: '3' }],
+];
+const EYE_HIDE = [
+  ['path', { d: 'M9.88 9.88a3 3 0 1 0 4.24 4.24' }],
+  ['path', { d: 'M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68' }],
+  ['path', { d: 'M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61' }],
+  ['line', { x1: '2', y1: '2', x2: '22', y2: '22' }],
+];
+
+function svgIcon(cls, shapes) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', cls);
+  for (const [name, attrs] of shapes) {
+    const node = document.createElementNS(SVG_NS, name);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    svg.append(node);
+  }
+  return svg;
+}
+
+/** Set the revealed state of any [data-reveal] button and its controlled target. */
+export function setRevealed(btn, shown) {
+  const target = btn.dataset.revealTarget
+    ? document.getElementById(btn.dataset.revealTarget)
+    : btn.closest('[data-revealed]') || btn;
+  if (!target) return;
+  const next = Boolean(shown);
+  target.dataset.revealed = String(next);
+  btn.setAttribute('aria-pressed', String(next));
+  const label = btn.dataset.revealLabel || 'value';
+  btn.setAttribute('aria-label', next ? `hide ${label}` : `show ${label}`);
+  target.dispatchEvent(new CustomEvent('kapadia:reveal', { detail: { revealed: next } }));
+}
+
+/** Sensitive value hidden by default with an inline eye-icon toggle button. */
+export function secret(value, label, { revealed = false, onToggle } = {}) {
+  if (value === null || value === undefined || value === '') return null;
+  const wrap = el('span', 'reveal');
+  wrap.dataset.revealed = String(Boolean(revealed));
+  const mask = el('span', 'secret-mask reveal-mask', '••••••••');
+  mask.setAttribute('aria-hidden', 'true');
+  const val = el('span', 'secret-val', value);
+  const btn = el('button', 'reveal-btn');
+  btn.type = 'button';
+  btn.dataset.reveal = '';
+  btn.dataset.revealLabel = label;
+  btn.setAttribute('aria-pressed', String(Boolean(revealed)));
+  btn.setAttribute('aria-label', revealed ? `hide ${label}` : `show ${label}`);
+  btn.append(svgIcon('icon-show', EYE_SHOW), svgIcon('icon-hide', EYE_HIDE));
+  if (onToggle) wrap.addEventListener('kapadia:reveal', e => onToggle(e.detail.revealed));
+  wrap.append(mask, val, btn);
+  return wrap;
+}
+
 /** Inverted ANSI-style badge: tag('PASS', 'ok'). */
 export const tag = (text, cls = '') => el('span', `tag ${cls}`.trim(), text);
 
