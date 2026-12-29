@@ -153,7 +153,28 @@ export async function deriveSession(myPrivateKey, myPubRaw, peerPubRaw, role, dt
     sendKey: role === 'send' ? sendToRecvKey : recvToSendKey,
     recvKey: role === 'send' ? recvToSendKey : sendToRecvKey,
     sas,
+    transcriptHash,
   };
+}
+
+/** HMAC key and message for one side of the QR proof. The role stops a proof being echoed back. */
+async function pairProofParts(secret, role, transcriptHash) {
+  if (!(secret instanceof Uint8Array) || secret.length !== 16) throw new Error('invalid pairing secret');
+  if (role !== 'send' && role !== 'recv') throw new Error('role must be send or recv');
+  const key = await crypto.subtle.importKey('raw', secret, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+  return [key, concatBytes(new TextEncoder().encode(`kapadia-drop-qr-v1|${role}|`), transcriptHash)];
+}
+
+/** Prove knowledge of the QR secret, bound to this session's keys and DTLS fingerprints. */
+export async function makePairProof(secret, role, transcriptHash) {
+  const [key, message] = await pairProofParts(secret, role, transcriptHash);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, message));
+}
+
+/** Check the other side's proof. `role` is the role of the device that made it. */
+export async function verifyPairProof(secret, role, transcriptHash, proof) {
+  const [key, message] = await pairProofParts(secret, role, transcriptHash);
+  return crypto.subtle.verify('HMAC', key, proof, message);
 }
 
 function makeIv(prefix, seq) {

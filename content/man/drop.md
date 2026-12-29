@@ -8,7 +8,7 @@ Transfers files directly between two devices in your browser with end-to-end enc
 ## Two ways to connect
 
 - **Nearby (same Wi-Fi):** Open `kapadia.org/drop` on two devices on the same network. They discover each other automatically under random two-word names (such as `amber-fox`). Select the other device and drop a file.
-- **Pair with code:** Use this when the devices are on different networks (for example, a phone on cellular and a laptop on Wi-Fi). Press **create code** on one device and enter the 6-digit code on the other. At most two devices can join a pairing code.
+- **QR or code:** Works on any network, for example with a phone on cellular and a laptop on Wi-Fi. Choose **qr or code** on one device, then scan the QR code with the other device's camera app and open the link. Without a camera, enter the 6-digit code instead. At most two devices can join.
 
 You can also jump straight to a pairing code from the prompt with `drop 482917`.
 
@@ -16,9 +16,18 @@ You can also jump straight to a pairing code from the prompt with `drop 482917`.
 
 1. **Direct peer-to-peer:** Files stream directly between browsers over a WebRTC DataChannel (DTLS-encrypted), never through kapadia.org.
 2. **End-to-end encryption:** Both browsers run a commit-before-reveal ephemeral ECDH P-256 key exchange and derive separate directional AES-256-GCM keys for sending and receiving, with unique nonces and authenticated chunk sequence numbers.
-3. **Verification code:** Both screens show the same 8-character (40-bit) verification code derived from the session keys and WebRTC DTLS fingerprints. The sender must confirm the codes match before anything is sent, including the file name. If your other device shows a different code, or none, cancel: a stranger may have connected.
-4. **Consent on both sides:** No file bytes are sent until the sender confirms the code and the receiving device clicks **accept**.
+3. **Verification code:** Both screens show the same 8-character (40-bit) verification code derived from the session keys and WebRTC DTLS fingerprints. The sender must confirm the codes match before anything is sent, including the file name. If your other device shows a different code, or none, cancel: a stranger may have connected. After scanning a QR code there is nothing to compare (see below).
+4. **Consent on both sides:** No file bytes are sent until the sender confirms and the receiving device clicks **accept**.
 5. **Integrity check:** The receiving browser verifies the file's SHA-256 hash before saving it, sends an encrypted confirmation back to the sender, and strips path traversal or control characters from incoming filenames.
+
+### What the QR code adds
+
+- The QR code holds the 6-digit code plus a random 128-bit secret. The secret goes from one screen to the other camera. It sits in the part of the link after `#`, which browsers do not send to a server, and is removed from the address bar once read.
+- Both devices prove they know the secret, tied to that connection's encryption keys. This replaces comparing codes by eye. If the device you scanned cannot prove it, nothing is sent.
+- The sender still presses **send** and the receiver still presses **accept**.
+- Anyone who can see or photograph the QR code can use it, so show it only to your own device. It is hidden while a device is connected, and **new code** replaces it.
+- Only scan a code that is on your own device. A link someone sends you would pair you with them.
+- This site never asks for camera access. Your phone's camera app does the scanning.
 
 ## Limits
 

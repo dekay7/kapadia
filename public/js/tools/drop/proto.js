@@ -16,6 +16,7 @@ export const FRAME = {
   DONE: 5,
   CANCEL: 6,
   ACK: 7,
+  PROOF: 8,
 };
 
 /** Serialize async tasks in strict FIFO order so out-of-order WebCrypto completions cannot race. */
@@ -52,6 +53,25 @@ export function formatPairingCode(code) {
 export function parsePairingCode(raw) {
   const digits = String(raw ?? '').replace(/[\s-]+/g, '');
   return /^\d{6}$/.test(digits) ? digits : null;
+}
+
+/** 128-bit secret that only travels inside the QR code, from one screen to the other camera. */
+export function generatePairSecret() {
+  return crypto.getRandomValues(new Uint8Array(16));
+}
+
+/** The link a QR code holds. The code and secret sit in the fragment, which browsers never send to a server. */
+export function pairLink(origin, code, secret) {
+  const text = btoa(String.fromCharCode(...secret)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `${origin}/drop/#${code}.${text}`;
+}
+
+/** Read "482917.<secret>" from a scanned link. Returns { code, secret } or null. */
+export function parsePairFragment(raw) {
+  const m = /^(\d{6})\.([A-Za-z0-9_-]{22})$/.exec(String(raw ?? ''));
+  if (!m) return null;
+  const bin = atob(m[2].replace(/-/g, '+').replace(/_/g, '/'));
+  return { code: m[1], secret: Uint8Array.from(bin, c => c.charCodeAt(0)) };
 }
 
 /**

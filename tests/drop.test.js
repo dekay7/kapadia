@@ -39,6 +39,9 @@ import {
   formatRate,
   FRAME,
   generatePairingCode,
+  generatePairSecret,
+  pairLink,
+  parsePairFragment,
   parsePairingCode,
   sanitizeFilename,
   wsUrlFor,
@@ -160,6 +163,19 @@ test('drop proto: pairing codes generate, format, and parse cleanly', () => {
   assert.equal(parsePairingCode('12345'), null);
   assert.equal(parsePairingCode('1234567'), null);
   assert.equal(parsePairingCode('abcdef'), null);
+});
+
+test('drop proto: qr links round-trip, keep the secret in the fragment and reject anything malformed', () => {
+  const secret = generatePairSecret();
+  assert.equal(secret.length, 16);
+  for (const bytes of [secret, new Uint8Array(16), new Uint8Array(16).fill(255)]) {
+    const url = new URL(pairLink('https://kapadia.org', '048291', bytes));
+    assert.equal(url.origin + url.pathname + url.search, 'https://kapadia.org/drop/');
+    assert.deepEqual(parsePairFragment(url.hash.slice(1)), { code: '048291', secret: bytes });
+  }
+  for (const raw of ['', null, '482917', '482917.', '482917.short', `48291.${'A'.repeat(22)}`, `482917.${'A'.repeat(23)}`, `482917.${'!'.repeat(22)}`]) {
+    assert.equal(parsePairFragment(raw), null, String(raw));
+  }
 });
 
 test('drop proto: sanitizeFilename blocks traversal, bidi overrides, and unsafe chars', () => {

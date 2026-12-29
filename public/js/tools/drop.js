@@ -12,10 +12,13 @@ import {
   encryptFrame,
   extractDtlsFingerprint,
   generateKeyPair,
+  makePairProof,
   randomPrefix,
   sha256Hex,
   verifyCommitment,
+  verifyPairProof,
 } from './drop/crypto.js';
+import qrcode from '../vendor/qrcode.min.js';
 import {
   ACK_TIMEOUT_MS,
   barParts,
@@ -28,10 +31,13 @@ import {
   formatRate,
   FRAME,
   generatePairingCode,
+  generatePairSecret,
   HANDSHAKE_TIMEOUT_MS,
   HIGH_WATER_MARK,
   ICE_SERVERS,
   MAX_FILE_SIZE,
+  pairLink,
+  parsePairFragment,
   parsePairingCode,
   sanitizeFilename,
   wsUrlFor,
@@ -79,6 +85,53 @@ function dtlsFingerprintsOf(pc) {
   ].filter(Boolean);
 }
 
+const SVG = 'http://www.w3.org/2000/svg';
+
+/** Draw text as a QR code: always black on white, with the 4-module margin scanners need. */
+function qrSvg(text, label) {
+  const qr = qrcode(0, 'M');
+  qr.addData(text);
+  qr.make();
+  const n = qr.getModuleCount();
+  let d = '';
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) if (qr.isDark(y, x)) d += `M${x + 4} ${y + 4}h1v1h-1z`;
+  }
+  const make = (name, attrs) => {
+    const node = document.createElementNS(SVG, name);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    return node;
+  };
+  const size = n + 8;
+  const svg = make('svg', { viewBox: `0 0 ${size} ${size}`, role: 'img', 'aria-label': label, 'shape-rendering': 'crispEdges' });
+  svg.append(make('rect', { width: size, height: size, fill: '#fff' }), make('path', { d, fill: '#000' }));
+  return svg;
+}
+
+/**
+ * Whether this transfer must be proven with the QR secret. A device that scanned a code never
+ * settles for less. The one showing it also accepts a typed code, checked by eye as before.
+ */
+function needsProof(pair, peerHasSecret) {
+  if (!pair) return false;
+  if (peerHasSecret === true) return true;
+  if (pair.scanned) throw new Error('the other device did not prove it showed the qr code. scan it again');
+  return false;
+}
+
+async function checkProof(t, frame) {
+  const peerRole = t.role === 'send' ? 'recv' : 'send';
+  if (frame.kind !== FRAME.PROOF || !(await verifyPairProof(t.pair.secret, peerRole, t.transcriptHash, frame.payload))) {
+    throw new Error('the qr code check failed (possible tampering)');
+  }
+  t.verified = true;
+}
+
+async function proofFrame(t) {
+  const proof = await makePairProof(t.pair.secret, t.role, t.transcriptHash);
+  return encryptFrame(t.sendKey, t.prefix, t.sendSeq++, FRAME.PROOF, proof);
+}
+
 function initPage() {
   const selfInfo = $('self-info');
   const lanPanel = $('lan-panel');
@@ -88,6 +141,7 @@ function initPage() {
   const createCodeBtn = $('create-code');
   const myCodeBox = $('my-code-box');
   const myCodeBtn = $('my-code');
+  const qrBox = $('qr');
   const joinForm = $('join-form');
   const codeInput = $('code-input');
   const codePeerEl = $('code-peer');
@@ -99,6 +153,7 @@ function initPage() {
   const device = detectDevice(navigator.userAgent);
   let mode = 'lan';
   let activeCode = null;
+  let pair = null; // { secret, scanned } when a QR code is shown or was scanned
   let ws = null;
   let pingTimer = null;
   let selfPeer = null;
@@ -143,7 +198,7 @@ function initPage() {
     if (state === 'OFFLINE') {
       const btn = el('button', 'inline-btn', 'reconnect');
       btn.type = 'button';
-      btn.addEventListener('click', () => connect(mode, activeCode));
+      btn.addEventListener('click', () => connect(mode, activeCode, pair));
       selfInfo.append(' ', btn);
     }
   }
@@ -157,7 +212,7 @@ function initPage() {
 
       if (!list.length) {
         lanHint.hidden = false;
-        lanHint.textContent = 'open kapadia.org/drop on another device on the same network, or switch to pair with code.';
+        lanHint.textContent = 'open kapadia.org/drop on another device on the same network, or switch to qr or code.';
         return;
       }
       lanHint.hidden = false;
@@ -179,6 +234,8 @@ function initPage() {
     } else {
       codePeerEl.replaceChildren();
       const list = [...peers.values()];
+      // The code holds a secret, so it is on screen only while it is needed.
+      myCodeBox.hidden = !activeCode || !pair || pair.scanned || list.length > 0;
       if (list.length) {
         selectedPeerId = list[0].id;
         codePeerEl.append(el('p', '', tag('PAIRED', 'ok'), ' ', `${list[0].name} (${list[0].device})`));
@@ -243,10 +300,11 @@ function initPage() {
     selfPeer = null;
   }
 
-  function connect(nextMode, code = null) {
+  function connect(nextMode, code = null, nextPair = null) {
     disconnect();
     mode = nextMode;
     activeCode = code;
+    pair = nextPair;
     const mine = ++connectSeq;
 
     if (mode === 'code' && !code) {
@@ -256,6 +314,7 @@ function initPage() {
     }
 
     renderSelf('CONNECTING');
+    renderPeers();
     let socket;
     try {
       socket = new WebSocket(wsUrlFor(location, { mode, code, device }));
@@ -306,7 +365,7 @@ function initPage() {
         setStatus(`error: ${msg.error || 'signaling error'}`, 'err');
         if (msg.code === 'room_full') {
           activeCode = null;
-          myCodeBox.hidden = true;
+          renderPeers();
         }
         return;
       }
@@ -336,7 +395,14 @@ function initPage() {
     return p ? `${p.name} (${p.device})` : id;
   }
 
-  function makeProgressView(title, peerName, fileName, fileSize, sas, onCancel) {
+  /** How the other device was checked: by the scanned QR code, or by comparing codes. */
+  function checkRow(t, hint = '') {
+    return t.verified
+      ? ['identity', el('span', '', tag('VERIFIED', 'ok'), ' by qr code')]
+      : ['verify code', `${t.sas}${hint}`, 'big'];
+  }
+
+  function makeProgressView(title, peerName, fileName, fileSize, t, onCancel) {
     const barEl = el('span', 'bar');
     const detailEl = el('p', 'dim', 'waiting for connection...');
     const cancelBtn = el('button', '', 'cancel');
@@ -349,7 +415,7 @@ function initPage() {
         ['device', peerName],
         ['file', fileName],
         ['size', formatBytes(fileSize)],
-        ['verify code', sas ? `${sas}  (confirm this matches the other device)` : 'negotiating...', sas ? 'big' : 'dim'],
+        checkRow(t, '  (confirm this matches the other device)'),
       ]),
       barEl,
       detailEl,
@@ -379,9 +445,9 @@ function initPage() {
     };
   }
 
-  /** The sender's half of the check: compare codes, then send or cancel. */
+  /** The sender's half of the check: compare codes unless the QR code already proved it, then send or cancel. */
   function askSender(t, onConfirm) {
-    const sendBtn = el('button', '', 'codes match, send');
+    const sendBtn = el('button', '', t.verified ? 'send' : 'codes match, send');
     sendBtn.type = 'button';
     sendBtn.addEventListener('click', onConfirm, { once: true });
     const cancelBtn = el('button', '', 'cancel');
@@ -391,16 +457,20 @@ function initPage() {
       setStatus('transfer cancelled, nothing was sent', 'dim');
       show();
     });
-    setStatus('check the code before sending', 'warn');
+    setStatus(t.verified ? 'ready to send' : 'check the code before sending', t.verified ? 'dim' : 'warn');
     show(sec(
       'confirm the device',
       kv([
         ['device', peerLabel(t.peerId)],
         ['file', sanitizeFilename(t.file.name)],
         ['size', formatBytes(t.file.size)],
-        ['verify code', t.sas, 'big'],
+        checkRow(t),
       ]),
-      el('p', 'warn', 'send only if your other device shows this same code. if it shows a different code or none, cancel: a stranger may have connected.'),
+      t.verified
+        ? el('p', 'dim', t.pair.scanned
+          ? 'this is the device whose qr code you opened. cancel if you did not scan it yourself.'
+          : 'this device scanned your qr code. cancel if it is not yours.')
+        : el('p', 'warn', 'send only if your other device shows this same code. if it shows a different code or none, cancel: a stranger may have connected.'),
       el('div', 'row', sendBtn, cancelBtn),
     ));
   }
@@ -427,6 +497,9 @@ function initPage() {
     const t = {
       role: 'send',
       peerId,
+      pair,
+      verified: false, // set only by a valid QR proof
+      asked: false,
       pc,
       dc,
       kp,
@@ -447,7 +520,7 @@ function initPage() {
     activeTransfer = t;
 
     t.handshakeTimer = setTimeout(() => {
-      if (activeTransfer === t && !t.sendKey) {
+      if (activeTransfer === t && !t.asked) {
         cleanupTransfer(true, 'handshake timeout');
         setStatus('error: connection timed out before handshake completed', 'err');
       }
@@ -477,7 +550,7 @@ function initPage() {
         size: file.size,
         mime: file.type || 'application/octet-stream',
       };
-      view = makeProgressView('sending file', peerLabel(peerId), meta.name, meta.size, t.sas, () => {
+      view = makeProgressView('sending file', peerLabel(peerId), meta.name, meta.size, t, () => {
         cleanupTransfer(true, 'sender cancelled');
         setStatus('transfer cancelled', 'dim');
         show();
@@ -494,13 +567,27 @@ function initPage() {
       }
     }
 
+    // Nothing about the file, not even its name, leaves until the sender confirms.
+    // The other end could be a stranger who guessed the pairing code or shares this network.
+    function ask() {
+      t.asked = true;
+      clearTimers(t);
+      t.handshakeTimer = setTimeout(() => {
+        if (activeTransfer !== t || t.confirmed) return;
+        cleanupTransfer(true, 'not confirmed');
+        setStatus('nothing was sent: the transfer was not confirmed in time', 'warn');
+        show();
+      }, CONFIRM_TIMEOUT_MS);
+      askSender(t, sendMeta);
+    }
+
     // Commit-before-reveal step 1: send SHA-256(pubA) before seeing pubB.
     dc.addEventListener('open', async () => {
       if (t.cancelled) return;
       try {
         const hash = await commitPublicKey(kp.pubRaw);
         if (!t.cancelled && dc.readyState === 'open') {
-          dc.send(JSON.stringify({ type: 'ecdh-commit', hash }));
+          dc.send(JSON.stringify({ type: 'ecdh-commit', hash, qr: Boolean(t.pair) }));
         }
       } catch (err) {
         cleanupTransfer(true, 'error');
@@ -516,6 +603,7 @@ function initPage() {
           if (typeof ev.data !== 'string') throw new Error('expected key exchange');
           const msg = JSON.parse(ev.data);
           if (msg.type !== 'ecdh-pub' || typeof msg.pub !== 'string') throw new Error('invalid key exchange');
+          const proving = needsProof(t.pair, msg.qr);
           const peerPub = base64ToBytes(msg.pub);
           dc.send(JSON.stringify({ type: 'ecdh-reveal', pub: bytesToBase64(kp.pubRaw) }));
 
@@ -523,17 +611,9 @@ function initPage() {
           t.sendKey = session.sendKey;
           t.recvKey = session.recvKey;
           t.sas = session.sas;
-          clearTimers(t);
-
-          // Nothing about the file, not even its name, leaves until the sender confirms the code.
-          // The other end could be a stranger who guessed the pairing code or shares this network.
-          t.handshakeTimer = setTimeout(() => {
-            if (activeTransfer !== t || t.confirmed) return;
-            cleanupTransfer(true, 'not confirmed');
-            setStatus('nothing was sent: the code was not confirmed in time', 'warn');
-            show();
-          }, CONFIRM_TIMEOUT_MS);
-          askSender(t, sendMeta);
+          t.transcriptHash = session.transcriptHash;
+          if (proving) dc.send(await proofFrame(t));
+          else ask();
           return;
         }
 
@@ -550,6 +630,11 @@ function initPage() {
           cleanupTransfer(false);
           setStatus('transfer cancelled by the other device', 'warn');
           show();
+          return;
+        }
+        if (!t.asked) {
+          await checkProof(t, frame);
+          if (!t.cancelled) ask();
           return;
         }
         if (frame.kind === FRAME.ACK) {
@@ -642,6 +727,9 @@ function initPage() {
     const t = {
       role: 'recv',
       peerId,
+      pair,
+      verified: false, // set only by a valid QR proof
+      asked: false,
       pc,
       dc: null,
       kp,
@@ -706,6 +794,29 @@ function initPage() {
         return btn;
       };
 
+      const announce = () => {
+        t.asked = true;
+        clearTimers(t);
+        t.handshakeTimer = setTimeout(() => {
+          if (activeTransfer !== t || t.meta) return;
+          cleanupTransfer(true, 'not confirmed');
+          setStatus('the other device did not confirm in time', 'warn');
+          show();
+        }, CONFIRM_TIMEOUT_MS);
+        setStatus(`${peerLabel(peerId)} wants to send a file`, 'warn');
+        show(sec(
+          'incoming connection',
+          kv([
+            ['from', peerLabel(peerId)],
+            checkRow(t),
+          ]),
+          el('p', 'dim', t.verified
+            ? 'confirm on the sending device to continue.'
+            : 'check that the sending device shows this same code, then confirm there.'),
+          el('div', 'row', makeDeclineBtn()),
+        ));
+      };
+
       dc.addEventListener('message', msgEv => {
         enqueue(async () => {
           if (t.cancelled) return;
@@ -716,8 +827,9 @@ function initPage() {
             const msg = JSON.parse(msgEv.data);
             if (!t.peerCommit) {
               if (msg.type !== 'ecdh-commit' || typeof msg.hash !== 'string') throw new Error('expected key commitment');
+              t.proving = needsProof(t.pair, msg.qr);
               t.peerCommit = msg.hash;
-              dc.send(JSON.stringify({ type: 'ecdh-pub', pub: bytesToBase64(kp.pubRaw) }));
+              dc.send(JSON.stringify({ type: 'ecdh-pub', pub: bytesToBase64(kp.pubRaw), qr: Boolean(t.pair) }));
               return;
             }
             if (msg.type !== 'ecdh-reveal' || typeof msg.pub !== 'string') throw new Error('expected key reveal');
@@ -729,23 +841,9 @@ function initPage() {
             t.sendKey = session.sendKey;
             t.recvKey = session.recvKey;
             t.sas = session.sas;
-            clearTimers(t);
-            t.handshakeTimer = setTimeout(() => {
-              if (activeTransfer !== t || t.meta) return;
-              cleanupTransfer(true, 'not confirmed');
-              setStatus('the other device did not confirm in time', 'warn');
-              show();
-            }, CONFIRM_TIMEOUT_MS);
-            setStatus(`${peerLabel(peerId)} wants to send a file`, 'warn');
-            show(sec(
-              'incoming connection',
-              kv([
-                ['from', peerLabel(peerId)],
-                ['verify code', t.sas, 'big'],
-              ]),
-              el('p', 'dim', 'check that the sending device shows this same code, then confirm there.'),
-              el('div', 'row', makeDeclineBtn()),
-            ));
+            t.transcriptHash = session.transcriptHash;
+            if (t.proving) dc.send(await proofFrame(t));
+            else announce();
             return;
           }
 
@@ -756,6 +854,12 @@ function initPage() {
             cleanupTransfer(false);
             setStatus('sender cancelled the transfer', 'warn');
             show();
+            return;
+          }
+
+          if (!t.asked) {
+            await checkProof(t, frame);
+            if (!t.cancelled) announce();
             return;
           }
 
@@ -781,7 +885,7 @@ function initPage() {
               revokeBlob(); // only an accepted file may replace the last one
               t.startedAt = performance.now();
               setStatus('receiving encrypted file...', 'dim');
-              t.view = makeProgressView('receiving file', peerLabel(peerId), t.meta.name, t.meta.size, t.sas, () => {
+              t.view = makeProgressView('receiving file', peerLabel(peerId), t.meta.name, t.meta.size, t, () => {
                 cleanupTransfer(true, 'receiver cancelled');
                 setStatus('transfer cancelled', 'dim');
                 show();
@@ -797,7 +901,7 @@ function initPage() {
                 ['from', peerLabel(peerId)],
                 ['file', t.meta.name],
                 ['size', formatBytes(t.meta.size)],
-                ['verify code', `${t.sas}  (match this on the sending device)`, 'big'],
+                checkRow(t, '  (match this on the sending device)'),
               ]),
               el('div', 'row', acceptBtn, makeDeclineBtn()),
             ));
@@ -927,23 +1031,27 @@ function initPage() {
       const next = radio.value;
       lanPanel.hidden = next !== 'lan';
       codePanel.hidden = next !== 'code';
-      myCodeBox.hidden = true;
       setStatus('');
       revokeBlob();
       show();
-      connect(next, null);
+      if (next === 'code') showNewCode();
+      else connect('lan');
     });
   }
 
-  createCodeBtn.addEventListener('click', () => {
+  function showNewCode() {
+    const secret = generatePairSecret();
     const code = generatePairingCode();
     const formatted = formatPairingCode(code);
     myCodeBtn.textContent = formatted;
     myCodeBtn.dataset.copy = formatted;
-    myCodeBox.hidden = false;
+    qrBox.replaceChildren(qrSvg(pairLink(location.origin, code, secret), 'qr code that pairs another device with this one'));
+    codeInput.value = '';
     setStatus('');
-    connect('code', code);
-  });
+    connect('code', code, { secret, scanned: false });
+  }
+
+  createCodeBtn.addEventListener('click', showNewCode);
 
   joinForm.addEventListener('submit', e => {
     e.preventDefault();
@@ -952,7 +1060,6 @@ function initPage() {
       setStatus('error: enter a 6-digit pairing code', 'err');
       return;
     }
-    myCodeBox.hidden = true;
     setStatus('');
     connect('code', parsed);
   });
@@ -993,18 +1100,25 @@ function initPage() {
     disconnect();
   });
 
-  // Support "drop 482917" from the terminal prompt.
+  // Support "drop 482917" from the terminal prompt, and links opened by scanning a QR code.
   let startedFromArg = false;
   onArg(arg => {
-    const parsed = parsePairingCode(arg);
-    if (!parsed) return;
+    const scanned = parsePairFragment(arg);
+    // Keep the secret out of the address bar, history and anything shared from them.
+    if (arg.includes('.')) history.replaceState(null, '', location.pathname);
+    const parsed = scanned?.code ?? parsePairingCode(arg);
+    if (!parsed) {
+      if (arg.includes('.')) setStatus('error: that qr code link is incomplete. scan it again', 'err');
+      return;
+    }
     startedFromArg = true;
     const codeRadio = modeRadios.find(r => r.value === 'code');
     if (codeRadio) codeRadio.checked = true;
     lanPanel.hidden = true;
     codePanel.hidden = false;
     codeInput.value = formatPairingCode(parsed);
-    connect('code', parsed);
+    setStatus('');
+    connect('code', parsed, scanned && { secret: scanned.secret, scanned: true });
   });
 
   if (!startedFromArg) connect('lan', null);

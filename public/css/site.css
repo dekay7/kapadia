@@ -273,6 +273,8 @@ button:disabled { opacity: 0.5; cursor: progress; }
 .drop { padding: 1.25rem 2ch; border: 1px dashed var(--dim); cursor: pointer; }
 .drop:hover, .drop.over, .drop:focus-within { border-color: var(--accent); color: var(--fg); }
 .drop input { display: block; max-width: 100%; margin-top: 0.5rem; }
+
+.qr svg { display: block; width: 100%; max-width: 15rem; height: auto; }
 ::file-selector-button {
   margin-right: 1ch; padding: 0.4rem 2ch; font: inherit; color: var(--accent);
   background: none; border: 1px solid var(--accent); border-radius: 0; cursor: pointer;

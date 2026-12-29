@@ -13,7 +13,7 @@ note: files transfer directly between devices with end-to-end encryption. kapadi
 <fieldset class="pick" id="mode-pick">
   <legend class="sr-only">connection mode</legend>
   <label><input type="radio" name="drop-mode" value="lan" checked>nearby (same wi-fi)</label>
-  <label><input type="radio" name="drop-mode" value="code">pair with code</label>
+  <label><input type="radio" name="drop-mode" value="code">qr or code</label>
 </fieldset>
 
 <div id="lan-panel" class="sec">
@@ -23,13 +23,15 @@ note: files transfer directly between devices with end-to-end encryption. kapadi
 </div>
 
 <div id="code-panel" class="sec" hidden>
-  <h2>pair with code</h2>
-  <div class="row">
-    <button type="button" id="create-code">create code</button>
-  </div>
+  <h2>pair with qr or code</h2>
   <div id="my-code-box" hidden>
-    <p class="dim">enter this code on the other device:</p>
+    <p class="dim">scan this with the other device's camera:</p>
+    <div id="qr" class="qr"></div>
+    <p class="dim">no camera? open kapadia.org/drop there and enter this code:</p>
     <p><button type="button" class="copy big" id="my-code" data-copy=""></button></p>
+  </div>
+  <div class="row">
+    <button type="button" id="create-code">new code</button>
   </div>
   <form id="join-form">
     <label for="code-input">or enter a 6-digit code from the other device</label>
