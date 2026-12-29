@@ -15,28 +15,27 @@ const SITE = 'https://kapadia.org';
 
 const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-const TERMS = [
-  [/\bdns\b/gi, 'DNS'],
-  [/\bip's\b/gi, "IP's"],
-  [/\bip\b/gi, 'IP'],
-  [/\bipv4\b/gi, 'IPv4'],
-  [/\bipv6\b/gi, 'IPv6'],
-  [/\bobs\b/gi, 'OBS'],
-  [/\bjwt\b/gi, 'JWT'],
-  [/\burl\b/gi, 'URL'],
-  [/\bhtml\b/gi, 'HTML'],
-  [/\bhttp\b/gi, 'HTTP'],
-  [/\bjson\b/gi, 'JSON'],
-  [/\bapi\b/gi, 'API'],
-  [/\bqr\b/gi, 'QR'],
-  [/\bbase64\b/gi, 'Base64'],
-  [/(?<![.\w])cloudflare(?![.\w])/gi, 'Cloudflare'],
-  [/(?<![.\w])virustotal(?![.\w])/gi, 'VirusTotal'],
+const ACRONYMS = [
+  [/(?<![.\w])api(?![\w]|\.[a-z0-9])/gi, 'API'],
+  [/(?<![.\w])dns(?![\w]|\.[a-z0-9])/gi, 'DNS'],
+  [/(?<![.\w])ip's(?![\w]|\.[a-z0-9])/gi, "IP's"],
+  [/(?<![.\w])ip(?![\w]|\.[a-z0-9])/gi, 'IP'],
+  [/(?<![.\w])ipv4(?![\w]|\.[a-z0-9])/gi, 'IPv4'],
+  [/(?<![.\w])ipv6(?![\w]|\.[a-z0-9])/gi, 'IPv6'],
+  [/(?<![.\w])obs(?![\w]|\.[a-z0-9])/gi, 'OBS'],
+  [/(?<![.\w])jwt(?![\w]|\.[a-z0-9])/gi, 'JWT'],
+  [/(?<![.\w])osint(?![\w]|\.[a-z0-9])/gi, 'OSINT'],
+  [/(?<![.\w])url(?![\w]|\.[a-z0-9])/gi, 'URL'],
+  [/(?<![.\w])html(?![\w]|\.[a-z0-9])/gi, 'HTML'],
+  [/(?<![.\w])http(?![\w]|\.[a-z0-9])/gi, 'HTTP'],
+  [/(?<![.\w])https(?![\w]|\.[a-z0-9])/gi, 'HTTPS'],
+  [/(?<![.\w])json(?![\w]|\.[a-z0-9])/gi, 'JSON'],
+  [/(?<![.\w])qr(?![\w]|\.[a-z0-9])/gi, 'QR'],
 ];
 
-function prose(text) {
-  let out = text.trim().replace(/(^|[.!?]\s+)([a-z])/g, (_, pre, ch) => `${pre}${ch.toUpperCase()}`);
-  for (const [re, word] of TERMS) out = out.replace(re, word);
+function lower(text) {
+  let out = text.trim().toLowerCase();
+  for (const [re, word] of ACRONYMS) out = out.replace(re, word);
   return out;
 }
 
@@ -57,9 +56,9 @@ function load(dir) {
 
 const NAV = [
   ['/api/', 'API'],
-  ['/docs/', 'Docs'],
-  ['/about/', 'About'],
-  ['/privacy/', 'Privacy'],
+  ['/docs/', 'docs'],
+  ['/about/', 'about'],
+  ['/privacy/', 'privacy'],
 ];
 
 function topbar(url) {
@@ -177,17 +176,17 @@ function toolIcon(name) {
 
 const toolCards = items => `<ul class="tool-grid">
 ${items.map(t =>
-  `<li><a href="/${t.name}/">${toolIcon(t.name)}<span class="card-body"><span class="card-head"><strong>${esc(t.title)}</strong><code>${esc(t.name)}</code></span><span class="card-desc">${esc(prose(t.desc))}</span></span></a></li>`).join('\n')}
+  `<li><a href="/${t.name}/">${toolIcon(t.name)}<span class="card-body"><span class="card-head"><strong>${esc(lower(t.title))}</strong><code>${esc(t.name)}</code></span><span class="card-desc">${esc(lower(t.desc))}</span></span></a></li>`).join('\n')}
 </ul>`;
 
 const toolSection = (title, items) => `<section class="sec">
-<h2>${esc(prose(title))}</h2>
+<h2>${esc(lower(title))}</h2>
 ${toolCards(items)}
 </section>`;
 
 const ls = rows => `<ul class="ls">
 ${rows.map(([href, name, desc, id]) =>
-  `<li${id ? ` id="${id}"` : ''}><a href="${href}"><strong>${esc(name)}</strong><span>${esc(prose(desc))}</span></a></li>`).join('\n')}
+  `<li${id ? ` id="${id}"` : ''}><a href="${href}"><strong>${esc(lower(name))}</strong><span>${esc(lower(desc))}</span></a></li>`).join('\n')}
 </ul>`;
 
 const tools = load('src/tools');
@@ -216,19 +215,20 @@ for (const dir of ['js', 'css']) cpSync(join(root, 'public', dir), join(root, 'p
 
 for (const t of tools) {
   if (!t.note) throw new Error(`src/tools/${t.name}.html: missing "note" (say where the data goes)`);
+  const title = lower(t.title);
   write(`${t.name}/index.html`, page({
-    url: `/${t.name}/`, title: t.title, desc: t.desc,
+    url: `/${t.name}/`, title, desc: lower(t.desc),
     body: `<header class="page-head">
   <div class="page-title">
     <div class="page-heading">
       ${toolIcon(t.name)}
-      <h1>${esc(t.title)}</h1>
+      <h1>${esc(title)}</h1>
     </div>
-    <a class="man-link" href="/docs/${t.name}/">Docs</a>
+    <a class="man-link" href="/docs/${t.name}/">docs</a>
   </div>
-  <p class="page-note">${esc(prose(t.note))}</p>
+  <p class="page-note">${esc(lower(t.note))}</p>
 </header>
-<noscript><p class="err">This tool needs javascript.</p></noscript>
+<noscript><p class="err">this tool needs javascript.</p></noscript>
 ${t.body}`,
     scripts: [
       ...(t.vendor ? [`<script defer src="${ASSETS}/js/vendor/${t.vendor}"></script>`] : []),
@@ -247,18 +247,19 @@ for (const m of manuals) {
       return `<div class="code">${block}<button type="button" class="copy-btn" data-copy="${esc(raw)}">copy</button></div>`;
     });
   const tool = tools.find(t => t.name === m.name);
+  const title = lower(m.title);
   const actions = [
-    tool ? `<a class="man-link" href="/${m.name}/">Open tool</a>` : '',
-    '<a class="man-link" href="/docs/">All docs</a>',
+    tool ? `<a class="man-link" href="/${m.name}/">open tool</a>` : '',
+    '<a class="man-link" href="/docs/">all docs</a>',
   ].filter(Boolean).join('');
   write(`docs/${m.name}/index.html`, page({
-    url: `/docs/${m.name}/`, title: `${m.title} docs`, desc: m.desc,
+    url: `/docs/${m.name}/`, title: `${title} docs`, desc: lower(m.desc),
     body: `<header class="page-head">
   <div class="page-title">
-    <h1>${esc(m.title)}</h1>
+    <h1>${esc(title)}</h1>
     <div class="page-actions">${actions}</div>
   </div>
-  <p class="page-note">${esc(prose(m.desc))}</p>
+  <p class="page-note">${esc(lower(m.desc))}</p>
 </header>
 <article class="man">
 ${html}</article>`,
@@ -267,10 +268,10 @@ ${html}</article>`,
 
 // v1 linked to /docs/#tool-dns. Those ids still land on the right row.
 write('docs/index.html', page({
-  url: '/docs/', title: 'Docs', desc: 'Docs for every tool, the JSON API, and curl kapadia.org.',
+  url: '/docs/', title: 'docs', desc: 'docs for every tool, the JSON API, and curl kapadia.org.',
   body: `<header class="page-head">
-  <h1>Docs</h1>
-  <p class="page-note">Docs for every tool, the JSON API, and curl kapadia.org.</p>
+  <h1>docs</h1>
+  <p class="page-note">docs for every tool, the JSON API, and curl kapadia.org.</p>
 </header>
 ${ls(manuals.map(m => [`/docs/${m.name}/`, m.title, m.desc, m.was || `tool-${m.name}`]))}`,
 }));
@@ -285,12 +286,14 @@ const apiTableRows = [
 
 for (const p of pages) {
   const is404 = p.name === '404';
+  const title = lower(p.title);
+  const desc = lower(p.desc);
   const body = p.body.replace('<!-- API_TABLE -->', apiTableRows);
   write(is404 ? '404.html' : `${p.name}/index.html`, page({
-    url: `/${p.name}/`, title: p.title, desc: p.desc, noindex: is404,
+    url: `/${p.name}/`, title, desc, noindex: is404,
     body: is404
-      ? `<header class="page-head"><h1>${esc(p.title)}</h1></header>\n${body}`
-      : `<header class="page-head"><h1>${esc(p.title)}</h1><p class="page-note">${esc(prose(p.desc))}</p></header>\n<article class="man">\n${body}\n</article>`,
+      ? `<header class="page-head"><h1>${esc(title)}</h1></header>\n${body}`
+      : `<header class="page-head"><h1>${esc(title)}</h1><p class="page-note">${esc(desc)}</p></header>\n<article class="man">\n${body}\n</article>`,
   }));
 }
 

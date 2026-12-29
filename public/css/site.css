@@ -450,10 +450,8 @@ main form:not(.prompt) > label:not(.drop) + *, main form:not(.prompt) > legend +
 .sec { margin-top: 2rem; }
 .sec > * + * { margin-top: 0.85rem; }
 .sec > h2 {
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--dim);
 }
 .out .sec > h2,
