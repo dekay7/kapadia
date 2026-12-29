@@ -58,8 +58,9 @@ The home list, prompt completion, manual index, `/api/` table, `/mcp` tools, `/o
 
 The site is a Cloudflare Pages project. Pushing to `master` deploys it. The Pages build command must be `npm run build` with output directory `public`, because the HTML is generated. Rate limiting uses the `RATE_LIMIT` KV namespace in `wrangler.toml`.
 
-The plain HTTP Worker is deployed separately:
+The plain HTTP Worker and WebRTC signaling Worker are deployed separately:
 
 ```bash
 npx wrangler deploy --config wrangler-http.toml
+npx wrangler deploy --config wrangler-drop.toml
 ```

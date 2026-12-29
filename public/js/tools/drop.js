@@ -1,0 +1,928 @@
+// Browser WebRTC P2P file drop with ephemeral ECDH P-256 (commit-before-reveal)
+// and directional AES-256-GCM encryption. Files stream directly between devices;
+// kapadia.org only relays signaling.
+
+import { $, el, kv, onArg, onFiles, sec, tag } from '../lib.js';
+import {
+  base64ToBytes,
+  bytesToBase64,
+  commitPublicKey,
+  decryptFrame,
+  deriveSession,
+  encryptFrame,
+  extractDtlsFingerprint,
+  generateKeyPair,
+  randomPrefix,
+  sha256Hex,
+  verifyCommitment,
+} from './drop/crypto.js';
+import {
+  ACK_TIMEOUT_MS,
+  barParts,
+  CHUNK_SIZE,
+  createSerialQueue,
+  detectDevice,
+  formatBytes,
+  formatPairingCode,
+  formatRate,
+  FRAME,
+  generatePairingCode,
+  HANDSHAKE_TIMEOUT_MS,
+  HIGH_WATER_MARK,
+  ICE_SERVERS,
+  MAX_FILE_SIZE,
+  parsePairingCode,
+  sanitizeFilename,
+  wsUrlFor,
+} from './drop/proto.js';
+
+export {
+  barParts,
+  CHUNK_SIZE,
+  createSerialQueue,
+  detectDevice,
+  formatBytes,
+  formatPairingCode,
+  formatRate,
+  FRAME,
+  generatePairingCode,
+  MAX_FILE_SIZE,
+  parsePairingCode,
+  sanitizeFilename,
+  wsUrlFor,
+};
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+function waitForBufferDrain(dc) {
+  return new Promise((resolve, reject) => {
+    if (dc.readyState !== 'open') { reject(new Error('connection closed')); return; }
+    if (dc.bufferedAmount <= HIGH_WATER_MARK / 2) { resolve(); return; }
+    const onLow = () => { cleanup(); resolve(); };
+    const onClose = () => { cleanup(); reject(new Error('connection closed')); };
+    const cleanup = () => {
+      dc.removeEventListener('bufferedamountlow', onLow);
+      dc.removeEventListener('close', onClose);
+    };
+    dc.bufferedAmountLowThreshold = HIGH_WATER_MARK / 2;
+    dc.addEventListener('bufferedamountlow', onLow);
+    dc.addEventListener('close', onClose);
+  });
+}
+
+function dtlsFingerprintsOf(pc) {
+  return [
+    extractDtlsFingerprint(pc?.localDescription?.sdp),
+    extractDtlsFingerprint(pc?.remoteDescription?.sdp),
+  ].filter(Boolean);
+}
+
+function initPage() {
+  const selfInfo = $('self-info');
+  const lanPanel = $('lan-panel');
+  const codePanel = $('code-panel');
+  const peerList = $('peer-list');
+  const lanHint = $('lan-hint');
+  const createCodeBtn = $('create-code');
+  const myCodeBox = $('my-code-box');
+  const myCodeBtn = $('my-code');
+  const joinForm = $('join-form');
+  const codeInput = $('code-input');
+  const codePeerEl = $('code-peer');
+  const dropZone = $('drop-zone');
+  const statusEl = $('status');
+  const outEl = $('out');
+  const modeRadios = [...document.querySelectorAll('input[name="drop-mode"]')];
+
+  const device = detectDevice(navigator.userAgent);
+  let mode = 'lan';
+  let activeCode = null;
+  let ws = null;
+  let pingTimer = null;
+  let selfPeer = null;
+  const peers = new Map(); // id -> { id, name, device }
+  let selectedPeerId = null;
+  let pendingFile = null;
+  let activeTransfer = null;
+  let activeBlobUrl = null;
+  let connectSeq = 0;
+
+  function setStatus(msg, cls = 'dim') {
+    statusEl.className = cls;
+    statusEl.textContent = msg;
+  }
+
+  function revokeBlob() {
+    if (activeBlobUrl) {
+      URL.revokeObjectURL(activeBlobUrl);
+      activeBlobUrl = null;
+    }
+  }
+
+  function renderSelf(state, detail = '') {
+    selfInfo.replaceChildren();
+    if (selfPeer) {
+      selfInfo.append(
+        el('span', 'fg', `${selfPeer.name} (${selfPeer.device})`),
+        ' ',
+        tag(state, state === 'ONLINE' ? 'ok' : state === 'OFFLINE' ? 'err' : 'warn'),
+      );
+    } else {
+      selfInfo.append(tag(state, state === 'OFFLINE' ? 'err' : 'warn'));
+    }
+    if (detail) selfInfo.append(' ', el('span', 'dim', detail));
+    if (state === 'OFFLINE') {
+      const btn = el('button', 'inline-btn', 'reconnect');
+      btn.type = 'button';
+      btn.addEventListener('click', () => connect(mode, activeCode));
+      selfInfo.append(' ', btn);
+    }
+  }
+
+  function renderPeers() {
+    if (mode === 'lan') {
+      peerList.replaceChildren();
+      const list = [...peers.values()];
+      if (selectedPeerId && !peers.has(selectedPeerId)) selectedPeerId = null;
+      if (!selectedPeerId && list.length === 1) selectedPeerId = list[0].id;
+
+      if (!list.length) {
+        lanHint.hidden = false;
+        lanHint.textContent = 'open kapadia.org/drop on another device on the same network, or switch to pair with code.';
+        return;
+      }
+      lanHint.hidden = false;
+      lanHint.textContent = list.length === 1
+        ? '1 nearby device selected. drop or choose a file below to send.'
+        : 'select a device, then drop or choose a file below to send.';
+
+      for (const peer of list) {
+        const btn = el('button', 'peer-btn', `${peer.name} (${peer.device})`);
+        btn.type = 'button';
+        btn.setAttribute('aria-pressed', String(peer.id === selectedPeerId));
+        btn.addEventListener('click', () => {
+          selectedPeerId = peer.id;
+          renderPeers();
+          if (pendingFile && !activeTransfer) startSend(peer.id, pendingFile);
+        });
+        peerList.append(btn);
+      }
+    } else {
+      codePeerEl.replaceChildren();
+      const list = [...peers.values()];
+      if (list.length) {
+        selectedPeerId = list[0].id;
+        codePeerEl.append(el('p', '', tag('PAIRED', 'ok'), ' ', `${list[0].name} (${list[0].device})`));
+        if (pendingFile && !activeTransfer) {
+          const f = pendingFile;
+          pendingFile = null;
+          startSend(selectedPeerId, f);
+        }
+      } else if (activeCode) {
+        selectedPeerId = null;
+        codePeerEl.append(el('p', 'dim', 'waiting for the other device to join...'));
+      }
+    }
+  }
+
+  function sendSignal(to, kind, data) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: 'signal', to, kind, data }));
+  }
+
+  function clearTimers(t) {
+    if (t.handshakeTimer) { clearTimeout(t.handshakeTimer); t.handshakeTimer = null; }
+    if (t.ackTimer) { clearTimeout(t.ackTimer); t.ackTimer = null; }
+  }
+
+  function cleanupTransfer(notifyPeer = false, reason = 'cancelled') {
+    if (!activeTransfer) return;
+    const t = activeTransfer;
+    activeTransfer = null;
+    t.cancelled = true;
+    clearTimers(t);
+
+    const closeAll = () => {
+      try { t.dc?.close(); } catch { /* ignore */ }
+      try { t.pc?.close(); } catch { /* ignore */ }
+    };
+
+    if (notifyPeer && t.peerId) {
+      sendSignal(t.peerId, 'bye', { reason });
+      if (t.dc && t.dc.readyState === 'open' && t.sendKey && t.prefix) {
+        encryptFrame(t.sendKey, t.prefix, t.sendSeq++, FRAME.CANCEL, encoder.encode(JSON.stringify({ reason })))
+          .then(frame => { try { t.dc.send(frame); } catch { /* closing */ } })
+          .catch(() => {})
+          .finally(() => setTimeout(closeAll, 50));
+        return;
+      }
+    }
+    closeAll();
+  }
+
+  function disconnect() {
+    cleanupTransfer(true, 'disconnected');
+    if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+    if (ws) {
+      const old = ws;
+      ws = null;
+      try { old.close(1000, 'switch'); } catch { /* ignore */ }
+    }
+    peers.clear();
+    selectedPeerId = null;
+    selfPeer = null;
+  }
+
+  function connect(nextMode, code = null) {
+    disconnect();
+    mode = nextMode;
+    activeCode = code;
+    const mine = ++connectSeq;
+
+    if (mode === 'code' && !code) {
+      renderSelf('READY', 'create a code or enter one from another device');
+      renderPeers();
+      return;
+    }
+
+    renderSelf('CONNECTING');
+    let socket;
+    try {
+      socket = new WebSocket(wsUrlFor(location, { mode, code, device }));
+    } catch {
+      renderSelf('OFFLINE', 'could not open signaling connection');
+      return;
+    }
+    ws = socket;
+
+    socket.addEventListener('open', () => {
+      if (mine !== connectSeq) { socket.close(); return; }
+      pingTimer = setInterval(() => {
+        if (socket.readyState === WebSocket.OPEN) socket.send('{"type":"ping"}');
+      }, 25_000);
+    });
+
+    socket.addEventListener('message', async ev => {
+      if (mine !== connectSeq || typeof ev.data !== 'string') return;
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+
+      if (msg.type === 'welcome') {
+        selfPeer = msg.self;
+        peers.clear();
+        for (const p of msg.peers || []) peers.set(p.id, p);
+        renderSelf('ONLINE');
+        renderPeers();
+        return;
+      }
+
+      if (msg.type === 'peer-joined' && msg.peer) {
+        peers.set(msg.peer.id, msg.peer);
+        renderPeers();
+        return;
+      }
+
+      if (msg.type === 'peer-left' && msg.id) {
+        peers.delete(msg.id);
+        if (activeTransfer?.peerId === msg.id) {
+          cleanupTransfer(false);
+          setStatus('the other device disconnected', 'err');
+        }
+        renderPeers();
+        return;
+      }
+
+      if (msg.type === 'error') {
+        setStatus(`error: ${msg.error || 'signaling error'}`, 'err');
+        if (msg.code === 'room_full') {
+          activeCode = null;
+          myCodeBox.hidden = true;
+        }
+        return;
+      }
+
+      if (msg.type === 'signal') {
+        try {
+          await handleSignal(msg);
+        } catch {
+          cleanupTransfer(false);
+        }
+      }
+    });
+
+    socket.addEventListener('close', ev => {
+      if (mine !== connectSeq) return;
+      if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+      ws = null;
+      peers.clear();
+      renderPeers();
+      const reason = ev.code === 4003 ? 'pairing code is already in use' : 'signaling server unreachable';
+      renderSelf('OFFLINE', ev.wasClean && ev.code === 1000 ? '' : reason);
+    });
+  }
+
+  function peerLabel(id) {
+    const p = peers.get(id);
+    return p ? `${p.name} (${p.device})` : id;
+  }
+
+  function makeProgressView(title, peerName, fileName, fileSize, sas, onCancel) {
+    const barEl = el('span', 'bar');
+    const detailEl = el('p', 'dim', 'waiting for connection...');
+    const cancelBtn = el('button', '', 'cancel');
+    cancelBtn.type = 'button';
+    cancelBtn.addEventListener('click', onCancel);
+
+    const card = sec(
+      title,
+      kv([
+        ['device', peerName],
+        ['file', fileName],
+        ['size', formatBytes(fileSize)],
+        ['verify code', sas ? `${sas}  (confirm this matches the other device)` : 'negotiating...', sas ? 'big' : 'dim'],
+      ]),
+      barEl,
+      detailEl,
+      el('div', 'row', cancelBtn),
+    );
+    outEl.replaceChildren(card);
+
+    return {
+      update(done, total, startedAt) {
+        const frac = total > 0 ? done / total : 1;
+        const { filled, empty, pct } = barParts(frac, 24);
+        barEl.replaceChildren(
+          el('span', 'p-down', filled),
+          el('span', 'dim', empty),
+          ` ${pct}%`,
+        );
+        const elapsedSec = Math.max(0.05, (performance.now() - startedAt) / 1000);
+        detailEl.textContent = `${formatBytes(done)} / ${formatBytes(total)} · ${formatRate(done / elapsedSec)}`;
+      },
+      setDetail(text, cls = 'dim') {
+        detailEl.className = cls;
+        detailEl.textContent = text;
+      },
+      hideCancel() {
+        cancelBtn.hidden = true;
+      },
+    };
+  }
+
+  async function startSend(peerId, file) {
+    if (file.size > MAX_FILE_SIZE) {
+      setStatus(`error: file is larger than ${formatBytes(MAX_FILE_SIZE)} limit`, 'err');
+      return;
+    }
+    if (activeTransfer) {
+      setStatus('a transfer is already in progress. cancel it first.', 'warn');
+      return;
+    }
+
+    revokeBlob();
+    setStatus('connecting directly to device...', 'dim');
+
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    const dc = pc.createDataChannel('kapadia-drop', { ordered: true });
+    dc.binaryType = 'arraybuffer';
+
+    const kp = await generateKeyPair();
+    const prefix = randomPrefix();
+    const t = {
+      role: 'send',
+      peerId,
+      pc,
+      dc,
+      kp,
+      prefix,
+      sendKey: null,
+      recvKey: null,
+      sas: null,
+      sendSeq: 0,
+      recvSeq: 0,
+      cancelled: false,
+      file,
+      expectedHash: null,
+      handshakeTimer: null,
+      ackTimer: null,
+    };
+    activeTransfer = t;
+
+    t.handshakeTimer = setTimeout(() => {
+      if (activeTransfer === t && !t.sendKey) {
+        cleanupTransfer(true, 'handshake timeout');
+        setStatus('error: connection timed out before handshake completed', 'err');
+      }
+    }, HANDSHAKE_TIMEOUT_MS);
+
+    pc.addEventListener('icecandidate', ev => {
+      if (ev.candidate && !t.cancelled) sendSignal(peerId, 'ice', ev.candidate.toJSON());
+    });
+
+    pc.addEventListener('connectionstatechange', () => {
+      if (t.cancelled) return;
+      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+        cleanupTransfer(false);
+        setStatus('error: direct peer-to-peer connection failed (network firewall may block WebRTC)', 'err');
+      }
+    });
+
+    let view = null;
+    const enqueue = createSerialQueue();
+
+    // Commit-before-reveal step 1: send SHA-256(pubA) before seeing pubB.
+    dc.addEventListener('open', async () => {
+      if (t.cancelled) return;
+      try {
+        const hash = await commitPublicKey(kp.pubRaw);
+        if (!t.cancelled && dc.readyState === 'open') {
+          dc.send(JSON.stringify({ type: 'ecdh-commit', hash }));
+        }
+      } catch (err) {
+        cleanupTransfer(true, 'error');
+        setStatus(`error: ${err.message}`, 'err');
+      }
+    });
+
+    dc.addEventListener('message', ev => {
+      enqueue(async () => {
+        if (t.cancelled) return;
+        // Commit-before-reveal step 3: receive pubB, reveal pubA, derive directional keys.
+        if (!t.sendKey) {
+          if (typeof ev.data !== 'string') throw new Error('expected key exchange');
+          const msg = JSON.parse(ev.data);
+          if (msg.type !== 'ecdh-pub' || typeof msg.pub !== 'string') throw new Error('invalid key exchange');
+          const peerPub = base64ToBytes(msg.pub);
+          dc.send(JSON.stringify({ type: 'ecdh-reveal', pub: bytesToBase64(kp.pubRaw) }));
+
+          const session = await deriveSession(kp.privateKey, kp.pubRaw, peerPub, 'send', dtlsFingerprintsOf(pc));
+          t.sendKey = session.sendKey;
+          t.recvKey = session.recvKey;
+          t.sas = session.sas;
+          clearTimers(t);
+
+          const meta = {
+            name: sanitizeFilename(file.name),
+            size: file.size,
+            mime: file.type || 'application/octet-stream',
+          };
+          const metaFrame = await encryptFrame(t.sendKey, t.prefix, t.sendSeq++, FRAME.META, encoder.encode(JSON.stringify(meta)));
+          dc.send(metaFrame);
+
+          setStatus('waiting for the other device to accept...', 'dim');
+          view = makeProgressView('sending file', peerLabel(peerId), meta.name, meta.size, t.sas, () => {
+            cleanupTransfer(true, 'sender cancelled');
+            setStatus('transfer cancelled', 'dim');
+            outEl.replaceChildren();
+          });
+          view.setDetail('waiting for recipient to accept...');
+          return;
+        }
+
+        if (typeof ev.data === 'string') throw new Error('unexpected plaintext frame');
+        const frame = await decryptFrame(t.recvKey, new Uint8Array(ev.data), t.recvSeq++);
+
+        if (frame.kind === FRAME.DECLINE) {
+          cleanupTransfer(false);
+          setStatus('the other device declined the file', 'warn');
+          outEl.replaceChildren();
+          return;
+        }
+        if (frame.kind === FRAME.CANCEL) {
+          cleanupTransfer(false);
+          setStatus('transfer cancelled by the other device', 'warn');
+          outEl.replaceChildren();
+          return;
+        }
+        if (frame.kind === FRAME.ACK) {
+          const ack = JSON.parse(decoder.decode(frame.payload));
+          if (ack.ok && ack.sha256 === t.expectedHash) {
+            clearTimers(t);
+            view?.setDetail(`sent and verified by recipient (sha-256 ${t.expectedHash.slice(0, 12)}...)`, 'ok');
+            view?.hideCancel();
+            setStatus('file sent and verified', 'ok');
+            cleanupTransfer(false);
+          } else {
+            throw new Error('recipient reported integrity mismatch');
+          }
+          return;
+        }
+        if (frame.kind === FRAME.ACCEPT) {
+          setStatus('encrypting and sending...', 'dim');
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const startedAt = performance.now();
+          let offset = 0;
+
+          while (offset < bytes.length) {
+            if (t.cancelled) return;
+            if (dc.bufferedAmount > HIGH_WATER_MARK) await waitForBufferDrain(dc);
+            if (t.cancelled) return;
+            const end = Math.min(offset + CHUNK_SIZE, bytes.length);
+            const chunk = bytes.subarray(offset, end);
+            const encrypted = await encryptFrame(t.sendKey, t.prefix, t.sendSeq++, FRAME.CHUNK, chunk);
+            dc.send(encrypted);
+            offset = end;
+            view.update(offset, bytes.length, startedAt);
+          }
+
+          if (t.cancelled) return;
+          const hash = await sha256Hex(bytes);
+          t.expectedHash = hash;
+          const doneFrame = await encryptFrame(
+            t.sendKey,
+            t.prefix,
+            t.sendSeq++,
+            FRAME.DONE,
+            encoder.encode(JSON.stringify({ sha256: hash, bytes: bytes.length })),
+          );
+          dc.send(doneFrame);
+
+          view.update(bytes.length, bytes.length, startedAt);
+          view.setDetail('waiting for recipient to verify sha-256...', 'dim');
+          setStatus('finishing transfer...', 'dim');
+
+          // Wait for recipient's encrypted FRAME.ACK instead of closing blindly.
+          t.ackTimer = setTimeout(() => {
+            if (activeTransfer === t) {
+              cleanupTransfer(false);
+              setStatus('error: timed out waiting for recipient confirmation', 'err');
+            }
+          }, ACK_TIMEOUT_MS);
+        }
+      }, err => {
+        if (t.cancelled) return;
+        cleanupTransfer(true, 'error');
+        setStatus(`error: ${err.message}`, 'err');
+      });
+    });
+
+    try {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      sendSignal(peerId, 'offer', pc.localDescription.toJSON());
+    } catch (err) {
+      cleanupTransfer(false);
+      setStatus(`error: ${err.message}`, 'err');
+    }
+  }
+
+  async function handleIncomingOffer(peerId, offerData) {
+    if (activeTransfer) {
+      sendSignal(peerId, 'bye', { reason: 'busy' });
+      return;
+    }
+    if (!offerData || offerData.type !== 'offer' || typeof offerData.sdp !== 'string') {
+      return;
+    }
+    revokeBlob();
+
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    const kp = await generateKeyPair();
+    const prefix = randomPrefix();
+    const t = {
+      role: 'recv',
+      peerId,
+      pc,
+      dc: null,
+      kp,
+      prefix,
+      peerCommit: null,
+      sendKey: null,
+      recvKey: null,
+      sas: null,
+      sendSeq: 0,
+      recvSeq: 0,
+      cancelled: false,
+      meta: null,
+      accepted: false,
+      chunks: [],
+      receivedBytes: 0,
+      startedAt: 0,
+      view: null,
+      handshakeTimer: null,
+      ackTimer: null,
+    };
+    activeTransfer = t;
+
+    // Auto-clear stalled or malicious pre-consent offers so the tab can never be wedged.
+    t.handshakeTimer = setTimeout(() => {
+      if (activeTransfer === t && !t.meta) {
+        cleanupTransfer(false);
+      }
+    }, HANDSHAKE_TIMEOUT_MS);
+
+    pc.addEventListener('icecandidate', ev => {
+      if (ev.candidate && !t.cancelled) sendSignal(peerId, 'ice', ev.candidate.toJSON());
+    });
+
+    pc.addEventListener('connectionstatechange', () => {
+      if (t.cancelled) return;
+      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+        cleanupTransfer(false);
+        if (t.meta) setStatus('error: direct peer-to-peer connection failed', 'err');
+      }
+    });
+
+    const enqueue = createSerialQueue();
+
+    pc.addEventListener('datachannel', ev => {
+      const dc = ev.channel;
+      dc.binaryType = 'arraybuffer';
+      t.dc = dc;
+
+      dc.addEventListener('message', msgEv => {
+        enqueue(async () => {
+          if (t.cancelled) return;
+
+          // Commit-before-reveal steps 2 & 4.
+          if (!t.recvKey) {
+            if (typeof msgEv.data !== 'string') throw new Error('expected key exchange');
+            const msg = JSON.parse(msgEv.data);
+            if (!t.peerCommit) {
+              if (msg.type !== 'ecdh-commit' || typeof msg.hash !== 'string') throw new Error('expected key commitment');
+              t.peerCommit = msg.hash;
+              dc.send(JSON.stringify({ type: 'ecdh-pub', pub: bytesToBase64(kp.pubRaw) }));
+              return;
+            }
+            if (msg.type !== 'ecdh-reveal' || typeof msg.pub !== 'string') throw new Error('expected key reveal');
+            const peerPub = base64ToBytes(msg.pub);
+            if (!(await verifyCommitment(peerPub, t.peerCommit))) {
+              throw new Error('key commitment mismatch (possible tampering)');
+            }
+            const session = await deriveSession(kp.privateKey, kp.pubRaw, peerPub, 'recv', dtlsFingerprintsOf(pc));
+            t.sendKey = session.sendKey;
+            t.recvKey = session.recvKey;
+            t.sas = session.sas;
+            return;
+          }
+
+          if (typeof msgEv.data === 'string') throw new Error('unexpected plaintext frame');
+          const frame = await decryptFrame(t.recvKey, new Uint8Array(msgEv.data), t.recvSeq++);
+
+          if (frame.kind === FRAME.CANCEL) {
+            cleanupTransfer(false);
+            setStatus('sender cancelled the transfer', 'warn');
+            outEl.replaceChildren();
+            return;
+          }
+
+          if (frame.kind === FRAME.META && !t.meta) {
+            clearTimers(t);
+            const rawMeta = JSON.parse(decoder.decode(frame.payload));
+            const size = Number(rawMeta.size);
+            if (!Number.isFinite(size) || size < 0 || size > MAX_FILE_SIZE) {
+              throw new Error('file size exceeds safety limit');
+            }
+            t.meta = {
+              name: sanitizeFilename(rawMeta.name),
+              size,
+              mime: typeof rawMeta.mime === 'string' ? rawMeta.mime : 'application/octet-stream',
+            };
+
+            const acceptBtn = el('button', '', 'accept');
+            acceptBtn.type = 'button';
+            const declineBtn = el('button', '', 'decline');
+            declineBtn.type = 'button';
+
+            acceptBtn.addEventListener('click', async () => {
+              if (t.cancelled || t.accepted) return;
+              t.accepted = true;
+              t.startedAt = performance.now();
+              setStatus('receiving encrypted file...', 'dim');
+              t.view = makeProgressView('receiving file', peerLabel(peerId), t.meta.name, t.meta.size, t.sas, () => {
+                cleanupTransfer(true, 'receiver cancelled');
+                setStatus('transfer cancelled', 'dim');
+                outEl.replaceChildren();
+              });
+              const acc = await encryptFrame(t.sendKey, t.prefix, t.sendSeq++, FRAME.ACCEPT, encoder.encode('{"ok":true}'));
+              dc.send(acc);
+            });
+
+            declineBtn.addEventListener('click', async () => {
+              if (t.cancelled) return;
+              try {
+                const dec = await encryptFrame(t.sendKey, t.prefix, t.sendSeq++, FRAME.DECLINE, encoder.encode('{"reason":"declined"}'));
+                dc.send(dec);
+              } catch { /* ignore */ }
+              cleanupTransfer(false);
+              setStatus('transfer declined', 'dim');
+              outEl.replaceChildren();
+            });
+
+            setStatus(`incoming file from ${peerLabel(peerId)}`, 'warn');
+            outEl.replaceChildren(sec(
+              'incoming file',
+              kv([
+                ['from', peerLabel(peerId)],
+                ['file', t.meta.name],
+                ['size', formatBytes(t.meta.size)],
+                ['verify code', `${t.sas}  (match this on the sending device)`, 'big'],
+              ]),
+              el('div', 'row', acceptBtn, declineBtn),
+            ));
+            return;
+          }
+
+          if (frame.kind === FRAME.CHUNK) {
+            if (!t.accepted || !t.meta) throw new Error('received data before consent');
+            t.receivedBytes += frame.payload.byteLength;
+            if (t.receivedBytes > t.meta.size) {
+              throw new Error('sender exceeded declared file size');
+            }
+            t.chunks.push(frame.payload);
+            t.view?.update(t.receivedBytes, t.meta.size, t.startedAt);
+            return;
+          }
+
+          if (frame.kind === FRAME.DONE) {
+            if (!t.accepted || !t.meta) throw new Error('unexpected end of transfer');
+            const done = JSON.parse(decoder.decode(frame.payload));
+            if (t.receivedBytes !== t.meta.size || done.bytes !== t.meta.size) {
+              throw new Error('incomplete file received');
+            }
+
+            // Reassemble and verify SHA-256 before exposing the download.
+            const assembled = new Uint8Array(t.receivedBytes);
+            let offset = 0;
+            for (const c of t.chunks) {
+              assembled.set(c, offset);
+              offset += c.byteLength;
+            }
+            t.chunks = [];
+
+            const actualHash = await sha256Hex(assembled);
+            if (actualHash !== done.sha256) {
+              throw new Error('file integrity check failed (sha-256 mismatch)');
+            }
+
+            // Confirm verified receipt to the sender before closing.
+            const ack = await encryptFrame(
+              t.sendKey,
+              t.prefix,
+              t.sendSeq++,
+              FRAME.ACK,
+              encoder.encode(JSON.stringify({ ok: true, sha256: actualHash })),
+            );
+            dc.send(ack);
+
+            const blob = new Blob([assembled], { type: 'application/octet-stream' });
+            revokeBlob();
+            activeBlobUrl = URL.createObjectURL(blob);
+
+            const saveLink = el('a', 'button', `save ${t.meta.name}`);
+            saveLink.href = activeBlobUrl;
+            saveLink.download = t.meta.name;
+
+            const clearBtn = el('button', '', 'clear');
+            clearBtn.type = 'button';
+            clearBtn.addEventListener('click', () => {
+              revokeBlob();
+              outEl.replaceChildren();
+              setStatus('');
+            });
+
+            outEl.replaceChildren(sec(
+              'received file',
+              kv([
+                ['from', peerLabel(peerId)],
+                ['file', t.meta.name],
+                ['size', formatBytes(t.meta.size)],
+                ['integrity', el('span', '', tag('VERIFIED', 'ok'), ` sha-256 ${actualHash.slice(0, 12)}...`)],
+              ]),
+              el('div', 'row', saveLink, clearBtn),
+            ));
+            setStatus('file received and verified', 'ok');
+            setTimeout(() => { if (activeTransfer === t) cleanupTransfer(false); }, 100);
+            // Trigger automatic save; the save button remains visible if the browser blocks it.
+            saveLink.click();
+          }
+        }, err => {
+          t.chunks = [];
+          if (t.cancelled) return;
+          cleanupTransfer(true, 'error');
+          setStatus(`error: ${err.message}`, 'err');
+        });
+      });
+    });
+
+    try {
+      await pc.setRemoteDescription(offerData);
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      sendSignal(peerId, 'answer', pc.localDescription.toJSON());
+    } catch {
+      cleanupTransfer(false);
+    }
+  }
+
+  async function handleSignal(msg) {
+    const { from, kind, data } = msg;
+    if (kind === 'offer') {
+      await handleIncomingOffer(from, data);
+      return;
+    }
+    if (kind === 'answer' && activeTransfer?.role === 'send' && activeTransfer.peerId === from) {
+      await activeTransfer.pc.setRemoteDescription(data);
+      return;
+    }
+    if (kind === 'ice' && activeTransfer?.peerId === from && data) {
+      try { await activeTransfer.pc.addIceCandidate(data); } catch { /* ignore stale candidate */ }
+      return;
+    }
+    if (kind === 'bye' && activeTransfer?.peerId === from) {
+      cleanupTransfer(false);
+      setStatus(data?.reason === 'busy' ? 'that device is busy with another transfer' : 'transfer closed by the other device', 'warn');
+    }
+  }
+
+  // Mode switching.
+  for (const radio of modeRadios) {
+    radio.addEventListener('change', () => {
+      if (!radio.checked) return;
+      const next = radio.value;
+      lanPanel.hidden = next !== 'lan';
+      codePanel.hidden = next !== 'code';
+      myCodeBox.hidden = true;
+      setStatus('');
+      outEl.replaceChildren();
+      connect(next, null);
+    });
+  }
+
+  createCodeBtn.addEventListener('click', () => {
+    const code = generatePairingCode();
+    const formatted = formatPairingCode(code);
+    myCodeBtn.textContent = formatted;
+    myCodeBtn.dataset.copy = formatted;
+    myCodeBox.hidden = false;
+    setStatus('');
+    connect('code', code);
+  });
+
+  joinForm.addEventListener('submit', e => {
+    e.preventDefault();
+    const parsed = parsePairingCode(codeInput.value);
+    if (!parsed) {
+      setStatus('error: enter a 6-digit pairing code', 'err');
+      return;
+    }
+    myCodeBox.hidden = true;
+    setStatus('');
+    connect('code', parsed);
+  });
+
+  // File drop / picker.
+  onFiles(dropZone, files => {
+    const file = files[0];
+    if (!file) return;
+    if (file.size > MAX_FILE_SIZE) {
+      setStatus(`error: file exceeds ${formatBytes(MAX_FILE_SIZE)} limit`, 'err');
+      return;
+    }
+    if (!selectedPeerId || !peers.has(selectedPeerId)) {
+      pendingFile = file;
+      setStatus(
+        mode === 'lan'
+          ? `ready to send ${file.name} (${formatBytes(file.size)}) - select a nearby device`
+          : `ready to send ${file.name} (${formatBytes(file.size)}) - pair with a code to start`,
+        'dim',
+      );
+      return;
+    }
+    pendingFile = null;
+    startSend(selectedPeerId, file);
+  });
+
+  // Esc / Ctrl+C cancels an active transfer.
+  addEventListener('kapadia:cancel', e => {
+    if (!activeTransfer) return;
+    e.preventDefault();
+    cleanupTransfer(true, 'cancelled');
+    setStatus('transfer cancelled', 'dim');
+    outEl.replaceChildren();
+  });
+
+  addEventListener('beforeunload', () => {
+    revokeBlob();
+    disconnect();
+  });
+
+  // Support "drop 482917" from the terminal prompt.
+  let startedFromArg = false;
+  onArg(arg => {
+    const parsed = parsePairingCode(arg);
+    if (!parsed) return;
+    startedFromArg = true;
+    const codeRadio = modeRadios.find(r => r.value === 'code');
+    if (codeRadio) codeRadio.checked = true;
+    lanPanel.hidden = true;
+    codePanel.hidden = false;
+    codeInput.value = formatPairingCode(parsed);
+    connect('code', parsed);
+  });
+
+  if (!startedFromArg) connect('lan', null);
+}
+
+if (typeof document !== 'undefined') initPage();
