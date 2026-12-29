@@ -17,8 +17,3 @@ class_name = "DropRoom"
 [[migrations]]
 tag                = "v1"
 new_sqlite_classes = ["DropRoom"]
-
-[[kv_namespaces]]
-binding    = "RATE_LIMIT"
-id         = "798b4fe0c67941bea4b02942f588b696"
-preview_id = "f927940e20204ebdbb9959e12aec95ed"

@@ -23,6 +23,8 @@ export const LIMITS = {
   leak:      [30, 60],
   scan:      [5,  60],
   mcp:       [30, 60],
+  'drop-code': [20, 60],
+  'drop-lan':  [30, 60],
 };
 
 const MAX_ENTRIES = 10000;

@@ -2,6 +2,9 @@
 // Imported by drop-signaling.js (Worker entrypoint) and tests/drop.test.js.
 // No files, metadata, or signaling payloads are ever stored or logged.
 
+import { rateLimitClientKey } from './ip.js';
+import { enforceRateLimit, LIMITS } from './rate-limit.js';
+
 export const MAX_LAN_PEERS = 32;
 export const MAX_CODE_PEERS = 2;
 export const MAX_SIGNAL_BYTES = 32 * 1024;
@@ -9,9 +12,12 @@ export const MAX_SDP_BYTES = 24 * 1024;
 export const MAX_CANDIDATE_BYTES = 2 * 1024;
 export const MSG_WINDOW_MS = 10_000;
 export const MSG_WINDOW_LIMIT = 80;
-export const CODE_JOIN_LIMIT_PER_MIN = 20;
-export const LAN_JOIN_LIMIT_PER_MIN = 30;
+export const CODE_JOIN_LIMIT_PER_MIN = LIMITS['drop-code'][0];
+export const LAN_JOIN_LIMIT_PER_MIN = LIMITS['drop-lan'][0];
 export const DEFAULT_LAN_SALT = 'kapadia-drop-lan-v1';
+
+// Internal address for the join counter. Visitors can only ever reach /ws/drop.
+const LIMIT_URL = 'https://drop.internal/limit';
 
 const ALLOWED_DEVICES = new Set(['mac', 'iphone', 'ipad', 'android', 'windows', 'linux', 'browser']);
 const ALLOWED_SIGNAL_KINDS = new Set(['offer', 'answer', 'ice', 'bye']);
@@ -111,18 +117,14 @@ export function isValidSignalData(kind, data) {
   return false;
 }
 
-async function enforceJoinRateLimit(env, scope, ip, limit) {
-  if (!env?.RATE_LIMIT || !ip) return true;
-  const bucket = Math.floor(Date.now() / 60_000);
-  const key = `${scope}:${ip}:${bucket}`;
-  try {
-    const count = Number((await env.RATE_LIMIT.get(key)) || '0');
-    if (count >= limit) return false;
-    await env.RATE_LIMIT.put(key, String(count + 1), { expirationTtl: 120 });
-  } catch {
-    // Do not break signaling if KV has a transient blip.
-  }
-  return true;
+/**
+ * Count one join in the client's own Durable Object. A Durable Object handles one
+ * request at a time, so parallel guesses from any location share a single counter.
+ * Held in memory only: no KV writes that could run out and switch the limit off.
+ */
+async function strictJoinAllowed(env, clientKey) {
+  const stub = env.DROP_ROOM.get(env.DROP_ROOM.idFromName(`limit:${await hashLanKey(clientKey, getLanSalt(env))}`));
+  return (await stub.fetch(new Request(LIMIT_URL))).ok;
 }
 
 function sendJson(ws, payload) {
@@ -138,6 +140,7 @@ export class DropRoom {
     this.ctx = ctx;
     this.env = env;
     this.msgRates = new Map(); // peerId -> { windowStart, count }
+    this.joins = { windowStart: 0, count: 0 };
   }
 
   _allSockets() {
@@ -152,7 +155,14 @@ export class DropRoom {
     return { id: peer.id, name: peer.name, device: peer.device };
   }
 
+  _countJoin(now = Date.now()) {
+    if (now - this.joins.windowStart >= 60_000) this.joins = { windowStart: now, count: 0 };
+    return ++this.joins.count <= CODE_JOIN_LIMIT_PER_MIN;
+  }
+
   async fetch(request) {
+    if (request.url === LIMIT_URL) return new Response(null, { status: this._countJoin() ? 204 : 429 });
+
     if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
       return new Response('expected websocket upgrade', { status: 426 });
     }
@@ -219,14 +229,7 @@ export class DropRoom {
       return;
     }
 
-    const size = typeof raw === 'string'
-      ? new TextEncoder().encode(raw).byteLength
-      : (raw?.byteLength ?? 0);
-    if (size === 0 || size > MAX_SIGNAL_BYTES) {
-      sendJson(ws, { type: 'error', code: 'message_too_large', error: 'signaling message too large' });
-      return;
-    }
-
+    // Every message counts, including oversized ones, and going over ends the connection.
     const now = Date.now();
     let bucket = this.msgRates.get(sender.id);
     if (!bucket || now - bucket.windowStart > MSG_WINDOW_MS) {
@@ -235,7 +238,18 @@ export class DropRoom {
     }
     bucket.count++;
     if (bucket.count > MSG_WINDOW_LIMIT) {
-      sendJson(ws, { type: 'error', code: 'rate_limited', error: 'too many signaling messages' });
+      if (bucket.count === MSG_WINDOW_LIMIT + 1) {
+        sendJson(ws, { type: 'error', code: 'rate_limited', error: 'too many signaling messages' });
+        ws.close(4008, 'rate limited');
+      }
+      return;
+    }
+
+    const size = typeof raw === 'string'
+      ? new TextEncoder().encode(raw).byteLength
+      : (raw?.byteLength ?? 0);
+    if (size === 0 || size > MAX_SIGNAL_BYTES) {
+      sendJson(ws, { type: 'error', code: 'message_too_large', error: 'signaling message too large' });
       return;
     }
 
@@ -318,9 +332,9 @@ export async function handleSignalingRequest(request, env) {
     return new Response('forbidden origin', { status: 403 });
   }
 
-  const ip = request.headers.get('CF-Connecting-IP')
-    || (request.headers.get('X-Forwarded-For') || '').split(',')[0].trim()
-    || '127.0.0.1';
+  // Devices on one IPv6 network each have their own address but share a /64.
+  const ip = request.headers.get('CF-Connecting-IP') || '127.0.0.1';
+  const clientKey = rateLimitClientKey(ip);
 
   const mode = url.searchParams.get('mode') === 'code' ? 'code' : 'lan';
   let roomName;
@@ -330,15 +344,16 @@ export async function handleSignalingRequest(request, env) {
     if (!code) {
       return new Response('pairing code must be 6 digits', { status: 400 });
     }
-    if (!(await enforceJoinRateLimit(env, 'drop-code', ip, CODE_JOIN_LIMIT_PER_MIN))) {
+    // The edge counter stops floods cheaply. The strict one keeps parallel guesses honest.
+    if (await enforceRateLimit(env, 'drop-code', ip) || !(await strictJoinAllowed(env, clientKey))) {
       return new Response('too many pairing attempts, wait a minute', { status: 429 });
     }
     roomName = `code:${code}`;
   } else {
-    if (!(await enforceJoinRateLimit(env, 'drop-lan', ip, LAN_JOIN_LIMIT_PER_MIN))) {
+    if (await enforceRateLimit(env, 'drop-lan', ip)) {
       return new Response('too many connection attempts, wait a minute', { status: 429 });
     }
-    const lanHash = await hashLanKey(ip, getLanSalt(env));
+    const lanHash = await hashLanKey(clientKey, getLanSalt(env));
     roomName = `lan:${lanHash}`;
   }
 

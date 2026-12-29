@@ -16,8 +16,8 @@ You can also jump straight to a pairing code from the prompt with `drop 482917`.
 
 1. **Direct peer-to-peer:** Files stream directly between browsers over a WebRTC DataChannel (DTLS-encrypted), never through kapadia.org.
 2. **End-to-end encryption:** Both browsers run a commit-before-reveal ephemeral ECDH P-256 key exchange and derive separate directional AES-256-GCM keys for sending and receiving, with unique nonces and authenticated chunk sequence numbers.
-3. **Verification code:** Both screens show the same 8-character (40-bit) verification code derived from the session keys and WebRTC DTLS fingerprints. Check that they match before pressing **accept** to confirm nobody tampered with the connection.
-4. **Explicit consent:** No file bytes are sent until the receiving device clicks **accept**.
+3. **Verification code:** Both screens show the same 8-character (40-bit) verification code derived from the session keys and WebRTC DTLS fingerprints. The sender must confirm the codes match before anything is sent, including the file name. If your other device shows a different code, or none, cancel: a stranger may have connected.
+4. **Consent on both sides:** No file bytes are sent until the sender confirms the code and the receiving device clicks **accept**.
 5. **Integrity check:** The receiving browser verifies the file's SHA-256 hash before saving it, sends an encrypted confirmation back to the sender, and strips path traversal or control characters from incoming filenames.
 
 ## Limits
@@ -28,6 +28,7 @@ You can also jump straight to a pairing code from the prompt with `drop 482917`.
 
 ## Privacy
 
-- kapadia.org runs a lightweight signaling worker at `/ws/drop` that only relays connection handshakes between peers. Nothing is stored or logged.
-- In **nearby** mode, your public IP address is hashed with a salt on Cloudflare's edge to group devices on the same network. Other devices never see your IP address.
+- kapadia.org runs a lightweight signaling worker at `/ws/drop` that only relays connection handshakes between peers. No files or handshakes are stored or logged. A short-lived counter in edge memory and cache limits connection attempts, as described on the privacy page.
+- In **nearby** mode, your public IP address (or IPv6 /64 prefix) is hashed on Cloudflare's edge to group devices on the same network. People sharing your public address, such as on public Wi-Fi, a VPN or some mobile networks, also appear as nearby.
+- A direct connection needs an address, so the device you pair with can learn your public IP address, even before you accept a file. The same goes for anyone who joins your pairing code.
 - WebRTC uses Cloudflare's STUN server (`stun.cloudflare.com`) to discover how to reach your device across NAT.

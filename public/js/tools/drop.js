@@ -20,6 +20,7 @@ import {
   ACK_TIMEOUT_MS,
   barParts,
   CHUNK_SIZE,
+  CONFIRM_TIMEOUT_MS,
   createSerialQueue,
   detectDevice,
   formatBytes,
@@ -106,6 +107,7 @@ function initPage() {
   let pendingFile = null;
   let activeTransfer = null;
   let activeBlobUrl = null;
+  let savedCard = null; // the received file on screen, until it is cleared or replaced
   let connectSeq = 0;
 
   function setStatus(msg, cls = 'dim') {
@@ -113,7 +115,13 @@ function initPage() {
     statusEl.textContent = msg;
   }
 
+  /** Replace the output, keeping a received file that has not been cleared. */
+  function show(...nodes) {
+    outEl.replaceChildren(...(savedCard ? [savedCard] : []), ...nodes);
+  }
+
   function revokeBlob() {
+    savedCard = null;
     if (activeBlobUrl) {
       URL.revokeObjectURL(activeBlobUrl);
       activeBlobUrl = null;
@@ -202,6 +210,7 @@ function initPage() {
     activeTransfer = null;
     t.cancelled = true;
     clearTimers(t);
+    if (t.sas && !t.done) show(); // its prompt or progress must not outlive it
 
     const closeAll = () => {
       try { t.dc?.close(); } catch { /* ignore */ }
@@ -346,7 +355,7 @@ function initPage() {
       detailEl,
       el('div', 'row', cancelBtn),
     );
-    outEl.replaceChildren(card);
+    show(card);
 
     return {
       update(done, total, startedAt) {
@@ -368,6 +377,32 @@ function initPage() {
         cancelBtn.hidden = true;
       },
     };
+  }
+
+  /** The sender's half of the check: compare codes, then send or cancel. */
+  function askSender(t, onConfirm) {
+    const sendBtn = el('button', '', 'codes match, send');
+    sendBtn.type = 'button';
+    sendBtn.addEventListener('click', onConfirm, { once: true });
+    const cancelBtn = el('button', '', 'cancel');
+    cancelBtn.type = 'button';
+    cancelBtn.addEventListener('click', () => {
+      cleanupTransfer(true, 'sender cancelled');
+      setStatus('transfer cancelled, nothing was sent', 'dim');
+      show();
+    });
+    setStatus('check the code before sending', 'warn');
+    show(sec(
+      'confirm the device',
+      kv([
+        ['device', peerLabel(t.peerId)],
+        ['file', sanitizeFilename(t.file.name)],
+        ['size', formatBytes(t.file.size)],
+        ['verify code', t.sas, 'big'],
+      ]),
+      el('p', 'warn', 'send only if your other device shows this same code. if it shows a different code or none, cancel: a stranger may have connected.'),
+      el('div', 'row', sendBtn, cancelBtn),
+    ));
   }
 
   async function startSend(peerId, file) {
@@ -404,6 +439,8 @@ function initPage() {
       cancelled: false,
       file,
       expectedHash: null,
+      confirmed: false, // set only by the person sending
+      sending: false,
       handshakeTimer: null,
       ackTimer: null,
     };
@@ -430,6 +467,32 @@ function initPage() {
 
     let view = null;
     const enqueue = createSerialQueue();
+
+    async function sendMeta() {
+      if (t.cancelled || t.confirmed) return;
+      t.confirmed = true;
+      clearTimers(t);
+      const meta = {
+        name: sanitizeFilename(file.name),
+        size: file.size,
+        mime: file.type || 'application/octet-stream',
+      };
+      view = makeProgressView('sending file', peerLabel(peerId), meta.name, meta.size, t.sas, () => {
+        cleanupTransfer(true, 'sender cancelled');
+        setStatus('transfer cancelled', 'dim');
+        show();
+      });
+      view.setDetail('waiting for recipient to accept...');
+      setStatus('waiting for the other device to accept...', 'dim');
+      try {
+        const frame = await encryptFrame(t.sendKey, t.prefix, t.sendSeq++, FRAME.META, encoder.encode(JSON.stringify(meta)));
+        if (!t.cancelled) dc.send(frame);
+      } catch (err) {
+        if (t.cancelled) return;
+        cleanupTransfer(true, 'error');
+        setStatus(`error: ${err.message}`, 'err');
+      }
+    }
 
     // Commit-before-reveal step 1: send SHA-256(pubA) before seeing pubB.
     dc.addEventListener('open', async () => {
@@ -462,21 +525,15 @@ function initPage() {
           t.sas = session.sas;
           clearTimers(t);
 
-          const meta = {
-            name: sanitizeFilename(file.name),
-            size: file.size,
-            mime: file.type || 'application/octet-stream',
-          };
-          const metaFrame = await encryptFrame(t.sendKey, t.prefix, t.sendSeq++, FRAME.META, encoder.encode(JSON.stringify(meta)));
-          dc.send(metaFrame);
-
-          setStatus('waiting for the other device to accept...', 'dim');
-          view = makeProgressView('sending file', peerLabel(peerId), meta.name, meta.size, t.sas, () => {
-            cleanupTransfer(true, 'sender cancelled');
-            setStatus('transfer cancelled', 'dim');
-            outEl.replaceChildren();
-          });
-          view.setDetail('waiting for recipient to accept...');
+          // Nothing about the file, not even its name, leaves until the sender confirms the code.
+          // The other end could be a stranger who guessed the pairing code or shares this network.
+          t.handshakeTimer = setTimeout(() => {
+            if (activeTransfer !== t || t.confirmed) return;
+            cleanupTransfer(true, 'not confirmed');
+            setStatus('nothing was sent: the code was not confirmed in time', 'warn');
+            show();
+          }, CONFIRM_TIMEOUT_MS);
+          askSender(t, sendMeta);
           return;
         }
 
@@ -486,13 +543,13 @@ function initPage() {
         if (frame.kind === FRAME.DECLINE) {
           cleanupTransfer(false);
           setStatus('the other device declined the file', 'warn');
-          outEl.replaceChildren();
+          show();
           return;
         }
         if (frame.kind === FRAME.CANCEL) {
           cleanupTransfer(false);
           setStatus('transfer cancelled by the other device', 'warn');
-          outEl.replaceChildren();
+          show();
           return;
         }
         if (frame.kind === FRAME.ACK) {
@@ -502,6 +559,7 @@ function initPage() {
             view?.setDetail(`sent and verified by recipient (sha-256 ${t.expectedHash.slice(0, 12)}...)`, 'ok');
             view?.hideCancel();
             setStatus('file sent and verified', 'ok');
+            t.done = true;
             cleanupTransfer(false);
           } else {
             throw new Error('recipient reported integrity mismatch');
@@ -509,6 +567,8 @@ function initPage() {
           return;
         }
         if (frame.kind === FRAME.ACCEPT) {
+          if (!t.confirmed || t.sending) throw new Error('unexpected accept from the other device');
+          t.sending = true;
           setStatus('encrypting and sending...', 'dim');
           const bytes = new Uint8Array(await file.arrayBuffer());
           const startedAt = performance.now();
@@ -575,7 +635,6 @@ function initPage() {
     if (!offerData || offerData.type !== 'offer' || typeof offerData.sdp !== 'string') {
       return;
     }
-    revokeBlob();
 
     const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
     const kp = await generateKeyPair();
@@ -629,7 +688,23 @@ function initPage() {
     pc.addEventListener('datachannel', ev => {
       const dc = ev.channel;
       dc.binaryType = 'arraybuffer';
+      if (t.dc) { dc.close(); return; } // one channel per transfer
       t.dc = dc;
+
+      const makeDeclineBtn = () => {
+        const btn = el('button', '', 'decline');
+        btn.type = 'button';
+        btn.addEventListener('click', async () => {
+          if (t.cancelled) return;
+          try {
+            dc.send(await encryptFrame(t.sendKey, t.prefix, t.sendSeq++, FRAME.DECLINE, encoder.encode('{"reason":"declined"}')));
+          } catch { /* the channel is already closing */ }
+          cleanupTransfer(true, 'declined');
+          setStatus('transfer declined', 'dim');
+          show();
+        });
+        return btn;
+      };
 
       dc.addEventListener('message', msgEv => {
         enqueue(async () => {
@@ -654,6 +729,23 @@ function initPage() {
             t.sendKey = session.sendKey;
             t.recvKey = session.recvKey;
             t.sas = session.sas;
+            clearTimers(t);
+            t.handshakeTimer = setTimeout(() => {
+              if (activeTransfer !== t || t.meta) return;
+              cleanupTransfer(true, 'not confirmed');
+              setStatus('the other device did not confirm in time', 'warn');
+              show();
+            }, CONFIRM_TIMEOUT_MS);
+            setStatus(`${peerLabel(peerId)} wants to send a file`, 'warn');
+            show(sec(
+              'incoming connection',
+              kv([
+                ['from', peerLabel(peerId)],
+                ['verify code', t.sas, 'big'],
+              ]),
+              el('p', 'dim', 'check that the sending device shows this same code, then confirm there.'),
+              el('div', 'row', makeDeclineBtn()),
+            ));
             return;
           }
 
@@ -663,15 +755,15 @@ function initPage() {
           if (frame.kind === FRAME.CANCEL) {
             cleanupTransfer(false);
             setStatus('sender cancelled the transfer', 'warn');
-            outEl.replaceChildren();
+            show();
             return;
           }
 
           if (frame.kind === FRAME.META && !t.meta) {
             clearTimers(t);
             const rawMeta = JSON.parse(decoder.decode(frame.payload));
-            const size = Number(rawMeta.size);
-            if (!Number.isFinite(size) || size < 0 || size > MAX_FILE_SIZE) {
+            const size = rawMeta.size;
+            if (!Number.isSafeInteger(size) || size < 0 || size > MAX_FILE_SIZE) {
               throw new Error('file size exceeds safety limit');
             }
             t.meta = {
@@ -682,36 +774,24 @@ function initPage() {
 
             const acceptBtn = el('button', '', 'accept');
             acceptBtn.type = 'button';
-            const declineBtn = el('button', '', 'decline');
-            declineBtn.type = 'button';
 
             acceptBtn.addEventListener('click', async () => {
               if (t.cancelled || t.accepted) return;
               t.accepted = true;
+              revokeBlob(); // only an accepted file may replace the last one
               t.startedAt = performance.now();
               setStatus('receiving encrypted file...', 'dim');
               t.view = makeProgressView('receiving file', peerLabel(peerId), t.meta.name, t.meta.size, t.sas, () => {
                 cleanupTransfer(true, 'receiver cancelled');
                 setStatus('transfer cancelled', 'dim');
-                outEl.replaceChildren();
+                show();
               });
               const acc = await encryptFrame(t.sendKey, t.prefix, t.sendSeq++, FRAME.ACCEPT, encoder.encode('{"ok":true}'));
               dc.send(acc);
             });
 
-            declineBtn.addEventListener('click', async () => {
-              if (t.cancelled) return;
-              try {
-                const dec = await encryptFrame(t.sendKey, t.prefix, t.sendSeq++, FRAME.DECLINE, encoder.encode('{"reason":"declined"}'));
-                dc.send(dec);
-              } catch { /* ignore */ }
-              cleanupTransfer(false);
-              setStatus('transfer declined', 'dim');
-              outEl.replaceChildren();
-            });
-
             setStatus(`incoming file from ${peerLabel(peerId)}`, 'warn');
-            outEl.replaceChildren(sec(
+            show(sec(
               'incoming file',
               kv([
                 ['from', peerLabel(peerId)],
@@ -719,13 +799,14 @@ function initPage() {
                 ['size', formatBytes(t.meta.size)],
                 ['verify code', `${t.sas}  (match this on the sending device)`, 'big'],
               ]),
-              el('div', 'row', acceptBtn, declineBtn),
+              el('div', 'row', acceptBtn, makeDeclineBtn()),
             ));
             return;
           }
 
           if (frame.kind === FRAME.CHUNK) {
             if (!t.accepted || !t.meta) throw new Error('received data before consent');
+            if (!frame.payload.byteLength) throw new Error('empty chunk');
             t.receivedBytes += frame.payload.byteLength;
             if (t.receivedBytes > t.meta.size) {
               throw new Error('sender exceeded declared file size');
@@ -778,11 +859,12 @@ function initPage() {
             clearBtn.type = 'button';
             clearBtn.addEventListener('click', () => {
               revokeBlob();
-              outEl.replaceChildren();
+              show();
               setStatus('');
             });
 
-            outEl.replaceChildren(sec(
+            t.done = true;
+            savedCard = sec(
               'received file',
               kv([
                 ['from', peerLabel(peerId)],
@@ -791,7 +873,8 @@ function initPage() {
                 ['integrity', el('span', '', tag('VERIFIED', 'ok'), ` sha-256 ${actualHash.slice(0, 12)}...`)],
               ]),
               el('div', 'row', saveLink, clearBtn),
-            ));
+            );
+            show();
             setStatus('file received and verified', 'ok');
             setTimeout(() => { if (activeTransfer === t) cleanupTransfer(false); }, 100);
             // Trigger automatic save; the save button remains visible if the browser blocks it.
@@ -832,7 +915,8 @@ function initPage() {
     }
     if (kind === 'bye' && activeTransfer?.peerId === from) {
       cleanupTransfer(false);
-      setStatus(data?.reason === 'busy' ? 'that device is busy with another transfer' : 'transfer closed by the other device', 'warn');
+      const reasons = { busy: 'that device is busy with another transfer', declined: 'the other device declined the file' };
+      setStatus(Object.hasOwn(reasons, data?.reason) ? reasons[data.reason] : 'transfer closed by the other device', 'warn');
     }
   }
 
@@ -845,7 +929,8 @@ function initPage() {
       codePanel.hidden = next !== 'code';
       myCodeBox.hidden = true;
       setStatus('');
-      outEl.replaceChildren();
+      revokeBlob();
+      show();
       connect(next, null);
     });
   }
@@ -900,7 +985,7 @@ function initPage() {
     e.preventDefault();
     cleanupTransfer(true, 'cancelled');
     setStatus('transfer cancelled', 'dim');
-    outEl.replaceChildren();
+    show();
   });
 
   addEventListener('beforeunload', () => {

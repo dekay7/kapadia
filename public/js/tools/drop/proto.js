@@ -5,6 +5,7 @@ export const CHUNK_SIZE = 16 * 1024; // 16 KB: universally safe WebRTC DataChann
 export const MAX_FILE_SIZE = 512 * 1024 * 1024; // 512 MB browser memory safety cap
 export const HIGH_WATER_MARK = 1024 * 1024; // 1 MB DataChannel backpressure threshold
 export const HANDSHAKE_TIMEOUT_MS = 15_000; // Auto-clear stalled pre-consent offers after 15s
+export const CONFIRM_TIMEOUT_MS = 120_000; // Time for the sender to compare codes and confirm
 export const ACK_TIMEOUT_MS = 15_000; // Wait up to 15s for receiver SHA-256 ACK
 
 export const FRAME = {

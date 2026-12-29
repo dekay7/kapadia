@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import worker from '../drop-signaling.js';
@@ -10,11 +11,12 @@ import {
   hashLanKey,
   isAllowedOrigin,
   isValidSignalData,
-  LAN_JOIN_LIMIT_PER_MIN,
   MAX_SIGNAL_BYTES,
+  MSG_WINDOW_LIMIT,
   normalizeCode,
   sanitizeDevice,
 } from '../functions/lib/drop-signaling-core.js';
+import { resetRateLimitState } from '../functions/lib/rate-limit.js';
 import {
   base64ToBytes,
   bytesToBase64,
@@ -321,7 +323,7 @@ test('signaling DropRoom: code rooms enforce maximum of 2 peers', async () => {
   assert.equal(ws3.sent[0].code, 'room_full');
 });
 
-test('signaling worker: health check, origin enforcement, code validation, and KV rate limit', async () => {
+test('signaling worker: health check, origin enforcement, and code validation', async () => {
   const health = await worker.fetch(new Request('https://kapadia.org/ws/drop/health'), {});
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { ok: true });
@@ -335,48 +337,100 @@ test('signaling worker: health check, origin enforcement, code validation, and K
     headers: { Upgrade: 'websocket', Origin: 'https://kapadia.org' },
   }), {});
   assert.equal(badCode.status, 400);
+});
 
-  // Rate limit kicks in after CODE_JOIN_LIMIT_PER_MIN attempts.
-  const store = new Map();
+/** Routes stubs to real DropRoom objects, as the platform does. RATE_LIMIT throws if touched. */
+function makeEnv() {
+  const objects = new Map();
+  const names = [];
+  const boom = async () => { throw new Error('KV must not be used'); };
   const env = {
-    RATE_LIMIT: {
-      async get(k) { return store.get(k) ?? null; },
-      async put(k, v) { store.set(k, v); },
-    },
+    RATE_LIMIT: { get: boom, put: boom },
     DROP_ROOM: {
-      idFromName: (n) => n,
-      get: () => ({ fetch: async () => new Response('ok', { status: 200 }) }),
+      idFromName: name => name,
+      get(name) {
+        names.push(name);
+        if (!objects.has(name)) objects.set(name, name.startsWith('limit:') ? makeRoom().room : { fetch: async () => new Response('ok') });
+        return objects.get(name);
+      },
     },
   };
-  for (let i = 0; i < CODE_JOIN_LIMIT_PER_MIN; i++) {
-    const res = await worker.fetch(new Request('https://kapadia.org/ws/drop?mode=code&code=123456', {
-      headers: { Upgrade: 'websocket', Origin: 'https://kapadia.org', 'CF-Connecting-IP': '198.51.100.5' },
-    }), env);
-    assert.equal(res.status, 200);
-  }
-  const blocked = await worker.fetch(new Request('https://kapadia.org/ws/drop?mode=code&code=123456', {
-    headers: { Upgrade: 'websocket', Origin: 'https://kapadia.org', 'CF-Connecting-IP': '198.51.100.5' },
-  }), env);
-  assert.equal(blocked.status, 429);
+  return { env, names, rooms: prefix => new Set(names.filter(n => n.startsWith(prefix))) };
+}
 
-  // LAN mode is also rate-limited per IP and hashes deterministically without ROOM_SALT.
-  const lanRooms = new Set();
-  const lanEnv = {
-    RATE_LIMIT: env.RATE_LIMIT,
-    DROP_ROOM: {
-      idFromName: (n) => { lanRooms.add(n); return n; },
-      get: () => ({ fetch: async () => new Response('ok', { status: 200 }) }),
-    },
-  };
-  for (let i = 0; i < LAN_JOIN_LIMIT_PER_MIN; i++) {
-    const res = await worker.fetch(new Request('https://kapadia.org/ws/drop?mode=lan', {
-      headers: { Upgrade: 'websocket', Origin: 'https://kapadia.org', 'CF-Connecting-IP': '198.51.100.9' },
-    }), lanEnv);
-    assert.equal(res.status, 200);
+const join = (env, ip, query) => worker.fetch(new Request(`https://kapadia.org/ws/drop?${query}`, {
+  headers: { Upgrade: 'websocket', Origin: 'https://kapadia.org', 'CF-Connecting-IP': ip },
+}), env);
+
+test('signaling: parallel code guesses share one strict limit with no KV and no raw IP', async () => {
+  const { env, names, rooms } = makeEnv();
+  const statuses = [];
+  // Clearing the edge counter each time stands in for guesses spread over many isolates.
+  await Promise.all(Array.from({ length: 200 }, async (_, i) => {
+    resetRateLimitState();
+    statuses.push((await join(env, '198.51.100.5', `mode=code&code=${100000 + i}`)).status);
+  }));
+  assert.equal(statuses.filter(s => s === 200).length, CODE_JOIN_LIMIT_PER_MIN);
+  assert.equal(statuses.filter(s => s === 429).length, 200 - CODE_JOIN_LIMIT_PER_MIN);
+  assert.equal(rooms('code:').size, CODE_JOIN_LIMIT_PER_MIN);
+  assert.ok(names.every(n => !n.includes('198.51.100.5')));
+
+  // Someone else is unaffected.
+  assert.equal((await join(env, '198.51.100.6', 'mode=code&code=123456')).status, 200);
+});
+
+test('signaling: changing address inside one IPv6 /64 does not reset the guess limit', async () => {
+  resetRateLimitState();
+  const { env } = makeEnv();
+  let allowed = 0;
+  for (let i = 1; i <= 60; i++) {
+    if ((await join(env, `2606:4700:10:20::${i.toString(16)}`, 'mode=code&code=123456')).status === 200) allowed++;
   }
-  assert.equal(lanRooms.size, 1);
-  const lanBlocked = await worker.fetch(new Request('https://kapadia.org/ws/drop?mode=lan', {
-    headers: { Upgrade: 'websocket', Origin: 'https://kapadia.org', 'CF-Connecting-IP': '198.51.100.9' },
-  }), lanEnv);
-  assert.equal(lanBlocked.status, 429);
+  assert.equal(allowed, CODE_JOIN_LIMIT_PER_MIN);
+});
+
+test('signaling: the guess limit clears after its window', () => {
+  const { room } = makeRoom();
+  const start = 1_800_000_000_000;
+  for (let i = 0; i < CODE_JOIN_LIMIT_PER_MIN; i++) assert.equal(room._countJoin(start + i), true);
+  assert.equal(room._countJoin(start + 59_000), false);
+  assert.equal(room._countJoin(start + 60_000), true);
+});
+
+test('signaling: devices on one IPv6 network meet, other networks do not', async () => {
+  resetRateLimitState();
+  const { env, rooms } = makeEnv();
+  await join(env, '2606:4700:1:2::aaaa', 'mode=lan');
+  await join(env, '2606:4700:1:2::bbbb', 'mode=lan');
+  assert.equal(rooms('lan:').size, 1);
+  await join(env, '2606:4700:1:3::aaaa', 'mode=lan');
+  assert.equal(rooms('lan:').size, 2);
+});
+
+test('signaling: a forwarded-for header cannot choose the nearby room', async () => {
+  resetRateLimitState();
+  const { env, rooms } = makeEnv();
+  for (const spoof of ['8.8.8.8', '9.9.9.9']) {
+    await worker.fetch(new Request('https://kapadia.org/ws/drop?mode=lan', {
+      headers: { Upgrade: 'websocket', Origin: 'https://kapadia.org', 'X-Forwarded-For': spoof },
+    }), env);
+  }
+  assert.equal(rooms('lan:').size, 1);
+});
+
+test('signaling: floods end the connection, oversized messages included', async () => {
+  for (const message of ['{}', 'x'.repeat(MAX_SIGNAL_BYTES + 1)]) {
+    const { room, sockets } = makeRoom();
+    await room.fetch(new Request('https://kapadia.org/ws/drop?mode=lan', { headers: { Upgrade: 'websocket' } }));
+    const [ws] = [...sockets];
+    for (let i = 0; i < MSG_WINDOW_LIMIT; i++) room.webSocketMessage(ws, message);
+    assert.equal(ws.closed, null);
+    for (let i = 0; i < 500; i++) room.webSocketMessage(ws, message);
+    assert.equal(ws.closed?.code, 4008);
+    assert.equal(ws.sent.filter(m => m.code === 'rate_limited').length, 1);
+  }
+});
+
+test('drop config: the signaling worker has no KV to exhaust', () => {
+  assert.doesNotMatch(readFileSync(new URL('../wrangler-drop.toml', import.meta.url), 'utf8'), /kv_namespaces/);
 });
