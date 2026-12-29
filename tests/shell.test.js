@@ -24,7 +24,8 @@ test('suggestions always start with what was typed', () => {
 });
 
 test('completion offers the right words', () => {
-  assert.deepEqual(complete('s').sort(), ['scan', 'speed', 'stream', 'subnet']);
+  assert.deepEqual(complete('s').sort(), ['scan', 'speed', 'subnet']);
+  assert.deepEqual(complete('w'), ['webcam']);
   assert.deepEqual(complete('man '), manuals.map(m => `man ${m}`));
   assert.deepEqual(complete('cd man/'), manuals.map(m => `cd man/${m}`));
   assert.deepEqual(complete('ma'), ['man']); // not "man dns" before the space
@@ -60,6 +61,10 @@ test('v1 paths and aliases still work', () => {
   assert.deepEqual(parse('cd exif'), { go: '/meta/' });
   assert.deepEqual(parse('man exif'), { go: '/man/meta/' });
   assert.deepEqual(parse('cd man/exif'), { go: '/man/meta/' });
+  assert.deepEqual(parse('stream'), { go: '/webcam/' });
+  assert.deepEqual(parse('cd stream'), { go: '/webcam/' });
+  assert.deepEqual(parse('man stream'), { go: '/man/webcam/' });
+  assert.deepEqual(parse('cd man/stream'), { go: '/man/webcam/' });
 });
 
 test('unknown input prints an error and goes nowhere', () => {

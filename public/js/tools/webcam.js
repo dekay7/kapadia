@@ -5,7 +5,7 @@
 import { $, el, onArg, tag } from '../lib.js';
 import { createSerialQueue, detectDevice, generatePairSecret, ICE_SERVERS } from './drop/proto.js';
 import { qrSvg } from './drop/qr.js';
-import { deriveStream, parseStreamFragment, retryDelay, signSdp, streamLink, streamWsUrl, verifySdp } from './stream/proto.js';
+import { deriveStream, parseStreamFragment, retryDelay, signSdp, streamLink, streamWsUrl, verifySdp } from './webcam/proto.js';
 
 const PING_MS = 25_000;
 const LEAVE_GRACE_MS = 10_000; // a viewer whose signaling blips keeps its video this long

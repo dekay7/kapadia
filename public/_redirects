@@ -9,6 +9,11 @@
 /man/exif /man/meta/ 301
 /man/exif/ /man/meta/ 301
 /man/exif.md /man/meta.md 301
+/stream /webcam/ 301
+/stream/ /webcam/ 301
+/man/stream /man/webcam/ 301
+/man/stream/ /man/webcam/ 301
+/man/stream.md /man/webcam.md 301
 /docs /man/ 301
 /docs/ /man/ 301
 /docs/exif/ /man/meta/ 301

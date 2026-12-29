@@ -1,4 +1,4 @@
-// Links, keys and signed handshakes for kapadia.org/stream. No page wiring, so node can test it.
+// Links, keys and signed handshakes for kapadia.org/webcam. No page wiring, so node can test it.
 import { base64ToBytes, bytesToBase64 } from '../drop/crypto.js';
 import { secretToText, textToSecret } from '../drop/proto.js';
 
@@ -6,7 +6,7 @@ const encoder = new TextEncoder();
 
 /** The secret sits in the fragment, which browsers never send to a server. role: camera | view */
 export function streamLink(origin, role, secret) {
-  return `${origin}/stream/#${role}.${secretToText(secret)}`;
+  return `${origin}/webcam/#${role}.${secretToText(secret)}`;
 }
 
 /** Read "view.<secret>" from a link. Returns { role, secret } or null. */

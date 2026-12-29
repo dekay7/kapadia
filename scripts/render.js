@@ -30,8 +30,8 @@ const TERMS = [
   [/\bapi\b/gi, 'API'],
   [/\bqr\b/gi, 'QR'],
   [/\bbase64\b/gi, 'Base64'],
-  [/\bcloudflare\b/gi, 'Cloudflare'],
-  [/\bvirustotal\b/gi, 'VirusTotal'],
+  [/(?<![.\w])cloudflare(?![.\w])/gi, 'Cloudflare'],
+  [/(?<![.\w])virustotal(?![.\w])/gi, 'VirusTotal'],
 ];
 
 function prose(text) {
@@ -57,7 +57,7 @@ function load(dir) {
 
 const NAV = [
   ['/api/', 'API'],
-  ['/man/', 'Manuals'],
+  ['/man/', 'Docs'],
   ['/about/', 'About'],
   ['/privacy/', 'Privacy'],
 ];
@@ -76,10 +76,13 @@ function topbar(url) {
 function terminalHero() {
   return `<div class="terminal" id="terminal">
   <div class="terminal-bar">
-    <span class="terminal-label">terminal</span>
+    <h1 class="terminal-title">Security and network tools</h1>
     <button type="button" class="terminal-curl" data-copy="curl kapadia.org" title="Copy curl command">curl kapadia.org</button>
   </div>
-  <dl class="kv" id="visitor" hidden></dl>
+  <div class="terminal-meta">
+    <p class="terminal-intro">Most run in your browser. Nothing is logged.</p>
+    <dl class="kv" id="visitor" hidden></dl>
+  </div>
   <div class="terminal-body">
     <output class="prompt-log" id="prompt-log"></output>
     <form class="prompt" id="prompt" data-focus>
@@ -150,9 +153,34 @@ function write(file, text) {
   writeFileSync(target, text);
 }
 
+const ICONS = {
+  speed: '<path d="M4.93 17a9 9 0 1 1 14.14 0"/><path d="M12 14l4-4"/><circle cx="12" cy="14" r="1.25"/>',
+  drop: '<path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
+  leak: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="3"/>',
+  webcam: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3"/>',
+  subnet: '<circle cx="12" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M12 7.5V12M6 16.5V14a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2.5"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l2.5-2.5a5 5 0 0 0-7.07-7.07l-1.5 1.5"/><path d="M14 11a5 5 0 0 0-7.54-.54l-2.5 2.5a5 5 0 0 0 7.07 7.07l1.5-1.5"/>',
+  email: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  quarantine: '<path d="m4 17 6-5-6-5"/><path d="M12 19h8"/>',
+  scan: '<path d="M12 3 4 6v6c0 5 3.4 8.2 8 9.5 4.6-1.3 8-4.5 8-9.5V6l-8-3Z"/><path d="m9 12 2 2 4-4"/>',
+  dns: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a13 13 0 0 1 0 18 13 13 0 0 1 0-18Z"/>',
+  chain: '<path d="m8 7-5 5 5 5"/><path d="m16 7 5 5-5 5"/><path d="m14 5-4 14"/>',
+  osint: '<circle cx="10" cy="8" r="4"/><path d="M3 20a7 7 0 0 1 11-5.7"/><circle cx="17.5" cy="16.5" r="2.5"/><path d="m19.5 18.5 2 2"/>',
+  meta: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>',
+  hash: '<path d="M5 9h14"/><path d="M5 15h14"/><path d="M10 4 8 20"/><path d="M16 4l-2 16"/>',
+  encode: '<path d="m7 4-4 4 4 4"/><path d="M3 8h15"/><path d="m17 20 4-4-4-4"/><path d="M21 16H6"/>',
+  jwt: '<circle cx="8" cy="15" r="4"/><path d="m11 12 8-8"/><path d="m16 7 2 2"/><path d="m18.5 4.5 2 2"/>',
+};
+
+function toolIcon(name) {
+  const paths = ICONS[name];
+  if (!paths) throw new Error(`scripts/render.js: missing icon for tool "${name}"`);
+  return `<span class="tool-icon" aria-hidden="true"><svg viewBox="0 0 24 24">${paths}</svg></span>`;
+}
+
 const toolCards = items => `<ul class="tool-grid">
 ${items.map(t =>
-  `<li><a href="/${t.name}/"><span class="card-head"><strong>${esc(t.title)}</strong><code>${esc(t.name)}</code></span><span class="card-desc">${esc(prose(t.desc))}</span></a></li>`).join('\n')}
+  `<li><a href="/${t.name}/">${toolIcon(t.name)}<span class="card-body"><span class="card-head"><strong>${esc(t.title)}</strong><code>${esc(t.name)}</code></span><span class="card-desc">${esc(prose(t.desc))}</span></span></a></li>`).join('\n')}
 </ul>`;
 
 const toolSection = (title, items) => `<section class="sec">
@@ -195,8 +223,11 @@ for (const t of tools) {
     url: `/${t.name}/`, title: t.title, desc: t.desc,
     body: `<header class="page-head">
   <div class="page-title">
-    <h1>${esc(t.title)}</h1>
-    <a class="man-link" href="/man/${t.name}/">Guide</a>
+    <div class="page-heading">
+      ${toolIcon(t.name)}
+      <h1>${esc(t.title)}</h1>
+    </div>
+    <a class="man-link" href="/man/${t.name}/">Docs</a>
   </div>
   <p class="page-note">${esc(prose(t.note))}</p>
 </header>
@@ -221,10 +252,10 @@ for (const m of manuals) {
   const tool = tools.find(t => t.name === m.name);
   const actions = [
     tool ? `<a class="man-link" href="/${m.name}/">Open tool</a>` : '',
-    '<a class="man-link" href="/man/">All manuals</a>',
+    '<a class="man-link" href="/man/">All docs</a>',
   ].filter(Boolean).join('');
   write(`man/${m.name}/index.html`, page({
-    url: `/man/${m.name}/`, title: `${m.title} manual`, desc: m.desc,
+    url: `/man/${m.name}/`, title: `${m.title} docs`, desc: m.desc,
     body: `<header class="page-head">
   <div class="page-title">
     <h1>${esc(m.title)}</h1>
@@ -239,10 +270,10 @@ ${html}</article>`,
 
 // v1 linked to /docs/#tool-dns (which redirects to /man/#tool-dns). Those ids still land on the right row.
 write('man/index.html', page({
-  url: '/man/', title: 'Manuals', desc: 'Manuals for every tool, the JSON API, and curl kapadia.org.',
+  url: '/man/', title: 'Docs', desc: 'Docs for every tool, the JSON API, and curl kapadia.org.',
   body: `<header class="page-head">
-  <h1>Manuals</h1>
-  <p class="page-note">Guides for every tool, the JSON API, and curl kapadia.org.</p>
+  <h1>Docs</h1>
+  <p class="page-note">Docs for every tool, the JSON API, and curl kapadia.org.</p>
 </header>
 ${ls(manuals.map(m => [`/man/${m.name}/`, m.title, m.desc, m.was || `tool-${m.name}`]))}`,
 }));
@@ -269,13 +300,7 @@ for (const p of pages) {
 write('index.html', page({
   home: true, url: '/', title: 'kapadia.org', desc: 'Small security and network tools that run in your browser or at the edge.',
   // functions/_middleware.js fills #visitor in before the page is sent.
-  body: `<section class="hero">
-  <div class="hero-copy">
-    <h1>Security and network tools</h1>
-    <p class="lead">Most tools run in your browser. Nothing is logged.</p>
-  </div>
-${terminalHero()}
-</section>
+  body: `${terminalHero()}
 ${groups.map(g => toolSection(g, tools.filter(t => t.group === g))).join('\n')}`,
 }));
 

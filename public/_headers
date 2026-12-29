@@ -9,7 +9,7 @@
   Link: </llms.txt>; rel="describedby"; type="text/markdown", </openapi.json>; rel="service-desc"; type="application/openapi+json"
 
 # The only page that may ask for the camera.
-/stream/*
+/webcam/*
   ! Permissions-Policy
   Permissions-Policy: camera=(self), microphone=(), geolocation=()
 

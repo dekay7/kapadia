@@ -5,7 +5,7 @@ const dirs = [...pages, 'man'];
 const builtins = ['man', 'ls', 'cd', ...pages, 'help', 'clear'];
 const usage = [
   '<tool> [input]   open a tool, e.g. dns example.com',
-  'man <tool>       read its guide',
+  'man <tool>       read its docs',
   'api              json api cheatsheet',
   'about            about this site and me',
   'ls, cd           go back to kapadia.org',
@@ -37,7 +37,7 @@ export function complete(line) {
 }
 
 /** Turn a line into { go: url }, { print: lines } or { clear: true }. */
-const ALIASES = { exif: 'meta' };
+const ALIASES = { exif: 'meta', stream: 'webcam' };
 
 export function parse(line) {
   const [, word = '', arg = ''] = line.trim().match(/^(\S+)\s*([\s\S]*)$/) ?? [];

@@ -4,13 +4,13 @@ import { readFileSync } from 'node:fs';
 import worker from '../drop-signaling.js';
 import { DropRoom, MAX_STREAM_PEERS } from '../functions/lib/drop-signaling-core.js';
 import { generatePairSecret } from '../public/js/tools/drop/proto.js';
-import { deriveStream, parseStreamFragment, retryDelay, signSdp, streamLink, streamWsUrl, verifySdp } from '../public/js/tools/stream/proto.js';
+import { deriveStream, parseStreamFragment, retryDelay, signSdp, streamLink, streamWsUrl, verifySdp } from '../public/js/tools/webcam/proto.js';
 
 test('stream links: round-trip, keep the secret in the fragment, reject anything malformed', () => {
   const secret = generatePairSecret();
   for (const role of ['camera', 'view']) {
     const url = new URL(streamLink('https://kapadia.org', role, secret));
-    assert.equal(url.origin + url.pathname + url.search, 'https://kapadia.org/stream/');
+    assert.equal(url.origin + url.pathname + url.search, 'https://kapadia.org/webcam/');
     assert.deepEqual(parseStreamFragment(url.hash.slice(1)), { role, secret });
   }
   for (const bad of ['', 'view', 'view.', 'view.short', `admin.${'A'.repeat(22)}`, `view.${'A'.repeat(23)}`, null]) {
@@ -94,16 +94,16 @@ test('signaling: stream peers see each other\'s role, and the room has a cap', a
   assert.equal(sockets.at(-1).sent[0].code, 'room_full');
 });
 
-test('only the stream page may use the camera, and nothing may use the microphone', () => {
+test('only the webcam page may use the camera, and nothing may use the microphone', () => {
   const headers = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
   const blocks = headers.split(/\n(?=\/)/).filter(b => b.includes('camera=(self)'));
   assert.equal(blocks.length, 1);
-  assert.match(blocks[0], /^\/stream\/\*\n {2}! Permissions-Policy\n/);
+  assert.match(blocks[0], /^\/webcam\/\*\n {2}! Permissions-Policy\n/);
   assert.equal(headers.match(/microphone=\(\)/g).length, headers.match(/ {2}Permissions-Policy:/g).length);
 });
 
 test('the camera page warns, before the start button, that the link maker can watch', () => {
-  const html = readFileSync(new URL('../src/tools/stream.html', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../src/tools/webcam.html', import.meta.url), 'utf8');
   const camera = html.slice(html.indexOf('id="camera"'));
   const warning = camera.indexOf('whoever made this link can watch your camera');
   assert.ok(warning > 0 && warning < camera.indexOf('id="start"'));

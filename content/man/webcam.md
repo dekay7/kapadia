@@ -7,7 +7,7 @@ Sends your phone's camera to OBS as a browser source. There is no app to install
 
 ## Set it up
 
-1. Open `kapadia.org/stream` on your computer and press **copy the obs link**.
+1. Open `kapadia.org/webcam` on your computer and press **copy the obs link**.
 2. In OBS, add a **Browser** source, paste the link as its URL, and set the size to 1920 x 1080.
 3. Scan the QR code with your phone's camera app, open the link, and press **start camera**.
 

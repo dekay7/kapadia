@@ -154,9 +154,16 @@ main form:not(.prompt) > label:not(.drop) + *, main form:not(.prompt) > legend +
 .page-title {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 0.5rem 1rem;
+}
+
+.page-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 0;
 }
 
 .page-head h1 {
@@ -189,23 +196,7 @@ main form:not(.prompt) > label:not(.drop) + *, main form:not(.prompt) > legend +
   font-size: 0.9rem;
 }
 
-/* ── Homepage hero & terminal ─────────────────────────────────────────── */
-
-.hero > * + * { margin-top: 1.15rem; }
-
-.hero-copy h1 {
-  font-size: clamp(1.5rem, 3.2vw, 1.85rem);
-  font-weight: 650;
-  line-height: 1.2;
-  letter-spacing: -0.025em;
-  text-wrap: balance;
-}
-
-.lead {
-  margin-top: 0.4rem;
-  color: var(--dim);
-  font-size: 0.95rem;
-}
+/* ── Homepage terminal hero ───────────────────────────────────────────── */
 
 .terminal {
   background: var(--field);
@@ -225,6 +216,12 @@ main form:not(.prompt) > label:not(.drop) + *, main form:not(.prompt) > legend +
   border-bottom: 1px solid var(--line);
   font-size: 0.78rem;
   color: var(--dim);
+}
+
+.terminal-title {
+  font: inherit;
+  color: var(--fg);
+  font-weight: 500;
 }
 
 .terminal-curl {
@@ -252,9 +249,10 @@ main form:not(.prompt) > label:not(.drop) + *, main form:not(.prompt) > legend +
 }
 .terminal-curl[data-copied] { padding-right: 0.55rem; }
 .terminal-curl[data-copied]::after {
-  content: '  ' attr(data-copied);
+  content: attr(data-copied);
   position: static;
   width: auto; height: auto;
+  margin-left: 0.5rem;
   transform: none;
   background: none;
   -webkit-mask: none; mask: none;
@@ -262,11 +260,20 @@ main form:not(.prompt) > label:not(.drop) + *, main form:not(.prompt) > legend +
   font-weight: 700;
 }
 
+.terminal-meta {
+  padding: 0.7rem 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.terminal-intro {
+  color: var(--dim);
+  font-size: 0.84rem;
+}
+
 #visitor {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  padding: 0.65rem 1rem;
-  border-bottom: 1px solid var(--line);
+  margin-top: 0.5rem;
 }
 #visitor dt, #visitor dd {
   padding: 0.12rem 0;
@@ -346,8 +353,8 @@ main form:not(.prompt) > label:not(.drop) + *, main form:not(.prompt) > legend +
 
 .tool-grid a {
   display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
+  align-items: flex-start;
+  gap: 0.85rem;
   height: 100%;
   padding: 0.85rem 1rem;
   background: var(--surface);
@@ -360,6 +367,50 @@ main form:not(.prompt) > label:not(.drop) + *, main form:not(.prompt) > legend +
 .tool-grid a:hover,
 .tool-grid a:focus-visible {
   border-color: var(--accent);
+}
+
+.tool-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.15rem;
+  height: 2.15rem;
+  border-radius: var(--radius);
+  background: var(--field);
+  border: 1px solid var(--line);
+  color: var(--dim);
+}
+
+.tool-icon svg {
+  width: 1.125rem;
+  height: 1.125rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tool-grid a:hover .tool-icon,
+.tool-grid a:focus-visible .tool-icon {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.page-heading .tool-icon {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--line);
+}
+
+.card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  flex: 1;
+  min-width: 0;
 }
 
 .card-head {
@@ -648,7 +699,7 @@ button:disabled { opacity: 0.5; cursor: progress; }
   width: 100%;
   text-align: left;
   justify-content: flex-start;
-  padding: 0.65rem 3.5rem 0.65rem 0.9rem;
+  padding: 0.65rem 5.5rem 0.65rem 0.9rem;
   background: var(--field);
   color: var(--fg);
   border: 1px solid var(--line);
@@ -666,7 +717,16 @@ button:disabled { opacity: 0.5; cursor: progress; }
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5'%3E%3Crect x='5' y='5' width='8' height='8'/%3E%3Cpath d='M11 5V3H3v8h2'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5'%3E%3Crect x='5' y='5' width='8' height='8'/%3E%3Cpath d='M11 5V3H3v8h2'/%3E%3C/svg%3E") center / contain no-repeat;
 }
-.copy[data-copied]::after { content: '  ' attr(data-copied); color: var(--accent); font-weight: 700; }
+.copy[data-copied]::after {
+  content: attr(data-copied);
+  position: absolute;
+  top: 50%;
+  right: 0.85rem;
+  transform: translateY(-50%);
+  font-size: 0.78rem;
+  color: var(--accent);
+  font-weight: 700;
+}
 
 .code { position: relative; }
 .code pre { padding-right: 4.5rem; }
