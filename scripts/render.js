@@ -74,10 +74,6 @@ function topbar(url) {
 
 function terminalHero() {
   return `<div class="terminal" id="terminal">
-  <div class="terminal-bar">
-    <span class="terminal-label">terminal</span>
-    <button type="button" class="terminal-curl" data-copy="curl kapadia.org" title="Copy curl command">curl kapadia.org</button>
-  </div>
   <dl class="kv" id="visitor" hidden></dl>
   <div class="terminal-body">
     <output class="prompt-log" id="prompt-log"></output>
