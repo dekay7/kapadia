@@ -76,13 +76,10 @@ function topbar(url) {
 function terminalHero() {
   return `<div class="terminal" id="terminal">
   <div class="terminal-bar">
-    <h1 class="terminal-title">Security and network tools</h1>
+    <span class="terminal-label">terminal</span>
     <button type="button" class="terminal-curl" data-copy="curl kapadia.org" title="Copy curl command">curl kapadia.org</button>
   </div>
-  <div class="terminal-meta">
-    <p class="terminal-intro">Most run in your browser. Nothing is logged.</p>
-    <dl class="kv" id="visitor" hidden></dl>
-  </div>
+  <dl class="kv" id="visitor" hidden></dl>
   <div class="terminal-body">
     <output class="prompt-log" id="prompt-log"></output>
     <form class="prompt" id="prompt" data-focus>
@@ -300,7 +297,8 @@ for (const p of pages) {
 write('index.html', page({
   home: true, url: '/', title: 'kapadia.org', desc: 'Small security and network tools that run in your browser or at the edge.',
   // functions/_middleware.js fills #visitor in before the page is sent.
-  body: `${terminalHero()}
+  body: `<h1 class="sr-only">kapadia.org</h1>
+${terminalHero()}
 ${groups.map(g => toolSection(g, tools.filter(t => t.group === g))).join('\n')}`,
 }));
 

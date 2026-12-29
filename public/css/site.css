@@ -143,6 +143,7 @@ a { color: var(--accent); text-underline-offset: 0.2em; text-decoration-thicknes
 
 main { padding-top: 2rem; }
 main > * + *, .out > * + *, main form:not(.prompt) > * + * { margin-top: 1.25rem; }
+main > .sr-only + * { margin-top: 0; }
 main form:not(.prompt) > label:not(.drop) + *, main form:not(.prompt) > legend + *, .cols label + * { margin-top: 0.35rem; }
 #status:empty { margin: 0; }
 
@@ -218,12 +219,6 @@ main form:not(.prompt) > label:not(.drop) + *, main form:not(.prompt) > legend +
   color: var(--dim);
 }
 
-.terminal-title {
-  font: inherit;
-  color: var(--fg);
-  font-weight: 500;
-}
-
 .terminal-curl {
   position: relative;
   padding: 0.2rem 1.75rem 0.2rem 0.55rem;
@@ -260,20 +255,11 @@ main form:not(.prompt) > label:not(.drop) + *, main form:not(.prompt) > legend +
   font-weight: 700;
 }
 
-.terminal-meta {
-  padding: 0.7rem 1rem;
-  border-bottom: 1px solid var(--line);
-}
-
-.terminal-intro {
-  color: var(--dim);
-  font-size: 0.84rem;
-}
-
 #visitor {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  margin-top: 0.5rem;
+  padding: 0.65rem 1rem;
+  border-bottom: 1px solid var(--line);
 }
 #visitor dt, #visitor dd {
   padding: 0.12rem 0;
