@@ -8,6 +8,11 @@
   X-Permitted-Cross-Domain-Policies: none
   Link: </llms.txt>; rel="describedby"; type="text/markdown", </openapi.json>; rel="service-desc"; type="application/openapi+json"
 
+# The only page that may ask for the camera.
+/stream/*
+  ! Permissions-Policy
+  Permissions-Policy: camera=(self), microphone=(), geolocation=()
+
 /llms.txt
   Content-Type: text/markdown; charset=utf-8
   Access-Control-Allow-Origin: *

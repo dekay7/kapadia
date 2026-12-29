@@ -1,4 +1,4 @@
-// Ephemeral WebRTC signaling logic + Durable Object class for kapadia.org/drop.
+// Ephemeral WebRTC signaling logic + Durable Object class for kapadia.org/drop and /stream.
 // Imported by drop-signaling.js (Worker entrypoint) and tests/drop.test.js.
 // No files, metadata, or signaling payloads are ever stored or logged.
 
@@ -7,6 +7,7 @@ import { enforceRateLimit, LIMITS } from './rate-limit.js';
 
 export const MAX_LAN_PEERS = 32;
 export const MAX_CODE_PEERS = 2;
+export const MAX_STREAM_PEERS = 8; // a phone, a few obs scenes, and sockets that died without closing
 export const MAX_SIGNAL_BYTES = 32 * 1024;
 export const MAX_SDP_BYTES = 24 * 1024;
 export const MAX_CANDIDATE_BYTES = 2 * 1024;
@@ -20,6 +21,7 @@ export const DEFAULT_LAN_SALT = 'kapadia-drop-lan-v1';
 const LIMIT_URL = 'https://drop.internal/limit';
 
 const ALLOWED_DEVICES = new Set(['mac', 'iphone', 'ipad', 'android', 'windows', 'linux', 'browser']);
+const STREAM_ROLES = new Set(['camera', 'view']);
 const ALLOWED_SIGNAL_KINDS = new Set(['offer', 'answer', 'ice', 'bye']);
 
 const ADJECTIVES = [
@@ -43,6 +45,11 @@ const NOUNS = [
 // when ROOM_SALT is unset. Set ROOM_SALT as a Worker secret for keyed hashing.
 function getLanSalt(env) {
   return env?.ROOM_SALT || DEFAULT_LAN_SALT;
+}
+
+function modeOf(url) {
+  const mode = url.searchParams.get('mode');
+  return mode === 'code' || mode === 'stream' ? mode : 'lan';
 }
 
 function randomHex(bytes) {
@@ -141,6 +148,10 @@ export class DropRoom {
     this.env = env;
     this.msgRates = new Map(); // peerId -> { windowStart, count }
     this.joins = { windowStart: 0, count: 0 };
+    // Answer keepalives without waking the object, so a source left open all day costs almost nothing.
+    if (globalThis.WebSocketRequestResponsePair) {
+      ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'));
+    }
   }
 
   _allSockets() {
@@ -152,7 +163,7 @@ export class DropRoom {
   }
 
   _publicPeer(peer) {
-    return { id: peer.id, name: peer.name, device: peer.device };
+    return { id: peer.id, name: peer.name, device: peer.device, role: peer.role };
   }
 
   _countJoin(now = Date.now()) {
@@ -168,9 +179,9 @@ export class DropRoom {
     }
 
     const url = new URL(request.url);
-    const mode = url.searchParams.get('mode') === 'code' ? 'code' : 'lan';
+    const mode = modeOf(url);
     const device = sanitizeDevice(url.searchParams.get('device'));
-    const maxPeers = mode === 'code' ? MAX_CODE_PEERS : MAX_LAN_PEERS;
+    const maxPeers = { code: MAX_CODE_PEERS, stream: MAX_STREAM_PEERS, lan: MAX_LAN_PEERS }[mode];
 
     const existing = [];
     const takenNames = new Set();
@@ -194,7 +205,11 @@ export class DropRoom {
       sendJson(server, {
         type: 'error',
         code: 'room_full',
-        error: mode === 'code' ? 'that pairing code is already in use by two devices' : 'too many devices on this network right now',
+        error: {
+          code: 'that pairing code is already in use by two devices',
+          stream: 'too many devices are using this stream link',
+          lan: 'too many devices on this network right now',
+        }[mode],
       });
       server.close(4003, 'room full');
       return makeWsResponse(client);
@@ -205,6 +220,7 @@ export class DropRoom {
       name: generateHandle(takenNames),
       device,
       mode,
+      role: mode === 'stream' ? url.searchParams.get('role') : undefined,
     };
     server.serializeAttachment(peer);
 
@@ -336,7 +352,7 @@ export async function handleSignalingRequest(request, env) {
   const ip = request.headers.get('CF-Connecting-IP') || '127.0.0.1';
   const clientKey = rateLimitClientKey(ip);
 
-  const mode = url.searchParams.get('mode') === 'code' ? 'code' : 'lan';
+  const mode = modeOf(url);
   let roomName;
 
   if (mode === 'code') {
@@ -349,6 +365,16 @@ export async function handleSignalingRequest(request, env) {
       return new Response('too many pairing attempts, wait a minute', { status: 429 });
     }
     roomName = `code:${code}`;
+  } else if (mode === 'stream') {
+    // The room is 128 bits derived from the link's secret, so it cannot be guessed.
+    const room = url.searchParams.get('room') ?? '';
+    if (!/^[0-9a-f]{32}$/.test(room) || !STREAM_ROLES.has(url.searchParams.get('role'))) {
+      return new Response('invalid stream link', { status: 400 });
+    }
+    if (await enforceRateLimit(env, 'stream', ip)) {
+      return new Response('too many connection attempts, wait a minute', { status: 429 });
+    }
+    roomName = `stream:${room}`;
   } else {
     if (await enforceRateLimit(env, 'drop-lan', ip)) {
       return new Response('too many connection attempts, wait a minute', { status: 429 });

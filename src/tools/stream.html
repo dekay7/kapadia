@@ -1,0 +1,33 @@
+---
+title: Phone webcam
+desc: use your phone as a webcam in obs
+group: connection and devices
+order: 3
+note: video goes directly from your phone to obs, encrypted. kapadia.org only connects the two and never sees or stores it.
+---
+<div id="setup" class="out" hidden>
+  <div class="sec">
+    <h2>1. add it to obs</h2>
+    <p><button type="button" class="copy" id="obs-link" data-copy="">copy the obs link</button></p>
+    <p class="dim">in obs, add a browser source and paste the link as its url. set the size to 1920 x 1080.</p>
+  </div>
+  <div class="sec">
+    <h2>2. open it on your phone</h2>
+    <p class="dim">scan this with your phone's camera, then press start camera:</p>
+    <div id="qr" class="qr"></div>
+  </div>
+  <p class="dim">both links keep working, so you only set this up once. bookmark the page on your phone. keep them private: anyone who has either one can watch or replace your video.</p>
+  <div class="row"><button type="button" id="new-link">new links</button></div>
+</div>
+
+<div id="camera" class="out" hidden>
+  <div class="row">
+    <button type="button" id="start">start camera</button>
+    <button type="button" id="flip" hidden>flip camera</button>
+    <button type="button" id="stop" hidden>stop</button>
+  </div>
+  <video id="preview" class="preview" aria-label="camera preview" autoplay muted playsinline hidden></video>
+  <p class="dim">hold the phone sideways for a wide picture. keep this page open and the screen on. there is no sound.</p>
+</div>
+
+<p id="status" role="status"></p>

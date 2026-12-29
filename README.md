@@ -6,7 +6,7 @@ Small security and network tools that run in your browser or at Cloudflare's edg
 
 ## Tools
 
-Speed test, link inspector, email header analyzer, Command Quarantine, supply chain auditor, DNS lookup, encoder, metadata inspector, hash generator, JWT decoder, browser fingerprint, OSINT lookup, subnet calculator, and security scan. Each lives at `/<name>/` with a manual at `/man/<name>/`. The JSON API cheatsheet is at `/api/` (full reference at `/man/api/`).
+Speed test, file drop, phone webcam for OBS, link inspector, email header analyzer, Command Quarantine, supply chain auditor, DNS lookup, encoder, metadata inspector, hash generator, JWT decoder, browser fingerprint, OSINT lookup, subnet calculator, and security scan. Each lives at `/<name>/` with a manual at `/man/<name>/`. The JSON API cheatsheet is at `/api/` (full reference at `/man/api/`).
 
 Terminal shortcuts work across the site: `Tab` autocomplete, `↑`/`↓` history, `Esc`/`Ctrl+C` to stop a running test or clear the prompt, `Ctrl+L` to clear output, `Ctrl+A`/`E`/`U` to edit the prompt line, `/` to focus the prompt, and `Ctrl+Enter` to submit a tool form.
 
@@ -24,7 +24,7 @@ src/pages/          other pages (api, about, privacy, 404)
 content/man/        manual pages in markdown
 public/             what is served: css, js, fonts, headers, redirects
 public/js/tools/    tool code
-workers/drop/       config for the file drop signaling Worker (cf)
+workers/drop/       config for the file drop and phone webcam signaling Worker (cf)
 functions/          Pages Functions: /api/*, /mcp, lib/api-registry.js, middleware
 scripts/            render.js builds pages, commands.js, llms.txt, openapi.json, mcp.json
 http-handler.js     Worker for plain HTTP curl requests
@@ -59,7 +59,7 @@ The home list, prompt completion, manual index, `/api/` table, `/mcp` tools, `/o
 
 The site is a Cloudflare Pages project. Pushing to `master` deploys it. The Pages build command must be `npm run build` with output directory `public`, because the HTML is generated. Rate limiting runs in edge memory and Cache API; the `RATE_LIMIT` KV namespace in `wrangler.toml` holds the 6-hour threat-intel cache (security scan and link inspector) and daily provider budgets.
 
-The file drop signaling Worker uses the Cloudflare CLI (`cf`), configured in `workers/drop/cloudflare.config.ts`. Pushing does not deploy it:
+The signaling Worker for file drop and phone webcam uses the Cloudflare CLI (`cf`), configured in `workers/drop/cloudflare.config.ts`. Pushing does not deploy it:
 
 ```bash
 npx cf auth login        # once per machine

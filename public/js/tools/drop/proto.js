@@ -60,18 +60,26 @@ export function generatePairSecret() {
   return crypto.getRandomValues(new Uint8Array(16));
 }
 
+/** 16 secret bytes as 22 URL-safe characters, and back. */
+export function secretToText(secret) {
+  return btoa(String.fromCharCode(...secret)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function textToSecret(text) {
+  if (!/^[A-Za-z0-9_-]{22}$/.test(text)) return null;
+  return Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+}
+
 /** The link a QR code holds. The code and secret sit in the fragment, which browsers never send to a server. */
 export function pairLink(origin, code, secret) {
-  const text = btoa(String.fromCharCode(...secret)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  return `${origin}/drop/#${code}.${text}`;
+  return `${origin}/drop/#${code}.${secretToText(secret)}`;
 }
 
 /** Read "482917.<secret>" from a scanned link. Returns { code, secret } or null. */
 export function parsePairFragment(raw) {
   const m = /^(\d{6})\.([A-Za-z0-9_-]{22})$/.exec(String(raw ?? ''));
   if (!m) return null;
-  const bin = atob(m[2].replace(/-/g, '+').replace(/_/g, '/'));
-  return { code: m[1], secret: Uint8Array.from(bin, c => c.charCodeAt(0)) };
+  return { code: m[1], secret: textToSecret(m[2]) };
 }
 
 /**

@@ -25,6 +25,7 @@ export const LIMITS = {
   mcp:       [30, 60],
   'drop-code': [20, 60],
   'drop-lan':  [30, 60],
+  stream:      [60, 60],
 };
 
 const MAX_ENTRIES = 10000;

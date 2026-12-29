@@ -274,6 +274,14 @@ button:disabled { opacity: 0.5; cursor: progress; }
 .drop:hover, .drop.over, .drop:focus-within { border-color: var(--accent); color: var(--fg); }
 .drop input { display: block; max-width: 100%; margin-top: 0.5rem; }
 
+.preview { display: block; max-width: 100%; max-height: 60vh; }
+
+/* The OBS browser source: only the picture, on a transparent page. */
+.feed { color-scheme: light; }
+.feed, .feed body { height: 100%; padding: 0; overflow: hidden; background: transparent; }
+.feed video { display: block; width: 100%; max-width: none; height: 100%; object-fit: contain; }
+.feed p { position: fixed; inset: 0; margin: auto; width: fit-content; height: fit-content; }
+
 .qr svg { display: block; width: 100%; max-width: 15rem; height: auto; }
 ::file-selector-button {
   margin-right: 1ch; padding: 0.4rem 2ch; font: inherit; color: var(--accent);

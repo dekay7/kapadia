@@ -27,7 +27,7 @@ You can also jump straight to a pairing code from the prompt with `drop 482917`.
 - The sender still presses **send** and the receiver still presses **accept**.
 - Anyone who can see or photograph the QR code can use it, so show it only to your own device. It is hidden while a device is connected, and **new code** replaces it.
 - Only scan a code that is on your own device. A link someone sends you would pair you with them.
-- This site never asks for camera access. Your phone's camera app does the scanning.
+- File drop never asks for camera access. Your phone's camera app does the scanning.
 
 ## Limits
 

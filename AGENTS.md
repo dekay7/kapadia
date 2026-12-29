@@ -55,7 +55,7 @@ Set in `public/_headers`: everything is `'self'`, plus `data:` images and `conne
 - Vendor libraries live in `public/js/vendor/`, pinned to a version. No CDN tags.
 - `blob:` images are blocked. Decode image files with `createImageBitmap(file)` and call `close()` in `finally`.
 - Data from elsewhere comes through a function under `/api/`, not the browser.
-- Do not weaken `Referrer-Policy` or `Permissions-Policy`. The speed test needs the origin referrer.
+- Do not weaken `Referrer-Policy` or `Permissions-Policy`. The one exception is the camera on `/stream/`, which cannot work without it. The speed test needs the origin referrer.
 
 ### Fetching URLs a user supplied (SSRF)
 
