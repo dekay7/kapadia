@@ -692,7 +692,82 @@ function readIsoMeta(bytes) {
     }
   };
   walk(0, bytes.length, 0);
-  return { meta, failed: false, encrypted: false, warnings: [] };
+  const warnings = [];
+  const tracks = movieTracks(bytes);
+  const data = tracks.filter(t => DATA_HANDLERS.has(t.handler)).length;
+  if (data) meta.SensorTrack = `${data} data track${data > 1 ? 's' : ''}, may log location throughout the recording`;
+  if (tracks.some(t => TEXT_HANDLERS.has(t.handler))) {
+    warnings.push('has a subtitle track. some drones write their location there, and it is not removed');
+  }
+  return { meta, failed: false, encrypted: false, warnings };
+}
+
+/** First child box of a type inside [start, end), or null. */
+function childBox(b, start, end, type) {
+  for (let pos = start; pos < end;) {
+    const box = readBoxHeader(b, pos, end);
+    if (!box) return null;
+    if (box.type === type) return box;
+    pos = box.end;
+  }
+  return null;
+}
+
+const boxPath = (b, box, ...types) => types.reduce((at, type) => at && childBox(b, at.dataStart, at.end, type), box);
+
+const handlerOf = (b, trak) => {
+  const hdlr = boxPath(b, trak, 'mdia', 'hdlr');
+  return hdlr && hdlr.size >= hdlr.headerLen + 12 ? ascii(b, hdlr.dataStart + 8, hdlr.dataStart + 12) : '';
+};
+
+// Sensor recordings. Action cameras, drones and phones log GPS here many times a second.
+const DATA_HANDLERS = new Set(['meta', 'camm']);
+const TEXT_HANDLERS = new Set(['text', 'sbtl', 'subt']); // some drones write GPS as subtitles
+
+/** Tracks of a movie as { box, handler }. */
+function movieTracks(b) {
+  const moov = childBox(b, 0, b.length, 'moov');
+  const tracks = [];
+  for (let pos = moov?.dataStart ?? 0; moov && pos < moov.end;) {
+    const box = readBoxHeader(b, pos, moov.end);
+    if (!box) break;
+    pos = box.end;
+    if (box.type === 'trak') tracks.push({ box, handler: handlerOf(b, box) });
+  }
+  return tracks;
+}
+
+/** Where a track's samples sit in the file, as [from, to] pairs. Throws if its tables do not add up. */
+function sampleRanges(b, trak) {
+  const stbl = boxPath(b, trak, 'mdia', 'minf', 'stbl');
+  const table = type => {
+    const box = stbl && childBox(b, stbl.dataStart, stbl.end, type);
+    return box ? { at: box.dataStart, end: box.end } : null;
+  };
+  const [stsz, stsc, stco, co64] = ['stsz', 'stsc', 'stco', 'co64'].map(table);
+  const chunks = stco ?? co64;
+  const wide = stco ? 4 : 8;
+  if (!stsz || !stsc || !chunks) throw new Error('a data track could not be read, so it cannot be removed');
+  const fixed = u32be(b, stsz.at + 4);
+  const samples = u32be(b, stsz.at + 8);
+  const runs = u32be(b, stsc.at + 4);
+  const chunkCount = u32be(b, chunks.at + 4);
+  if ((!fixed && stsz.at + 12 + samples * 4 > stsz.end) || stsc.at + 8 + runs * 12 > stsc.end ||
+    chunks.at + 8 + chunkCount * wide > chunks.end) throw new Error('a data track is damaged, so it cannot be removed');
+  const ranges = [];
+  let sample = 0;
+  let run = 0;
+  for (let c = 0; c < chunkCount && sample < samples; c++) {
+    while (run + 1 < runs && u32be(b, stsc.at + 8 + (run + 1) * 12) <= c + 1) run++;
+    const from = wide === 4 ? u32be(b, chunks.at + 8 + c * 4) : u64be(b, chunks.at + 8 + c * 8);
+    let to = from;
+    for (let n = u32be(b, stsc.at + 12 + run * 12); n > 0 && sample < samples; n--, sample++) {
+      to += fixed || u32be(b, stsz.at + 12 + sample * 4);
+    }
+    if (to > b.length) throw new Error('a data track is damaged, so it cannot be removed');
+    ranges.push([from, to]);
+  }
+  return ranges;
 }
 
 /** Rebuild an ISO BMFF container box, dropping metadata boxes and zeroing header timestamps. */
@@ -705,6 +780,7 @@ function rebuildIsoContainer(bytes, type, start, end, depth) {
     if (!box) break;
     pos = box.end;
     if (box.type === 'udta' || box.type === 'meta') continue;
+    if (box.type === 'trak' && DATA_HANDLERS.has(handlerOf(bytes, box))) continue;
     if (box.type === 'uuid' && box.size >= 24 && hexBytes(bytes, box.dataStart, box.dataStart + 16) === XMP_UUID) continue;
 
     if (ISO_CONTAINERS.has(box.type) && depth < 6) {
@@ -759,7 +835,16 @@ function patchChunkOffsets(moov, shiftFor) {
   walk(8, moov.length, 1);
 }
 
-export function stripIsoLossless(bytes, type) {
+export function stripIsoLossless(source, type) {
+  let bytes = source;
+  const tracks = movieTracks(source);
+  const sensors = tracks.filter(t => DATA_HANDLERS.has(t.handler));
+  if (sensors.length) {
+    // Dropping the track only hides its samples from players, so the samples go too.
+    if (childBox(source, 0, source.length, 'moof')) throw new Error('this fragmented video has a data track that cannot be removed here');
+    bytes = source.slice();
+    for (const { box } of sensors) for (const [from, to] of sampleRanges(source, box)) bytes.fill(0, from, to);
+  }
   const topBoxes = [];
   for (let pos = 0; pos < bytes.length;) {
     const box = readBoxHeader(bytes, pos, bytes.length);
@@ -790,7 +875,10 @@ export function stripIsoLossless(bytes, type) {
   for (const tb of topBoxes) {
     if (tb.type === 'moov') patchChunkOffsets(tb.data, shiftFor);
   }
-  return { bytes: concat(topBoxes.map(tb => tb.data)), type, note: 'lossless' };
+  const caveats = [];
+  if (sensors.length) caveats.push('sensor track removed');
+  if (tracks.some(t => TEXT_HANDLERS.has(t.handler))) caveats.push('subtitles kept');
+  return { bytes: concat(topBoxes.map(tb => tb.data)), type, note: caveats.length ? `lossless (${caveats.join(', ')})` : 'lossless' };
 }
 
 // ── Unified media dispatch ──────────────────────────────────────────────────

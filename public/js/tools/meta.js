@@ -30,9 +30,9 @@ export async function readMeta(bytes, type, exifr) {
     if (type.startsWith('image/')) {
       result = await readImageMeta(bytes, type, exifr);
     } else if (type === 'application/pdf') {
-      result = await readPdfMeta(bytes);
+      result = await readPdfMeta(bytes, exifr);
     } else if (ZIP_TYPES.has(type)) {
-      result = await readZipMeta(bytes, type);
+      result = await readZipMeta(bytes, type, exifr);
     } else if (type.startsWith('audio/') || type.startsWith('video/')) {
       result = readMediaMeta(bytes, type);
     } else {
@@ -74,14 +74,16 @@ const SOFTWARE = [
 ];
 const CREATED = ['datetimeoriginal', 'creationdate', 'created', 'datecreated', 'originationdate'];
 
-const IDENTIFIER = ['originatorreference', 'exportfilename', 'docname', 'hyperlinkbase', 'attachedtemplate', 'appleid', 'owner'];
+// A data track counts as a location: whether it holds one cannot be read here.
+const LOCATION = ['latitude', 'longitude', 'gpslatitude', 'gpslongitude', 'locationiso6709', 'sensortrack'];
+const IDENTIFIER = ['savedpath', 'originatorreference', 'exportfilename', 'docname', 'hyperlinkbase', 'attachedtemplate', 'appleid', 'owner'];
 
 export function scoreMetadata(meta) {
   const keys = Object.keys(meta).map(norm);
   if (!keys.length) return { score: 100, grade: 'A', level: 'ok', verdict: 'no metadata found' };
   const any = test => keys.some(test);
   let score = 100;
-  if (any(k => ['latitude', 'longitude', 'gpslatitude', 'gpslongitude', 'locationiso6709'].includes(k))) score -= 40;
+  if (any(k => LOCATION.includes(k))) score -= 40;
   if (any(k => k.includes('serialnumber') || k.includes('lensserial') || IDENTIFIER.includes(k))) score -= 20;
   if (any(k => AUTHOR.includes(k))) score -= 15;
   if (any(k => CREATED.includes(k))) score -= 10;
@@ -102,8 +104,9 @@ export function scoreMetadata(meta) {
 const RULES = {};
 const rule = (level, why, ...keys) => { for (const key of keys) RULES[key] = { level, why }; };
 rule('critical', 'exact place the file was recorded', 'latitude', 'longitude', 'gpslatitude', 'gpslongitude', 'locationiso6709');
+rule('critical', 'action cameras, drones and phones often log gps here', 'sensortrack');
 rule('critical', 'identifies this hardware or recorder', 'serialnumber', 'bodyserialnumber', 'lensserialnumber', 'internalserialnumber', 'originatorreference');
-rule('critical', 'leaks a local file path or document link', 'exportfilename', 'docname', 'hyperlinkbase', 'attachedtemplate');
+rule('critical', 'leaks a local file path or document link', 'savedpath', 'exportfilename', 'docname', 'hyperlinkbase', 'attachedtemplate');
 rule('critical', 'account identifier embedded in media', 'appleid', 'owner');
 rule('high', 'names a person or organisation', ...AUTHOR.filter(k => !['exportfilename', 'docname', 'hyperlinkbase', 'attachedtemplate', 'appleid', 'owner', 'unixowner'].includes(k)));
 rule('high', 'reveals local unix user and group ids', 'unixowner');
@@ -267,7 +270,10 @@ function stripper(entry) {
       downloadBlob(blob, outputName(entry.file.name, res.type));
       const changed = res.type === entry.type ? '' : ` saved as ${labelOf(res.type)}, not ${labelOf(entry.type)}.`;
       const method = res.note ? ` (${res.note})` : '';
-      status.textContent = `saved clean copy: ${size(entry.file.size)} to ${size(blob.size)}${method}.${changed}`;
+      // A copy that still holds something is never called clean.
+      if (res.kept?.length) status.className = 'warn';
+      status.textContent = `${res.kept?.length ? 'saved a copy that is only partly clean' : 'saved clean copy'}: ` +
+        `${size(entry.file.size)} to ${size(blob.size)}${method}.${changed}`;
     } catch (err) {
       status.className = 'err';
       status.textContent = `error: ${err.message}`;
@@ -382,6 +388,7 @@ if (typeof document !== 'undefined') {
       const items = [];
       const seenNames = new Map();
       const skipped = [];
+      const partly = [];
       for (const entry of loaded) {
         if (entry.encrypted) { skipped.push(entry.file.name); continue; }
         try {
@@ -395,6 +402,7 @@ if (typeof document !== 'undefined') {
             name = dot > 0 ? `${name.slice(0, dot)}_${count + 1}${name.slice(dot)}` : `${name}_${count + 1}`;
           }
           items.push({ name, data: res.bytes });
+          if (res.kept?.length) partly.push(entry.file.name);
         } catch (err) {
           skipped.push(`${entry.file.name} (${err.message})`);
         }
@@ -403,8 +411,9 @@ if (typeof document !== 'undefined') {
       const archive = await buildZip(items);
       downloadBlob(new Blob([archive], { type: 'application/zip' }), 'stripped_files.zip');
       status.replaceChildren();
-      const note = skipped.length ? ` skipped: ${skipped.join(', ')}.` : '';
-      say('ok', `saved stripped_files.zip (${items.length} file${items.length === 1 ? '' : 's'}, ${size(archive.length)}).${note}`);
+      const note = (skipped.length ? ` skipped: ${skipped.join(', ')}.` : '') +
+        (partly.length ? ` only partly clean: ${partly.join(', ')}.` : '');
+      say(partly.length ? 'warn' : 'ok', `saved stripped_files.zip (${items.length} file${items.length === 1 ? '' : 's'}, ${size(archive.length)}).${note}`);
     } catch (err) {
       status.replaceChildren();
       say('err', `error: ${err.message}`);

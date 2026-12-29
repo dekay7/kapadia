@@ -3,7 +3,7 @@ import {
   ascii, concat, copyMeta, createBudget, decodeXmlEntities, encodeUtf8,
   extractXmlBlocks, extractXmlComments, inflate, latin1, MAX_INFLATE,
   newMeta, parseXmpXml, stripXmlBlocks, stripXmlComments, stripXmlTags,
-  u16be, u32be, u32le, utf8, w32le,
+  u16be, u16le, u32be, u32le, utf8, w32le,
 } from './util.js';
 
 const EXIFR_OPTIONS = {
@@ -66,14 +66,50 @@ function readJpegExtra(bytes) {
   return meta;
 }
 
-/** Losslessly strip metadata segments from a JPEG (caller handles rotated Orientation via canvas). */
-export function stripJpegLossless(bytes) {
+/** Whether a JPEG segment is metadata. body starts at the two length bytes. */
+function isJpegMetadata(marker, body) {
+  // EXIF/XMP (APP1), IPTC/Photoshop/Meta (APP3-APP13, APP15), comments (COM).
+  if (marker === 0xfe || marker === 0xe1 || (marker >= 0xe3 && marker <= 0xed) || marker === 0xef) return true;
+  // Keep APP2 only for ICC color profiles; MPF/FlashPix/embedded previews go.
+  return marker === 0xe2 && ascii(body, 2, 14) !== 'ICC_PROFILE\0';
+}
+
+/** Orientation (2 to 8) from an EXIF segment body, or 0. */
+function exifOrientation(body) {
+  if (ascii(body, 2, 8) !== 'Exif\0\0') return 0;
+  const tiff = body.subarray(8);
+  const order = ascii(tiff, 0, 2);
+  if (tiff.length < 14 || (order !== 'II' && order !== 'MM')) return 0;
+  const [u16, u32] = order === 'II' ? [u16le, u32le] : [u16be, u32be];
+  const ifd = u32(tiff, 4);
+  if (ifd + 2 > tiff.length) return 0;
+  for (let i = 0, at = ifd + 2; i < u16(tiff, ifd) && at + 12 <= tiff.length; i++, at += 12) {
+    if (u16(tiff, at) === 0x0112) {
+      const value = u16(tiff, at + 8);
+      return value >= 2 && value <= 8 ? value : 0;
+    }
+  }
+  return 0;
+}
+
+/** An EXIF segment that holds nothing but Orientation. */
+const orientationSegment = value => Uint8Array.from([
+  0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, // length, "Exif\0\0"
+  0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, // big-endian TIFF, one tag
+  0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, value, 0, 0, 0, 0, 0, 0,
+]);
+
+export const JPEG_KEEP_ORIENTATION = { keepOrientation: true };
+
+/** Losslessly strip metadata segments from a JPEG. Without keepOrientation the caller bakes rotation in via canvas. */
+export function stripJpegLossless(bytes, { keepOrientation = false } = {}) {
   if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
     throw new Error('not a valid jpeg');
   }
   const out = [Uint8Array.from([0xff, 0xd8])];
   let i = 2;
   let sawSos = false;
+  let orientation = 0;
 
   while (i < bytes.length) {
     if (bytes[i] !== 0xff) throw new Error('unexpected jpeg structure');
@@ -119,12 +155,10 @@ export function stripJpegLossless(bytes) {
     const seg = bytes.subarray(i, i + len);
     i += len;
 
-    // Drop EXIF/XMP (APP1), IPTC/Photoshop/Meta (APP3-APP13, APP15), comments (COM).
-    if (marker === 0xfe || marker === 0xe1 || (marker >= 0xe3 && marker <= 0xed) || marker === 0xef) {
+    if (isJpegMetadata(marker, seg)) {
+      if (keepOrientation && marker === 0xe1) orientation ||= exifOrientation(seg);
       continue;
     }
-    // Keep APP2 only for ICC color profiles; drop MPF/FlashPix/embedded previews.
-    if (marker === 0xe2 && ascii(seg, 2, 14) !== 'ICC_PROFILE\0') continue;
     // Strip any embedded thumbnail from APP0 JFIF while keeping aspect/density header.
     if (marker === 0xe0 && len > 16 && ascii(seg, 2, 7) === 'JFIF\0' && (seg[14] !== 0 || seg[15] !== 0)) {
       const cleanApp0 = seg.slice(0, 16);
@@ -140,12 +174,43 @@ export function stripJpegLossless(bytes) {
   }
 
   if (!sawSos) throw new Error('jpeg has no image data');
+  if (orientation) out.splice(1, 0, orientationSegment(orientation));
   const result = concat(out);
   // Ensure EOI terminator if source lacked one.
   if (result[result.length - 2] !== 0xff || result[result.length - 1] !== 0xd9) {
     return concat([result, Uint8Array.from([0xff, 0xd9])]);
   }
   return result;
+}
+
+/**
+ * Zero the metadata of a JPEG held in out[start, end) without moving a byte, for PDF streams.
+ * False when the data does not read as a JPEG to its end, so the caller must not call it clean.
+ */
+export function blankJpegMetadata(out, start, end) {
+  if (end - start < 4 || out[start] !== 0xff || out[start + 1] !== 0xd8) return false;
+  let i = start + 2;
+  while (i < end) {
+    if (out[i] !== 0xff) return false;
+    while (i < end && out[i] === 0xff) i++;
+    if (i >= end) return false;
+    const marker = out[i++];
+    if (marker === 0xd9) { // EOI: whatever follows is not part of the picture.
+      out.fill(0, i, end);
+      return true;
+    }
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
+    if (i + 2 > end) return false;
+    const len = u16be(out, i);
+    if (len < 2 || i + len > end) return false;
+    if (isJpegMetadata(marker, out.subarray(i, i + len))) out.fill(0, i + 2, i + len);
+    i += len;
+    if (marker === 0xda) { // Skip entropy-coded data up to the next real marker.
+      while (i < end && !(out[i] === 0xff && out[i + 1] !== 0x00 && !(out[i + 1] >= 0xd0 && out[i + 1] <= 0xd7))) i++;
+      if (i >= end) return true; // no EOI, but every segment was seen
+    }
+  }
+  return true;
 }
 
 /** Read PNG text, time, ICC profile, and EXIF chunks directly (keeps parser errors separate from tags). */
@@ -432,6 +497,48 @@ function stripXpacketPi(text) {
   return parts.join('');
 }
 
+const DATA_IMAGE = /data:image\/(?:jpe?g|png|webp|gif)\s*;\s*base64\s*,([A-Za-z0-9+/=\s]+)/gi;
+
+const fromBase64 = text => Uint8Array.from(atob(text.replace(/\s+/g, '')), c => c.charCodeAt(0));
+
+function toBase64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/** Clean every picture stored inside the SVG as a data: URL. Throws rather than keep one that cannot be read. */
+function stripDataImages(text) {
+  return text.replace(DATA_IMAGE, (_url, data) => {
+    const bytes = fromBase64(data);
+    if (bytes[0] === 0xff) return `data:image/jpeg;base64,${toBase64(stripJpegLossless(bytes, JPEG_KEEP_ORIENTATION))}`;
+    if (bytes[0] === 0x89) return `data:image/png;base64,${toBase64(stripPngLossless(bytes))}`;
+    if (ascii(bytes, 0, 4) === 'RIFF') return `data:image/webp;base64,${toBase64(stripWebpLossless(bytes))}`;
+    return `data:image/gif;base64,${toBase64(stripGifLossless(bytes))}`;
+  });
+}
+
+/** Tags of the pictures stored inside an SVG, first picture first. */
+async function readDataImages(text, exifr) {
+  const meta = newMeta();
+  const errors = [];
+  for (const [, data] of text.matchAll(DATA_IMAGE)) {
+    try {
+      const bytes = fromBase64(data);
+      const type = bytes[0] === 0xff ? 'image/jpeg' : bytes[0] === 0x89 ? 'image/png'
+        : ascii(bytes, 0, 4) === 'RIFF' ? 'image/webp' : 'image/gif';
+      const found = await readImageMeta(bytes, type, exifr);
+      if (found.failed) errors.push('embedded picture');
+      for (const key of Object.keys(found.meta)) {
+        if (key !== 'Orientation' && !Object.hasOwn(meta, key)) copyMeta(meta, { [key]: found.meta[key] });
+      }
+    } catch (err) {
+      errors.push(err);
+    }
+  }
+  return { meta, errors };
+}
+
 /** Inspect SVG metadata, namespaced RDF/XMP, xpacket PIs, XML comments, and leaky editor attributes. */
 function readSvg(bytes) {
   const text = utf8(bytes);
@@ -488,7 +595,7 @@ export function stripSvgLossless(bytes) {
   text = text
     .replace(/\s+(?:inkscape|sodipodi|sketch):[a-zA-Z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')
     .replace(/\s+data-name\s*=\s*(?:"[^"]*"|'[^']*')/gi, '');
-  return encodeUtf8(text);
+  return encodeUtf8(stripDataImages(text));
 }
 
 /** Inspect metadata for any supported image format. */
@@ -506,8 +613,10 @@ export async function readImageMeta(bytes, type, exifr) {
       copyMeta(meta, res.meta);
       errs.push(...res.errors);
     } else if (type === 'image/svg+xml') {
-      const res = readSvg(bytes);
-      copyMeta(meta, res.meta);
+      const inside = await readDataImages(utf8(bytes), exifr);
+      copyMeta(meta, inside.meta);
+      errs.push(...inside.errors);
+      copyMeta(meta, readSvg(bytes).meta);
     } else if (type === 'image/png') {
       if (exifr?.parse) {
         const fromExifr = await exifr.parse(bytes, EXIFR_OPTIONS) || {};

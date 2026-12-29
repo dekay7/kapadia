@@ -3,6 +3,12 @@ import {
   copyMeta, createBudget, deflate, encodeUtf8, inflate, latin1,
   MAX_INFLATE, newMeta, parseXmpXml, utf8,
 } from './util.js';
+import { blankJpegMetadata, readImageMeta } from './image.js';
+import { embeddedReport, listNames } from './embedded.js';
+
+// Pictures are far larger than the metadata streams the default limits are meant for.
+const MAX_PICTURE = 64 * 1024 * 1024;
+const MAX_PICTURE_TOTAL = 256 * 1024 * 1024;
 
 const INFO_KEYS = new Set([
   'Title', 'Author', 'Subject', 'Keywords', 'Creator', 'Producer',
@@ -468,8 +474,33 @@ function parseObjStm(buf, firstOffset) {
   return { text, items };
 }
 
+/** Filter names of a stream, outermost first. */
+function streamFilters(dictText) {
+  const m = dictText.match(/\/Filter\s*(\[[^\]]*\]|\/[^\s/<>()[\]{}%]+)/);
+  return m ? [...m[1].matchAll(/\/([^\s/<>()[\]{}%]+)/g)].map(f => decodePdfName(f[1])) : [];
+}
+
+const isJpegFilter = name => name === 'DCTDecode' || name === 'DCT';
+
+/**
+ * The JPEG a stream holds, exactly as the camera wrote it, or null when it holds something else.
+ * readable is false when it is wrapped in a filter this tool cannot undo.
+ */
+async function pictureStream(bytes, obj, dictText, budget) {
+  if (obj.streamStart < 0 || obj.streamEnd <= obj.streamStart) return null;
+  const filters = streamFilters(dictText);
+  if (filters.includes('JPXDecode')) return { readable: false };
+  if (!isJpegFilter(filters.at(-1))) return null;
+  const raw = bytes.subarray(obj.streamStart, obj.streamEnd);
+  if (filters.length === 1) return { readable: true, wrapped: false, data: raw };
+  if (filters.length === 2 && ['FlateDecode', 'Fl'].includes(filters[0]) && !/\/Predictor\s+(?!1\b)\d/.test(dictText)) {
+    return { readable: true, wrapped: true, data: await inflate(raw, 'deflate', MAX_PICTURE, budget) };
+  }
+  return { readable: false };
+}
+
 /** Inspect metadata in a PDF file. */
-export async function readPdfMeta(bytes) {
+export async function readPdfMeta(bytes, exifr = null) {
   const text = latin1(bytes);
   const objects = scanObjects(text);
   const { infoRefs, encrypted, signed, revisions } = scanPdfStructure(text, objects);
@@ -560,6 +591,25 @@ export async function readPdfMeta(bytes) {
     }
   }
 
+  // Photos are often stored as the original JPEG, with the camera's own tags.
+  const embedded = embeddedReport();
+  const pictureBudget = createBudget(MAX_PICTURE_TOTAL);
+  for (const o of objects) {
+    if (o.dictStart < 0) continue;
+    const name = `picture in object ${o.objNum}`;
+    try {
+      const picture = await pictureStream(bytes, o, text.slice(o.dictStart, o.dictEnd), pictureBudget);
+      if (!picture) continue;
+      if (!picture.readable) { embedded.unread(name); continue; }
+      const found = await readImageMeta(picture.data, 'image/jpeg', exifr);
+      delete found.meta.Orientation;
+      embedded.add(name, found);
+    } catch {
+      embedded.unread(name);
+    }
+  }
+  embedded.finish(meta, warnings);
+
   if (unreadableStreams) {
     failed = true;
     warnings.push('some compressed pdf metadata streams could not be decoded');
@@ -620,6 +670,8 @@ export async function stripPdfFile(bytes) {
   if (encrypted) throw new Error('encrypted pdfs cannot be stripped here');
 
   const out = bytes.slice();
+  const kept = []; // pictures that still hold whatever they held
+  const pictureBudget = createBudget(MAX_PICTURE_TOTAL);
   const indirectStringsToBlank = new Set();
   const budget = createBudget();
 
@@ -638,6 +690,30 @@ export async function stripPdfFile(bytes) {
       }
       // Blank entire interior of << ... >> so zero metadata keys or values remain.
       out.fill(0x20, o.dictStart + 2, o.dictEnd - 2);
+      continue;
+    }
+
+    // Clean photos stored as JPEG, in place.
+    try {
+      const picture = await pictureStream(bytes, o, dictText, pictureBudget);
+      if (picture) {
+        let done = false;
+        if (picture.readable && !picture.wrapped) {
+          done = blankJpegMetadata(out, o.streamStart, o.streamEnd);
+        } else if (picture.readable && blankJpegMetadata(picture.data, 0, picture.data.length)) {
+          const packed = await deflate(picture.data, 'deflate');
+          const lenInfo = streamLengthInfo(dictText, objects);
+          if (packed.length <= o.streamEnd - o.streamStart && lenInfo && !lenInfo.indirect) {
+            out.fill(0x20, o.streamStart, o.streamEnd);
+            out.set(packed, o.streamStart);
+            done = writeLengthInPlace(out, o.dictStart + lenInfo.numStart, o.dictStart + lenInfo.numEnd, packed.length);
+          }
+        }
+        if (!done) kept.push(`picture in object ${o.objNum}`);
+        continue;
+      }
+    } catch {
+      kept.push(`picture in object ${o.objNum}`);
       continue;
     }
 
@@ -747,9 +823,13 @@ export async function stripPdfFile(bytes) {
     }
   }
 
+  const caveats = [];
+  if (signed) caveats.push('digital signature invalidated');
+  if (kept.length) caveats.push(`not cleaned inside: ${listNames(kept)}`);
   return {
     bytes: out,
     type: 'application/pdf',
-    note: signed ? 'lossless (digital signature invalidated)' : 'lossless',
+    note: caveats.length ? `lossless (${caveats.join(', ')})` : 'lossless',
+    kept,
   };
 }
