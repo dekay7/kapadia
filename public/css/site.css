@@ -125,11 +125,6 @@ a { color: var(--accent); text-underline-offset: 0.2em; text-decoration-thicknes
 
 /* ── Listings ─────────────────────────────────────────────────────────── */
 
-.cmd a { text-decoration: none; }
-.cmd a:hover { text-decoration: underline; }
-.cmd i { font-style: normal; color: var(--dim); }
-.cmd + .ls { margin-top: 0.35rem; }
-
 /* The names are one column painted with the picture's gradient. */
 .ls {
   background: linear-gradient(170deg, var(--amber) 5%, var(--orange) 40%, var(--vermilion) 70%, var(--crimson)) no-repeat 0 0 / 13ch 100%;

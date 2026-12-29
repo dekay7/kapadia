@@ -173,7 +173,7 @@ for (const p of pages) {
 write('index.html', page({
   home: true, url: '/', title: 'kapadia.org', desc: 'Small security and network tools that run in your browser or at the edge.',
   // functions/_middleware.js fills #visitor in before the page is sent.
-  body: `<dl class="kv" id="visitor" hidden></dl>\n${noteBlock('privacy-first security and network tools. most run in your browser; nothing is logged by me. click a tool or type a command below.')}\n<p class="cmd"><a href="/">kapadia.org</a> <i aria-hidden="true">$</i> ls</p>\n${groups.map(g => section(g, tools.filter(t => t.group === g).map(t => [`/${t.name}/`, t.name, t.desc]))).join('\n')}
+  body: `<dl class="kv" id="visitor" hidden></dl>\n${noteBlock('privacy-first security and network tools. most run in your browser; nothing is logged by me. click a tool or type a command below.')}\n${groups.map(g => section(g, tools.filter(t => t.group === g).map(t => [`/${t.name}/`, t.name, t.desc]))).join('\n')}
 ${section('this site', [
     ['/man/curl/', 'curl', 'print your ip: curl kapadia.org'],
     ['/api/', 'api', 'json api cheatsheet and examples'],

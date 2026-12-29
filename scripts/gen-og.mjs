@@ -181,7 +181,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     {
       url: '/',
       path: '',
-      cmd: 'ls',
       desc: 'privacy-first security and network tools. most run in your browser; nothing is logged by me.',
     },
     {
