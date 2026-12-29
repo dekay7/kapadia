@@ -31,7 +31,7 @@ http-handler.js     Worker for plain HTTP curl requests
 tests/              node tests
 ```
 
-Generated files under `public/` (`**/*.html`, `**/*.md`, `js/commands.js`, `llms.txt`, `llms-full.txt`, `openapi.json`, `.well-known/mcp.json`) are built by `npm run render` and not committed.
+Generated files under `public/` (`**/*.html`, `**/*.md`, `js/commands.js`, `v/`, `llms.txt`, `llms-full.txt`, `openapi.json`, `.well-known/mcp.json`) are built by `npm run render` and not committed.
 
 ## Run locally
 
@@ -43,7 +43,7 @@ npm run dev     # http://localhost:8788
 npm test
 ```
 
-`npm run dev` renders once. Run `npm run render` again after editing `src/`, `content/`, or `functions/api/`.
+`npm run dev` renders once. Run `npm run render` again after editing `src/`, `content/`, `functions/api/`, or anything in `public/js` or `public/css`.
 
 ## Add a tool
 

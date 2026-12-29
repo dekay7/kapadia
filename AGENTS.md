@@ -14,6 +14,7 @@ Rules for anyone, human or agent, changing kapadia.org. `README.md` has the layo
 
 - `scripts/render.js` wraps `src/tools`, `src/pages` and `content/man` in one template and writes `public/**/*.html` and `public/js/commands.js`. Never edit generated files.
 - `scripts/check-sync.js` runs first. The IP helpers are copied between `functions/_middleware.js` and `http-handler.js`, which cannot share modules. Change them together.
+- Pages load scripts and styles from `public/v/<hash>/`, a generated copy of `public/js` and `public/css`, so browsers never mix versions. Keep imports between scripts relative.
 - Frontmatter: `title`, `desc` (under 45 characters, lower case, no full stop). Tools also need `group`, `order` and `note`, and may set `vendor`.
 
 ## Writing and design

@@ -42,6 +42,21 @@ test('nothing the content security policy would block', () => {
   }));
 });
 
+test('scripts and styles load from the versioned copy, so a cached old version is never used', () => {
+  const versions = readdirSync(join(root, 'v'));
+  assert.equal(versions.length, 1);
+  everyPage(({ html }) => tags(html)
+    .filter(tag => /^<script[\s>]/i.test(tag) || attr(tag, 'rel') === 'stylesheet')
+    .map(tag => attr(tag, 'src') ?? attr(tag, 'href'))
+    .filter(url => !url.startsWith(`/v/${versions[0]}/`)));
+  const copied = join(root, 'v', versions[0]);
+  for (const file of readdirSync(join(root, 'js'), { recursive: true }).filter(f => f.endsWith('.js'))) {
+    const source = readFileSync(join(root, 'js', file), 'utf8');
+    assert.equal(readFileSync(join(copied, 'js', file), 'utf8'), source, file);
+    if (!file.startsWith('vendor')) assert.doesNotMatch(source, /(from\s*|import\s*\(?\s*)['"]\//, `${file} imports by absolute path`);
+  }
+});
+
 test('internal links and sources resolve', () => {
   everyPage(({ html }) => tags(html).flatMap(tag => [attr(tag, 'href'), attr(tag, 'src')]).filter(url => {
     if (!url || url.startsWith('#') || /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) return false;
