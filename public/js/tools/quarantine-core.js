@@ -216,6 +216,17 @@ function hasInlineOption({ name, args }) {
   return false;
 }
 
+/** Drop trailing "/", "/*" and "/." parts. A loop, because a regex here can hang on long runs of slashes. */
+export function trimPath(path) {
+  let end = path.length;
+  while (end > 0) {
+    if (path[end - 1] === '/') end--;
+    else if ((path[end - 1] === '*' || path[end - 1] === '.') && path[end - 2] === '/') end -= 2;
+    else break;
+  }
+  return path.slice(0, end);
+}
+
 /** rm, recursive and forced, aimed at the filesystem root or a home directory. */
 function isBroadDelete({ name, args }) {
   if (name !== 'rm') return false;
@@ -226,7 +237,7 @@ function isBroadDelete({ name, args }) {
   const flag = (letters, long) => options.some((option) => (option.startsWith('--') ? option === long : [...letters].some((letter) => option.includes(letter))));
   return flag('rR', '--recursive') && flag('f', '--force') && targets.some((target) => {
     const path = target.replace(/["']/g, '');
-    const trimmed = path.replace(/(\/+(\*|\.)?)+$/, '');
+    const trimmed = trimPath(path);
     return (path.startsWith('/') && trimmed === '') || ['~', '$HOME', '${HOME}'].includes(trimmed);
   });
 }
