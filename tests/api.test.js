@@ -508,3 +508,11 @@ test('rdap: prototype TLD name does not read Object.prototype', async () => {
   await assert.rejects(() => fetchRdapJson('a.constructor'));
   assert.ok(requested.every(u => !u.includes('function Object')));
 });
+
+test('html: tags are read in one pass, and "<" in a value does not hide a script', async () => {
+  const { parseTags } = await import('../functions/lib/html.js');
+  assert.deepEqual(parseTags('<script a=< src=//cdn.example/x.js></script>'), [{ name: 'script', attrs: { a: '<', src: '//cdn.example/x.js' } }]);
+  const started = performance.now();
+  parseTags('<script " ="'.repeat(11000)); // took over a second with a regex
+  assert.ok(performance.now() - started < 500);
+});
