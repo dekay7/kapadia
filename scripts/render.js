@@ -15,6 +15,31 @@ const SITE = 'https://kapadia.org';
 
 const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+const TERMS = [
+  [/\bdns\b/gi, 'DNS'],
+  [/\bip's\b/gi, "IP's"],
+  [/\bip\b/gi, 'IP'],
+  [/\bipv4\b/gi, 'IPv4'],
+  [/\bipv6\b/gi, 'IPv6'],
+  [/\bobs\b/gi, 'OBS'],
+  [/\bjwt\b/gi, 'JWT'],
+  [/\burl\b/gi, 'URL'],
+  [/\bhtml\b/gi, 'HTML'],
+  [/\bhttp\b/gi, 'HTTP'],
+  [/\bjson\b/gi, 'JSON'],
+  [/\bapi\b/gi, 'API'],
+  [/\bqr\b/gi, 'QR'],
+  [/\bbase64\b/gi, 'Base64'],
+  [/\bcloudflare\b/gi, 'Cloudflare'],
+  [/\bvirustotal\b/gi, 'VirusTotal'],
+];
+
+function prose(text) {
+  let out = text.trim().replace(/(^|[.!?]\s+)([a-z])/g, (_, pre, ch) => `${pre}${ch.toUpperCase()}`);
+  for (const [re, word] of TERMS) out = out.replace(re, word);
+  return out;
+}
+
 function load(dir) {
   return readdirSync(join(root, dir)).filter(f => /\.(html|md)$/.test(f)).map(file => {
     const source = readFileSync(join(root, dir, file), 'utf8');
@@ -30,22 +55,44 @@ function load(dir) {
   }).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
 }
 
-function prompt(path, focus) {
-  const parts = path ? path.split('/').filter(Boolean) : [];
-  const trail = parts[0] === 'man' && parts[1]
-    ? `/<a href="/man/">man</a>/${esc(parts.slice(1).join('/'))}`
-    : esc(path);
-  return `<form class="prompt" id="prompt"${focus ? ' data-focus' : ''}>
-  <h1><a href="/" aria-label="home">kapadia.org</a>${trail}</h1><span aria-hidden="true"> $ </span>
-  <div class="prompt-line">
-    <div class="prompt-ghost" aria-hidden="true"><span></span><i></i></div>
-    <input type="text" aria-label="command" aria-describedby="prompt-menu" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" maxlength="2048">
-  </div>
-</form>
-<div class="prompt-menu" id="prompt-menu"></div>`;
+const NAV = [
+  ['/api/', 'API'],
+  ['/man/', 'Manuals'],
+  ['/about/', 'About'],
+  ['/privacy/', 'Privacy'],
+];
+
+function topbar(url) {
+  const links = NAV.map(([href, label]) => {
+    const active = href === '/man/' ? url.startsWith('/man/') : url === href;
+    return `<a href="${href}"${active ? ' aria-current="page"' : ''}>${label}</a>`;
+  }).join('');
+  return `<header class="topbar">
+  <a class="brand" href="/">kapadia.org</a>
+  <nav aria-label="Site">${links}</nav>
+</header>`;
 }
 
-const log = '<output class="prompt-log" id="prompt-log"></output>';
+function terminalHero() {
+  return `<div class="terminal" id="terminal">
+  <div class="terminal-bar">
+    <span class="terminal-label">terminal</span>
+    <button type="button" class="terminal-curl" data-copy="curl kapadia.org" title="Copy curl command">curl kapadia.org</button>
+  </div>
+  <dl class="kv" id="visitor" hidden></dl>
+  <div class="terminal-body">
+    <output class="prompt-log" id="prompt-log"></output>
+    <form class="prompt" id="prompt" data-focus>
+      <span class="prompt-ps" aria-hidden="true"><span class="prompt-host">kapadia.org </span>$ </span>
+      <div class="prompt-line">
+        <div class="prompt-ghost" aria-hidden="true"><span></span><i></i></div>
+        <input type="text" placeholder="type a tool or help" aria-label="command" aria-describedby="prompt-menu" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" maxlength="2048">
+      </div>
+    </form>
+    <div class="prompt-menu" id="prompt-menu"></div>
+  </div>
+</div>`;
+}
 
 function ogImageFor(url, noindex) {
   if (noindex) return `${SITE}/assets/og/home.png`;
@@ -53,8 +100,7 @@ function ogImageFor(url, noindex) {
   return `${SITE}/assets/og/${slug}.png`;
 }
 
-function page({ url, path, title, desc, body, scripts = [], home = false, noindex = false }) {
-  const main = `<main>\n${body}\n</main>`;
+function page({ url, title, desc, body, scripts = [], home = false, noindex = false }) {
   const ogImage = ogImageFor(url, noindex);
   const ogAlt = home ? 'kapadia.org' : `${title} - kapadia.org`;
   return `<!DOCTYPE html>
@@ -89,7 +135,10 @@ ${noindex ? '<meta name="robots" content="noindex">' : `<link rel="canonical" hr
 <script type="module" src="${ASSETS}/js/shell.js"></script>
 ${scripts.map(s => `${s}\n`).join('')}</head>
 <body>
-${home ? `${main}\n${log}\n<div class="dock">\n${prompt('', true)}\n</div>` : `${prompt(path)}\n${log}\n${main}`}
+${topbar(url)}
+<main>
+${body}
+</main>
 </body>
 </html>
 `;
@@ -101,16 +150,20 @@ function write(file, text) {
   writeFileSync(target, text);
 }
 
-const ls = rows => `<ul class="ls">\n${rows.map(([href, name, desc, id]) =>
-  `<li${id ? ` id="${id}"` : ''}><a href="${href}">${esc(name)}<span>${esc(desc)}</span></a></li>`).join('\n')}\n</ul>`;
+const toolCards = items => `<ul class="tool-grid">
+${items.map(t =>
+  `<li><a href="/${t.name}/"><span class="card-head"><strong>${esc(t.title)}</strong><code>${esc(t.name)}</code></span><span class="card-desc">${esc(prose(t.desc))}</span></a></li>`).join('\n')}
+</ul>`;
 
-const section = (title, rows) => `<section class="sec">\n<h2>${esc(title)}</h2>\n${ls(rows)}\n</section>`;
+const toolSection = (title, items) => `<section class="sec">
+<h2>${esc(prose(title))}</h2>
+${toolCards(items)}
+</section>`;
 
-const noteBlock = (text, extraLine = '') => {
-  const lines = text.trim().split(/(?<=\.)\s+/).filter(Boolean);
-  if (extraLine) lines.push(extraLine);
-  return `<div class="note">\n${lines.map(line => `<p># ${line}</p>`).join('\n')}\n</div>`;
-};
+const ls = rows => `<ul class="ls">
+${rows.map(([href, name, desc, id]) =>
+  `<li${id ? ` id="${id}"` : ''}><a href="${href}"><strong>${esc(name)}</strong><span>${esc(prose(desc))}</span></a></li>`).join('\n')}
+</ul>`;
 
 const tools = load('src/tools');
 for (const t of tools) if (!t.group) throw new Error(`src/tools/${t.name}.html: missing "group" (its heading on the home page)`);
@@ -139,9 +192,15 @@ for (const dir of ['js', 'css']) cpSync(join(root, 'public', dir), join(root, 'p
 for (const t of tools) {
   if (!t.note) throw new Error(`src/tools/${t.name}.html: missing "note" (say where the data goes)`);
   write(`${t.name}/index.html`, page({
-    url: `/${t.name}/`, path: `/${t.name}`, title: t.title, desc: t.desc,
-    body: `${noteBlock(t.note, `<a href="/man/${t.name}/">man ${t.name}</a>`)}
-<noscript><p class="err">this tool needs javascript.</p></noscript>
+    url: `/${t.name}/`, title: t.title, desc: t.desc,
+    body: `<header class="page-head">
+  <div class="page-title">
+    <h1>${esc(t.title)}</h1>
+    <a class="man-link" href="/man/${t.name}/">Guide</a>
+  </div>
+  <p class="page-note">${esc(prose(t.note))}</p>
+</header>
+<noscript><p class="err">This tool needs javascript.</p></noscript>
 ${t.body}`,
     scripts: [
       ...(t.vendor ? [`<script defer src="${ASSETS}/js/vendor/${t.vendor}"></script>`] : []),
@@ -159,17 +218,33 @@ for (const m of manuals) {
       const raw = inner.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim();
       return `<div class="code">${block}<button type="button" class="copy-btn" data-copy="${esc(raw)}">copy</button></div>`;
     });
-  const open = tools.some(t => t.name === m.name) ? `<p class="note"><a href="/${m.name}/">open ${m.name}</a></p>\n` : '';
+  const tool = tools.find(t => t.name === m.name);
+  const actions = [
+    tool ? `<a class="man-link" href="/${m.name}/">Open tool</a>` : '',
+    '<a class="man-link" href="/man/">All manuals</a>',
+  ].filter(Boolean).join('');
   write(`man/${m.name}/index.html`, page({
-    url: `/man/${m.name}/`, path: `/man/${m.name}`, title: `${m.title} manual`, desc: m.desc,
-    body: `${open}<article class="man">\n${html}</article>`,
+    url: `/man/${m.name}/`, title: `${m.title} manual`, desc: m.desc,
+    body: `<header class="page-head">
+  <div class="page-title">
+    <h1>${esc(m.title)}</h1>
+    <div class="page-actions">${actions}</div>
+  </div>
+  <p class="page-note">${esc(prose(m.desc))}</p>
+</header>
+<article class="man">
+${html}</article>`,
   }));
 }
 
 // v1 linked to /docs/#tool-dns (which redirects to /man/#tool-dns). Those ids still land on the right row.
 write('man/index.html', page({
-  url: '/man/', path: '/man', title: 'Manuals', desc: 'Manuals for every tool, the JSON API, and curl kapadia.org.',
-  body: ls(manuals.map(m => [`/man/${m.name}/`, m.name, m.desc, m.was || `tool-${m.name}`])),
+  url: '/man/', title: 'Manuals', desc: 'Manuals for every tool, the JSON API, and curl kapadia.org.',
+  body: `<header class="page-head">
+  <h1>Manuals</h1>
+  <p class="page-note">Guides for every tool, the JSON API, and curl kapadia.org.</p>
+</header>
+${ls(manuals.map(m => [`/man/${m.name}/`, m.title, m.desc, m.was || `tool-${m.name}`]))}`,
 }));
 
 const apiTableRows = [
@@ -184,22 +259,24 @@ for (const p of pages) {
   const is404 = p.name === '404';
   const body = p.body.replace('<!-- API_TABLE -->', apiTableRows);
   write(is404 ? '404.html' : `${p.name}/index.html`, page({
-    url: `/${p.name}/`, path: `/${p.name}`, title: p.title, desc: p.desc, noindex: is404,
-    body: is404 ? body : `<article class="man">\n${body}\n</article>`,
+    url: `/${p.name}/`, title: p.title, desc: p.desc, noindex: is404,
+    body: is404
+      ? `<header class="page-head"><h1>${esc(p.title)}</h1></header>\n${body}`
+      : `<header class="page-head"><h1>${esc(p.title)}</h1><p class="page-note">${esc(prose(p.desc))}</p></header>\n<article class="man">\n${body}\n</article>`,
   }));
 }
 
 write('index.html', page({
   home: true, url: '/', title: 'kapadia.org', desc: 'Small security and network tools that run in your browser or at the edge.',
   // functions/_middleware.js fills #visitor in before the page is sent.
-  body: `<dl class="kv" id="visitor" hidden></dl>\n${noteBlock('privacy-first security and network tools. most run in your browser; nothing is logged by me. click a tool or type a command below.')}\n${groups.map(g => section(g, tools.filter(t => t.group === g).map(t => [`/${t.name}/`, t.name, t.desc]))).join('\n')}
-${section('this site', [
-    ['/man/curl/', 'curl', 'print your ip: curl kapadia.org'],
-    ['/api/', 'api', 'json api cheatsheet and examples'],
-    ['/man/', 'man', 'guides and api reference'],
-    ['/about/', 'about', 'about this site and me'],
-    ['/privacy/', 'privacy', 'what happens to your data'],
-  ])}`,
+  body: `<section class="hero">
+  <div class="hero-copy">
+    <h1>Security and network tools</h1>
+    <p class="lead">Most tools run in your browser. Nothing is logged.</p>
+  </div>
+${terminalHero()}
+</section>
+${groups.map(g => toolSection(g, tools.filter(t => t.group === g))).join('\n')}`,
 }));
 
 const apiByTool = new Map(API_ENDPOINTS.filter(e => e.meta.tool).map(({ meta }) => {

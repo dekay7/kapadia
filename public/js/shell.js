@@ -1,4 +1,4 @@
-// The prompt on every page. Links still work without it.
+// Homepage terminal hero + site-wide copy buttons and tool shortcuts. Links still work without it.
 import { tools, pages, manuals } from './commands.js';
 
 const dirs = [...pages, 'man'];
@@ -17,7 +17,7 @@ const usage = [
   'ctrl+l           clear output',
   'ctrl+a / ctrl+e  start / end of prompt line',
   'ctrl+u           clear prompt before cursor',
-  '/                focus prompt',
+  '/                focus prompt on home page',
   'ctrl+enter       run current tool form',
 ];
 
@@ -74,11 +74,64 @@ export function parse(line) {
   return { print: [`${word}: command not found. try help`] };
 }
 
-function start(form) {
+function wireSite(form) {
+  const input = form?.querySelector('input') ?? null;
+  const log = document.getElementById('prompt-log');
+
+  // Global shortcuts: Esc / Ctrl+C to cancel, Ctrl+L to clear, / to focus home terminal, Ctrl+Enter to submit a tool.
+  document.addEventListener('keydown', e => {
+    const k = e.key.toLowerCase();
+    const editing = Boolean(e.target?.closest?.('input, textarea, select, [contenteditable="true"]'));
+    const hasSelection = Boolean(getSelection()?.toString());
+
+    if (e.key === 'Escape' && e.target !== input) {
+      if (!dispatchEvent(new CustomEvent('kapadia:cancel', { cancelable: true }))) e.preventDefault();
+    } else if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && k === 'c' && !hasSelection) {
+      const cancelled = !dispatchEvent(new CustomEvent('kapadia:cancel', { cancelable: true }));
+      if (cancelled) {
+        e.preventDefault();
+      } else if (input && e.target === input && input.value) {
+        e.preventDefault();
+        form.dispatchEvent(new CustomEvent('kapadia:clear-prompt'));
+      }
+    } else if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && k === 'l') {
+      e.preventDefault();
+      if (log) log.textContent = '';
+      dispatchEvent(new CustomEvent('kapadia:clear'));
+    } else if (input && e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !editing) {
+      e.preventDefault();
+      input.focus();
+      input.scrollIntoView({ block: 'nearest' });
+    } else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === 'Enter' && e.target?.form && e.target.form !== form) {
+      e.preventDefault();
+      e.target.form.requestSubmit();
+    }
+  });
+
+  // One-click copy for any [data-copy] button (curl commands, manual code blocks, share links).
+  document.addEventListener('click', async e => {
+    const btn = e.target.closest('button[data-copy]');
+    if (!btn) return;
+    let ok = true;
+    try { await navigator.clipboard.writeText(btn.dataset.copy); } catch { ok = false; }
+    clearTimeout(btn._t);
+    if (btn.classList.contains('copy-btn')) {
+      btn._label ??= btn.textContent;
+      btn.textContent = ok ? 'copied' : 'copy failed';
+      btn._t = setTimeout(() => { btn.textContent = btn._label; }, 1500);
+    } else {
+      btn.setAttribute('data-copied', ok ? 'copied' : 'copy failed');
+      btn._t = setTimeout(() => btn.removeAttribute('data-copied'), 1500);
+    }
+  });
+}
+
+function startPrompt(form) {
   const input = form.querySelector('input');
   const [typed, rest] = form.querySelectorAll('.prompt-ghost span, .prompt-ghost i');
   const menu = document.getElementById('prompt-menu');
   const log = document.getElementById('prompt-log');
+  const terminal = form.closest('.terminal');
   const history = [];
   let at = 0;
   let draft = ''; // what was typed before stepping into history
@@ -134,6 +187,8 @@ function start(form) {
     set('');
     form.scrollIntoView({ block: 'nearest' });
   }
+
+  form.addEventListener('kapadia:clear-prompt', () => { cycle = null; set(''); });
 
   form.addEventListener('submit', e => {
     e.preventDefault();
@@ -197,56 +252,8 @@ function start(form) {
     }
   });
 
-  // Global terminal shortcuts: Esc / Ctrl+C to cancel, Ctrl+L to clear, / to focus prompt, Ctrl+Enter to submit a tool.
-  document.addEventListener('keydown', e => {
-    const k = e.key.toLowerCase();
-    const editing = Boolean(e.target?.closest?.('input, textarea, select, [contenteditable="true"]'));
-    const hasSelection = Boolean(getSelection()?.toString());
-
-    if (e.key === 'Escape' && e.target !== input) {
-      if (!dispatchEvent(new CustomEvent('kapadia:cancel', { cancelable: true }))) e.preventDefault();
-    } else if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && k === 'c' && !hasSelection) {
-      const cancelled = !dispatchEvent(new CustomEvent('kapadia:cancel', { cancelable: true }));
-      if (cancelled) {
-        e.preventDefault();
-      } else if (e.target === input && input.value) {
-        e.preventDefault();
-        cycle = null;
-        set('');
-      }
-    } else if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && k === 'l') {
-      e.preventDefault();
-      log.textContent = '';
-      dispatchEvent(new CustomEvent('kapadia:clear'));
-    } else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !editing) {
-      e.preventDefault();
-      input.focus();
-      input.scrollIntoView({ block: 'nearest' });
-    } else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === 'Enter' && e.target?.form && e.target.form !== form) {
-      e.preventDefault();
-      e.target.form.requestSubmit();
-    }
-  });
-
-  // One-click copy for any [data-copy] button (curl commands, manual code blocks).
-  document.addEventListener('click', async e => {
-    const btn = e.target.closest('button[data-copy]');
-    if (!btn) return;
-    let ok = true;
-    try { await navigator.clipboard.writeText(btn.dataset.copy); } catch { ok = false; }
-    clearTimeout(btn._t);
-    if (btn.classList.contains('copy-btn')) {
-      btn._label ??= btn.textContent;
-      btn.textContent = ok ? 'copied' : 'copy failed';
-      btn._t = setTimeout(() => { btn.textContent = btn._label; }, 1500);
-    } else {
-      btn.setAttribute('data-copied', ok ? 'copied' : 'copy failed');
-      btn._t = setTimeout(() => btn.removeAttribute('data-copied'), 1500);
-    }
-  });
-
-  // Clicking anywhere in empty background space focuses the prompt, like a terminal.
-  document.addEventListener('click', e => {
+  // Clicking empty space inside the terminal hero focuses the prompt.
+  terminal?.addEventListener('click', e => {
     if (e.defaultPrevented || getSelection()?.toString()) return;
     if (e.target.closest('a, button, input, select, textarea, label, summary, pre, code')) return;
     input.focus({ preventScroll: true });
@@ -263,5 +270,8 @@ if (typeof document !== 'undefined') {
   const target = id ? document.getElementById(id) : null;
   const old = target?.closest('.ls') ? target.querySelector('a') : null;
   if (old) location.replace(old.href);
-  start(document.getElementById('prompt'));
+
+  const form = document.getElementById('prompt');
+  wireSite(form);
+  if (form) startPrompt(form);
 }
