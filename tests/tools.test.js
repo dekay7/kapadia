@@ -66,6 +66,12 @@ test('jwt: long numbers keep every digit and deep nesting is bounded', () => {
   assert.ok(out.length < 1_200_000, `expected bounded output, got ${out.length}`);
 });
 
+test('jwt: an unterminated string does not backtrack exponentially', () => {
+  const start = performance.now();
+  try { pretty(`"${'!'.repeat(28)}`); } catch {}
+  assert.ok(performance.now() - start < 200, 'regex backtracked');
+});
+
 test('jwt: broken tokens are reported, not accepted', () => {
   const good = decode(`${part({ alg: 'HS256' })}.${part({ name: 'é' })}.c2ln`);
   assert.equal(good.problem, '');

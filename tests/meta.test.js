@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import * as meta from '../public/js/tools/meta.js';
-import { buildZip, parseZip } from '../public/js/tools/meta/zip.js';
+import { buildZip, parseZip, readZipEntry } from '../public/js/tools/meta/zip.js';
 import {
   concat, crc32, deflate, encodeUtf8, oggCrc32, u32be, utf8, w16le, w32be, w32le,
 } from '../public/js/tools/meta/util.js';
@@ -743,4 +743,24 @@ test('meta security: OGG multi-page Vorbis setup preservation, prototype-key saf
   const formatted = meta.format(huge);
   assert.ok(formatted.length < 600);
   assert.match(formatted, /10000 chars/);
+});
+
+test('meta security: EPUB scrub is not cut short by a fake </metadata> or rebuilt comments', async () => {
+  const author = '<dc:creator>SECRET</dc:creator>';
+  const cases = [
+    `<package><metadata><!-- </metadata> -->${author}</metadata></package>`,
+    `<package><metadata><dc:title><![CDATA[</metadata>]]></dc:title>${author}</metadata></package>`,
+    `<opf:package><opf:metadata>${author}</opf:metadata></opf:package>`,
+    '<package><metadata><!<!---->-- SECRET --></metadata></package>',
+  ];
+  for (const opf of cases) {
+    const epub = await buildZip([
+      { name: 'mimetype', data: encodeUtf8('application/epub+zip'), store: true },
+      { name: 'content.opf', data: encodeUtf8(opf) },
+    ]);
+    assert.equal((await meta.readMeta(epub, 'application/epub+zip')).meta.Author, opf.includes(author) ? 'SECRET' : undefined, opf);
+    const { bytes } = await meta.stripBytes(epub, 'application/epub+zip');
+    const out = utf8(await readZipEntry(parseZip(bytes).entries[1]));
+    assert.doesNotMatch(out, /<!--|<dc:creator/, opf);
+  }
 });

@@ -448,7 +448,8 @@ export async function readZipMeta(bytes, type) {
       const opfPath = rootMatch ? decodeXmlEntities(rootMatch[1]) : zip.entries.find(e => e.name.endsWith('.opf'))?.name;
       const opf = opfPath ? await readText(opfPath) : null;
       if (opf) {
-        const metaBlock = opf.match(/<metadata\b[^>]*>([\s\S]*?)<\/metadata>/i)?.[1] ?? opf;
+        // Read the whole document, for the same reason the scrub does.
+        const metaBlock = opf.replace(/<!--[\s\S]*?-->/g, ' ');
         copyMeta(meta, xmlTags(metaBlock, [
           ['dc:title', 'Title'],
           ['dc:creator', 'Author'],
@@ -632,17 +633,13 @@ export async function stripZipFile(bytes, type) {
       if (entry.name === 'mimetype') {
         outEntries.push({ name: 'mimetype', data: await readZipEntry(entry, budget), store: true });
       } else if (entry.name === opfPath) {
-        const xml = utf8(await readZipEntry(entry, budget)).replace(
-          /(<metadata\b[^>]*>)([\s\S]*?)(<\/metadata>)/i,
-          (_, open, inner, close) => {
-            const scrubbed = inner
-              .replace(/<dc:(?:creator|contributor|publisher|date|rights|subject|description|source)\b[^>]*>[\s\S]*?<\/dc:(?:creator|contributor|publisher|date|rights|subject|description|source)>/gi, '')
-              .replace(/<meta\b[^>]*\bname="(?!cover")[^"]*"[^>]*\/?>/gi, '')
-              .replace(/<meta\b[^>]*\bproperty="dcterms:modified"[^>]*>[\s\S]*?<\/meta>/gi, '')
-              .replace(/<!--[\s\S]*?-->/g, '');
-            return `${open}${scrubbed}${close}`;
-          },
-        );
+        // Scrub the whole document: a </metadata> inside a comment or CDATA would cut a block match short.
+        // A comment becomes a space so the text around it cannot join into a new one.
+        const xml = utf8(await readZipEntry(entry, budget))
+          .replace(/<!--[\s\S]*?-->/g, ' ')
+          .replace(/<dc:(?:creator|contributor|publisher|date|rights|subject|description|source)\b[^>]*>[\s\S]*?<\/dc:(?:creator|contributor|publisher|date|rights|subject|description|source)>/gi, '')
+          .replace(/<meta\b[^>]*\bname="(?!cover")[^"]*"[^>]*\/?>/gi, '')
+          .replace(/<meta\b[^>]*\bproperty="dcterms:modified"[^>]*>[\s\S]*?<\/meta>/gi, '');
         outEntries.push({ name: entry.name, data: encodeUtf8(xml) });
       } else {
         outEntries.push({
