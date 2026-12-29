@@ -1,4 +1,4 @@
-import { $, api, el, kv, sec } from '../lib.js';
+import { $, api, el, kv, related, sec } from '../lib.js';
 
 // Added by the edge, and either repeated under network or of no interest.
 const SKIP = new Set(['cf-connecting-ip', 'cf-ray', 'cf-visitor', 'x-forwarded-proto', 'x-real-ip']);
@@ -57,7 +57,7 @@ function browserRows() {
 async function start() {
   const status = $('status');
   const browser = sec('your browser & device', kv(browserRows()));
-  $('out').replaceChildren(browser);
+  $('out').replaceChildren(browser, related(['scan', 'open ports and reputation of your ip address', 'self']));
   status.className = 'dim';
   status.textContent = 'checking your connection...';
   try {

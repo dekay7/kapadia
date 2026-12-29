@@ -13,7 +13,7 @@ export const meta = {
   path: '/api/dns',
   tool: 'dns',
   mcpName: 'dns_lookup',
-  summary: 'Look up A, AAAA, CNAME, MX, NS, TXT, and SOA DNS records for a domain.',
+  summary: 'Look up A, AAAA, CNAME, MX, NS, TXT, and SOA DNS records for a domain, unscored. For a security verdict use security_scan.',
   returns: 'A, AAAA, CNAME, MX, NS, TXT, SOA',
   rateLimit: '20/min',
   params: [

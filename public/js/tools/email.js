@@ -1,5 +1,6 @@
 // Email header analysis. Runs in the browser. Only the osint button sends anything.
-import { $, api, el, findings, kv, onRun, sec, tag } from '../lib.js';
+import { $, api, el, findings, kv, onRun, related, sec, tag } from '../lib.js';
+import { intelRows } from '../intel.js';
 
 const MAX_HEADERS = 1024 * 1024;
 
@@ -302,6 +303,9 @@ async function resolvesTo(host, ip) {
   }
 }
 
+/** Only reputation is shown. How well the sender's site is set up says nothing about this email. */
+const reputation = ({ intel }) => intelRows(intel && { virustotal: intel.virustotal, abuseipdb: intel.abuseipdb });
+
 async function ipRows(scanData, ip) {
   const net = scanData.network || {};
   const geo = net.geo;
@@ -322,7 +326,7 @@ async function ipRows(scanData, ip) {
     ['reverse dns', net.reverseDns ? net.reverseDns + ptrNote : 'none found'],
     ['sent via', service.label],
     ['assessment', ...assessment],
-    scanData.grade ? ['security scan', `grade ${scanData.grade} (${scanData.score}/100): ${scanData.verdict}`, GRADE_CLASS[scanData.grade] || ''] : null,
+    ...reputation(scanData),
   ]);
 }
 
@@ -342,7 +346,7 @@ function domainRows(scanData) {
       : ['spoof protection', 'could not check', 'warn'],
     ['registered', age ?? (scanData.rdap?.timedOut ? 'lookup timed out' : 'not available'), age && days >= 180 ? '' : 'warn'],
     ['registrar', rdap?.registrar],
-    scanData.grade ? ['security scan', `grade ${scanData.grade} (${scanData.score}/100): ${scanData.verdict}`, GRADE_CLASS[scanData.grade] || ''] : null,
+    ...reputation(scanData),
   ]);
 }
 
@@ -437,6 +441,10 @@ function report(headers) {
     ])),
     relay.length ? sec('delivery path (oldest to newest)', el('div', 'man', el('ol', '', ...relay))) : null,
     osint(hops[0]?.ip, domains.from),
+    related(
+      ['link', 'check a link from this email before opening it'],
+      domains.from && ['scan', `email security of ${domains.from}`, domains.from],
+    ),
   ];
 }
 

@@ -19,7 +19,7 @@ export const meta = {
   path: '/api/chain',
   tool: 'chain',
   mcpName: 'audit_chain',
-  summary: 'Audit external scripts and stylesheets loaded by a public web page for SRI hashes, npm matches, and supply-chain risk.',
+  summary: 'Audit external scripts and stylesheets loaded by a public web page for SRI hashes, npm matches, and supply-chain risk. Covers third-party files only, not the site\'s own security.',
   returns: 'external scripts, SRI/npm hashes, risk',
   rateLimit: '5/min',
   params: [

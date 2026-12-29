@@ -1,4 +1,5 @@
-import { $, api, el, findings, kv, link, onArg, onRun, sec, tag } from '../lib.js';
+import { $, api, el, findings, kv, link, onArg, onRun, related, sec, tag } from '../lib.js';
+import { intelRows } from '../intel.js';
 
 const GRADE_CLASS = { A: 'ok', B: 'ok', C: 'warn', D: 'high', F: 'critical' };
 const GRADE_TAG = { A: 'PASS', B: 'PASS', C: 'WARN', D: 'RISK', F: 'RISK' };
@@ -22,8 +23,9 @@ function summary(data) {
   return el('div', '',
     unverified
       ? el('p', 'big warn', tag('WARN', 'warn'), ` ${data.verdict || 'could not complete security checks'}`)
-      : el('p', `big ${cls}`, badge ? tag(badge, cls) : null, `${badge ? ' ' : ''}${data.score}/100, grade ${data.grade}: ${data.verdict}`),
+      : el('p', `big ${cls}`, badge ? tag(badge, cls) : null, `${badge ? ' ' : ''}security setup ${data.score}/100, grade ${data.grade}: ${data.verdict}`),
     el('p', 'dim', `${kindLabel}: ${data.target}`),
+    data.kind === 'domain' ? el('p', 'dim', 'grades how well this domain is secured, not whether it is safe to visit') : null,
   );
 }
 
@@ -62,80 +64,8 @@ function networkSection(net, self) {
 }
 
 function intelSection(intel) {
-  if (!intel) return null;
-  const rows = [];
-
-  if (intel.virustotal) {
-    const vt = intel.virustotal;
-    if (!vt.ok) {
-      rows.push(['virustotal', `could not check (${vt.error || 'lookup failed'})`, 'warn']);
-    } else if (!vt.found) {
-      rows.push(['virustotal', 'no record found', 'dim']);
-    } else {
-      const cls = vt.malicious >= 3 ? 'critical' : vt.malicious >= 1 ? 'high' : vt.suspicious >= 2 ? 'warn' : 'ok';
-      const summaryText = `${vt.malicious} malicious, ${vt.suspicious} suspicious, ${vt.harmless} harmless (${vt.total} engines)`;
-      rows.push([
-        'virustotal',
-        vt.link ? el('span', '', `${summaryText} `, link(vt.link, 'report')) : summaryText,
-        cls,
-      ]);
-    }
-  }
-
-  if (intel.abuseipdb) {
-    const ab = intel.abuseipdb;
-    if (!ab.ok) {
-      rows.push(['abuseipdb', `could not check (${ab.error || 'lookup failed'})`, 'warn']);
-    } else {
-      const cls = ab.confidence >= 50 ? 'high' : ab.confidence >= 20 ? 'warn' : 'ok';
-      const parts = [
-        `${ab.confidence}% confidence`,
-        `${ab.totalReports} report${ab.totalReports === 1 ? '' : 's'}`,
-        ab.isTor ? 'tor exit' : null,
-        ab.isp || null,
-      ].filter(Boolean);
-      rows.push(['abuseipdb', parts.join(' - '), cls]);
-    }
-  }
-
-  if (intel.greynoise) {
-    const gn = intel.greynoise;
-    if (!gn.ok) {
-      rows.push(['greynoise', `could not check (${gn.error || 'lookup failed'})`, 'warn']);
-    } else {
-      const cls = gn.classification === 'malicious' ? 'high' : (gn.noise && gn.classification !== 'benign') ? 'warn' : 'ok';
-      const label = gn.riot
-        ? `benign service${gn.name ? ` (${gn.name})` : ''}`
-        : gn.observed
-          ? `${gn.classification}${gn.noise ? ', internet scanner' : ''}${gn.name ? ` (${gn.name})` : ''}`
-          : 'not observed in internet scanning';
-      rows.push([
-        'greynoise',
-        gn.link ? el('span', '', `${label} `, link(gn.link, 'report')) : label,
-        cls,
-      ]);
-    }
-  }
-
-  if (intel.urlscan) {
-    const us = intel.urlscan;
-    if (!us.ok) {
-      rows.push(['urlscan.io', `could not check (${us.error || 'lookup failed'})`, 'warn']);
-    } else if (!us.found) {
-      rows.push(['urlscan.io', 'no recent public scans', 'dim']);
-    } else {
-      const cls = us.malicious ? 'critical' : 'ok';
-      const text = `${us.malicious ? 'flagged malicious' : 'clean'} (${us.total} archived scan${us.total === 1 ? '' : 's'})`;
-      rows.push([
-        'urlscan.io',
-        us.reportUrl ? el('span', '', `${text} `, link(us.reportUrl, 'latest report')) : text,
-        cls,
-      ]);
-    }
-  }
-
-  if (!rows.length) return null;
-  return sec('threat intelligence', kv(rows));
+  const rows = intelRows(intel);
+  return rows.length ? sec('threat intelligence', kv(rows)) : null;
 }
 
 function exposureSection(exposure) {
@@ -228,7 +158,7 @@ function webSection(web) {
 
 function dnsSection(dns) {
   if (!dns) return null;
-  const rows = [
+  return sec('dns', kv([
     ['ipv4', dns.a?.length ? dns.a.join(', ') : null],
     ['ipv6', dns.aaaa?.length ? dns.aaaa.join(', ') : null],
     [
@@ -241,43 +171,71 @@ function dnsSection(dns) {
       !dns.caa?.ok ? 'could not check' : dns.caa.records.length ? dns.caa.records.join('; ') : 'not set',
       !dns.caa?.ok ? 'dim' : dns.caa.records.length ? 'ok' : 'dim',
     ],
+  ]));
+}
+
+/** One row for DKIM. Selectors cannot be listed, so finding none proves nothing. */
+export function dkimRow(dkim) {
+  const { found: all = [], checkedCount = 0, failedCount = 0 } = dkim ?? {};
+  const found = all.filter(s => !s.revoked);
+  const failed = failedCount ? `, ${failedCount} could not be checked` : '';
+  if (found.length) {
+    const weak = found.some(s => s.keyBits && s.keyBits < 2048);
+    const keys = found.map(s => (s.keyBits ? `${s.selector} (${s.keyBits}-bit${s.keyBits < 2048 ? ', weak' : ''})` : s.selector));
+    return ['dkim', keys.join(', ') + failed, weak ? 'warn' : 'ok'];
+  }
+  if (all.length) return ['dkim', `only revoked keys, at ${all.length} common selectors${failed}`, 'dim'];
+  if (failedCount >= checkedCount) return ['dkim', 'could not check', 'warn'];
+  return ['dkim', `no key at ${checkedCount - failedCount} common selectors${failed}. others may exist`, 'dim'];
+}
+
+function dmarcRows(dmarc) {
+  if (!dmarc) return [['dmarc', 'could not check', 'dim']];
+  if (!dmarc.present) return [['dmarc', 'missing', 'warn']];
+  const p = dmarc.parsed ?? {};
+  const meaning = { reject: 'reject, spoofed mail is blocked', quarantine: 'quarantine, spoofed mail is flagged', none: 'none, monitoring only' };
+  const alignment = a => (a === 's' ? 'strict' : 'relaxed');
+  return [
+    ['dmarc', meaning[dmarc.policy] ?? `${dmarc.policy}, not a valid policy`, dmarc.strong ? 'ok' : 'warn'],
+    p.subdomainPolicy ? ['dmarc subdomains', p.subdomainPolicy, /^(reject|quarantine)$/.test(p.subdomainPolicy) ? 'ok' : 'warn'] : null,
+    p.pct < 100 ? ['dmarc coverage', `${p.pct}%, partial enforcement`, 'warn'] : null,
+    ['dmarc alignment', `spf ${alignment(p.aspf)}, dkim ${alignment(p.adkim)}`],
+    ['dmarc reports', [...p.rua ?? [], ...p.ruf ?? []].join(', ')],
+    ['dmarc record', dmarc.record],
   ];
+}
 
-  if (dns.spf) {
-    rows.push([
-      'spf',
-      dns.spf.present ? `${dns.spf.detail.toLowerCase()} (${dns.spf.lookups}/10 dns lookups)` : 'missing',
-      dns.spf.strong && dns.spf.lookupWarning !== 'exceeded' ? 'ok' : 'warn',
-    ]);
-  } else {
-    rows.push(['spf', 'could not check', 'dim']);
-  }
+export function emailRows(dns) {
+  const { mx, spf } = dns;
+  const nullMx = mx?.length > 0 && mx.every(r => !r.exchange);
+  let mail = ['mail servers', 'none', 'dim'];
+  if (!mx) mail = ['mail servers', 'could not check', 'dim'];
+  else if (nullMx) mail = ['mail servers', 'refuses all mail (null mx)'];
+  else if (mx.length) mail = ['mail servers', mx.map(r => `${r.exchange} (${r.priority})`).join(', ')];
 
-  if (dns.dmarc) {
-    rows.push([
-      'dmarc',
-      dns.dmarc.present ? `p=${dns.dmarc.policy}` : 'missing',
-      dns.dmarc.strong ? 'ok' : 'warn',
-    ]);
-  } else {
-    rows.push(['dmarc', 'could not check', 'dim']);
-  }
+  const standard = (label, record) => (record
+    ? [label, record.present ? 'present' : 'not set', record.present ? 'ok' : 'dim']
+    : [label, 'could not check', 'dim']);
 
-  if (dns.isSpoofable !== null && dns.isSpoofable !== undefined) {
-    rows.push([
+  return [
+    typeof dns.isSpoofable === 'boolean' ? [
       'email spoofing',
       el('span', '', tag(dns.isSpoofable ? 'WARN' : 'OK', dns.isSpoofable ? 'warn' : 'ok'), dns.isSpoofable ? ' spoofable' : ' protected'),
       dns.isSpoofable ? 'warn' : 'ok',
-    ]);
-  }
-  if (dns.mtaSts) {
-    rows.push(['mta-sts', dns.mtaSts.present ? 'present' : 'not set', dns.mtaSts.present ? 'ok' : 'dim']);
-  }
-  if (dns.tlsRpt) {
-    rows.push(['tls-rpt', dns.tlsRpt.present ? 'present' : 'not set', dns.tlsRpt.present ? 'ok' : 'dim']);
-  }
-
-  return sec('dns & email security', kv(rows));
+    ] : null,
+    mail,
+    spf ? [
+      'spf',
+      spf.present ? `${spf.detail.toLowerCase()} (${spf.lookups}/10 dns lookups)` : 'missing',
+      spf.strong && spf.lookupWarning !== 'exceeded' ? 'ok' : 'warn',
+    ] : ['spf', 'could not check', 'dim'],
+    ['spf record', spf?.record],
+    dkimRow(dns.dkim),
+    ...dmarcRows(dns.dmarc),
+    standard('mta-sts', dns.mtaSts),
+    standard('tls-rpt', dns.tlsRpt),
+    standard('bimi', dns.bimi),
+  ];
 }
 
 function registrationSection(rdap, certs) {
@@ -314,18 +272,12 @@ function registrationSection(rdap, certs) {
 }
 
 function relatedTools(data) {
-  if (data.kind !== 'domain') return null;
-  const target = encodeURIComponent(data.target);
-  const toolLink = (path, label) => {
-    const a = el('a', '', label);
-    a.href = `${path}#${target}`;
-    return a;
-  };
-  return sec('related tools', el('p', 'dim',
-    toolLink('/dns/', 'raw dns records'), ' · ',
-    toolLink('/chain/', 'supply chain audit'), ' · ',
-    toolLink('/link/', 'link redirect trace'),
-  ));
+  if (data.kind !== 'domain') return related(['leak', 'what your own browser and connection reveal']);
+  return related(
+    ['link', 'is it safe to open', data.target],
+    ['chain', 'third-party scripts it loads', data.target],
+    ['dns', 'raw dns records', data.target],
+  );
 }
 
 export function render(data) {
@@ -341,6 +293,7 @@ export function render(data) {
     exposureSection(data.exposure),
     data.kind === 'domain' ? webSection(data.web) : null,
     data.kind === 'domain' ? dnsSection(data.dns) : null,
+    data.kind === 'domain' && data.dns ? sec('email security', kv(emailRows(data.dns))) : null,
     data.kind === 'domain' ? registrationSection(data.rdap, data.certs) : null,
     relatedTools(data),
   ];

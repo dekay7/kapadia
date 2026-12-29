@@ -1,4 +1,4 @@
-import { $, api, el, kv, onArg, onRun, sec, tag } from '../lib.js';
+import { $, api, el, kv, onArg, onRun, related, sec, tag } from '../lib.js';
 
 const MAX_RESOURCES = 20; // the api checks no more than this
 const ORDER = ['critical', 'high', 'medium', 'unknown', 'low'];
@@ -123,6 +123,10 @@ export function render(data) {
       ? sec('external scripts & styles', el('ul', '', ...byRisk(data.resources).map(resource)))
       : el('p', 'dim', 'no external scripts or stylesheets found'),
     copyButton(data),
+    related(
+      ['link', 'is this page safe to open', data.fetched_url],
+      ['scan', 'how well the site is secured', new URL(data.fetched_url).hostname],
+    ),
   ];
 }
 

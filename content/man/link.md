@@ -1,8 +1,10 @@
 ---
 title: Link inspector
 desc: see where a link goes before you open it
-order: 2
+order: 1
 ---
+Answers one question: is this link safe to open? To see how well a site is secured, use [scan](/scan/).
+
 The site follows the link from Cloudflare's network, so the target does not see your IP address. A bare host is treated as `https://`.
 
 ## Score
@@ -11,6 +13,9 @@ The score starts at 100.
 
 | Signal | Points |
 |---|---|
+| destination flagged as malicious by 3 or more security vendors | -75 |
+| flagged as malicious by 1 or 2 vendors | -35 |
+| marked suspicious by 2 or more vendors | -20 |
 | the URL you entered uses HTTP | -20 |
 | the final destination uses HTTP | -20 |
 | a redirect goes from HTTPS to HTTP | -30 |
@@ -28,8 +33,6 @@ The score starts at 100.
 | top-level domain that is often abused | -10 |
 | HTML meta refresh redirect | -10 |
 | JavaScript redirect on the final page | -5 |
-| HTTPS site without HSTS | -5 |
-| no `X-Content-Type-Options` header | -3 |
 
 A known link shortener is noted but costs nothing.
 
@@ -41,11 +44,13 @@ A known link shortener is noted but costs nothing.
 | 30 to 49 | D | suspicious |
 | 0 to 29 | F | high risk |
 
+**Known threats:** the destination's hostname is looked up on VirusTotal, which collects verdicts from many security vendors. If VirusTotal has no results, or could not be asked, the result is marked partial and never says the link looks safe.
+
 **No grade is shown when the destination could not be checked:** it was unreachable, blocked, answered with status 400 or higher, or the chain did not reach a final page. The signals found on the way are still listed.
 
 ## Limits
 
-- A grade is not a safety guarantee. The page is not checked against a blocklist or scanned for malware.
+- A grade is not a safety guarantee. VirusTotal rates the whole hostname, so a bad page on a well-known site can be missed, and new threats may not be listed yet. The page itself is not scanned for malware.
 - JavaScript redirects are detected by pattern and not followed. Only the first 16 KB of the page is read.
 - The site may show this tool a different page than it shows you.
 - At most 10 requests in a chain, 8 seconds each. Private and internal addresses are refused.
@@ -53,4 +58,4 @@ A known link shortener is noted but costs nothing.
 
 ## Privacy
 
-Cloudflare's edge requests the URL and each redirect, with a Chrome user agent, and keeps the site's cookies only for that one inspection. It also asks Cloudflare DNS about each hostname and `rdap.org` about the final domain. Anything secret in the URL, such as a sign-in token, reaches the target.
+Cloudflare's edge requests the URL and each redirect, with a Chrome user agent, and keeps the site's cookies only for that one inspection. It also asks Cloudflare DNS about each hostname and `rdap.org` about the final domain. VirusTotal is sent only the final hostname, never the full URL, and its answer is cached for 6 hours under a hash of that hostname. Anything secret in the URL, such as a sign-in token, reaches the target.

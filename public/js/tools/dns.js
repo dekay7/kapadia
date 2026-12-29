@@ -1,4 +1,4 @@
-import { $, api, kv, onArg, onRun, sec, el } from '../lib.js';
+import { $, api, kv, onArg, onRun, related, sec, el } from '../lib.js';
 
 const TYPES = [
   ['A', 'a (ipv4 address)'],
@@ -11,10 +11,14 @@ const TYPES = [
 ];
 
 onRun($('form'), async () => {
-  const data = await api('/api/dns', { domain: $('domain').value.trim() });
+  const domain = $('domain').value.trim();
+  const data = await api('/api/dns', { domain });
   const found = TYPES.filter(([type]) => data[type]?.length);
   if (!found.length) return el('p', 'dim', 'no records found');
-  return found.map(([type, label]) => sec(label, kv(data[type].map(r => [`ttl ${r.ttl}s`, r.data]))));
+  return [
+    ...found.map(([type, label]) => sec(label, kv(data[type].map(r => [`ttl ${r.ttl}s`, r.data])))),
+    related(['scan', 'grades this domain\'s security setup', domain]),
+  ];
 });
 
 onArg(domain => {

@@ -1,7 +1,7 @@
 ---
 title: DNS lookup
 desc: look up a domain's dns records
-order: 6
+order: 5
 ---
 | Type | Meaning |
 |---|---|

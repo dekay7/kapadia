@@ -1,7 +1,7 @@
 ---
 title: Speed test
 desc: measure download, upload, and latency
-order: 1
+order: 12
 ---
 ## Results
 

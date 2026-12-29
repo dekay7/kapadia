@@ -47,7 +47,7 @@ npm test
 
 ## Add a tool
 
-1. `src/tools/<name>.html` with `title`, `desc`, `order`, and `note` (where the data goes), then the body.
+1. `src/tools/<name>.html` with `title`, `desc`, `group` (its heading on the home page), `order`, and `note` (where the data goes), then the body.
 2. `public/js/tools/<name>.js`.
 3. `content/man/<name>.md` with `title`, `desc`, and `order`.
 4. If it needs the edge: add `functions/api/<name>.js` with an exported `meta` object, register it in `functions/lib/api-registry.js`, add a limit in `functions/lib/rate-limit.js`, and update `src/pages/privacy.html` if it contacts a new service.
@@ -57,7 +57,7 @@ The home list, prompt completion, manual index, `/api/` table, `/mcp` tools, `/o
 
 ## Deploy
 
-The site is a Cloudflare Pages project. Pushing to `master` deploys it. The Pages build command must be `npm run build` with output directory `public`, because the HTML is generated. Rate limiting runs in edge memory and Cache API; the `RATE_LIMIT` KV namespace in `wrangler.toml` holds the 6-hour security scan threat-intel cache and daily provider budgets.
+The site is a Cloudflare Pages project. Pushing to `master` deploys it. The Pages build command must be `npm run build` with output directory `public`, because the HTML is generated. Rate limiting runs in edge memory and Cache API; the `RATE_LIMIT` KV namespace in `wrangler.toml` holds the 6-hour threat-intel cache (security scan and link inspector) and daily provider budgets.
 
 The file drop signaling Worker uses the Cloudflare CLI (`cf`), configured in `workers/drop/cloudflare.config.ts`. Pushing does not deploy it:
 

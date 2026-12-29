@@ -7,18 +7,15 @@
  *   target = username or email address to investigate
  */
 
-import { dohLookup, txtValue } from '../lib/doh.js';
+import { dohLookup } from '../lib/doh.js';
 import { cors, corsOptions } from '../lib/cors.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
-import { analyzeDMARC, analyzeSPF, countSPFLookups, getSpoofingVerdict, parseDMARC } from '../lib/email-auth.js';
-
-export { analyzeSPF, parseDMARC, getSpoofingVerdict, countSPFLookups };
 
 export const meta = {
   path: '/api/osint',
   tool: 'osint',
   mcpName: 'osint_lookup',
-  summary: 'Look up public intelligence for a username (GitHub, GitLab, Hacker News, Docker Hub, npm) or an email address (mail provider, SPF/DMARC/DKIM/MTA-STS/TLS-RPT/BIMI, disposable check).',
+  summary: 'Look up public intelligence for a username (GitHub, GitLab, Hacker News, Docker Hub, npm) or an email address (mail provider, accepts mail, free or disposable). For a domain\'s SPF, DKIM, and DMARC use security_scan.',
   returns: 'username or email intel',
   rateLimit: '5/min',
   params: [
@@ -37,8 +34,8 @@ const PLATFORM_TIMEOUT_MS = 5000;
 class DnsError extends Error {}
 
 /**
- * Records of one type, TXT already unquoted. null if the lookup failed, so it
- * is never read as "no record". required: throw instead.
+ * Records of one type. null if the lookup failed, so it is
+ * never read as "no record". required: throw instead.
  */
 async function dohQuery(name, type, required = false) {
   const { ok, records } = await dohLookup(name, type);
@@ -46,58 +43,7 @@ async function dohQuery(name, type, required = false) {
     if (required) throw new DnsError('dns lookup failed. try again');
     return null;
   }
-  return type === 'TXT' ? records.map(r => ({ ...r, data: txtValue(r.data) })) : records;
-}
-
-/**
- * Probe common DKIM selectors for a domain.
- * Selector names are hardcoded constants — no user input involved.
- * atob() is wrapped in try/catch to handle malformed base64 in p= values.
- */
-async function probeDKIM(domain) {
-  const SELECTORS = [
-    'default', 'google', 'k1', 'selector1', 'selector2',
-    'mail', 'dkim', 'mandrill', 'mailjet', 'pm', 'sendgrid', 'sparkpost',
-  ];
-
-  const results = await Promise.allSettled(
-    SELECTORS.map(async (selector) => {
-      const records = await dohQuery(`${selector}._domainkey.${domain}`, 'TXT');
-      if (!records) return { selector, found: false, failed: true };
-      const record = records.find(r => r.data && r.data.includes('v=DKIM1'));
-      if (!record) return { selector, found: false };
-
-      // Extract key length from p= value using SubtleCrypto to get the true modulus size,
-      // bypassing the ~38-byte ASN.1 DER overhead that raw byte-counting includes.
-      let keyBits = null;
-      const pMatch = record.data.match(/(?:^|;)\s*p\s*=([A-Za-z0-9+/=\s]+)/i);
-      if (pMatch) {
-        const b64 = pMatch[1].replace(/\s/g, '');
-        try {
-          const keyData = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-          const cryptoKey = await crypto.subtle.importKey(
-            'spki',
-            keyData,
-            { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-            true,
-            ['verify'],
-          );
-          keyBits = cryptoKey.algorithm.modulusLength ?? null;
-        } catch {}
-      }
-
-      return { selector, found: true, keyBits };
-    })
-  );
-
-  const found = [];
-  let failedCount = 0;
-  results.forEach((r) => {
-    if (r.status !== 'fulfilled' || r.value.failed) failedCount++;
-    else if (r.value.found) found.push(r.value);
-  });
-
-  return { found, checkedCount: SELECTORS.length, failedCount };
+  return records;
 }
 
 // ── Mode: Username Lookup ─────────────────────────────────────────────────────
@@ -268,16 +214,9 @@ export async function checkEmail(email) {
 
   if (!domain || !domain.includes('.')) throw new Error('Invalid email domain');
 
-  // All DNS lookups in parallel — DNS-only, no SSRF risk
-  const [mxRecords, aRecords, txtRecords, dmarcRecords, mtaStsRecords, tlsRptRecords, bimiRecords, dkimResult] = await Promise.all([
+  const [mxRecords, aRecords] = await Promise.all([
     dohQuery(domain, 'MX', true),
     dohQuery(domain, 'A'),
-    dohQuery(domain, 'TXT', true),
-    dohQuery(`_dmarc.${domain}`, 'TXT', true),
-    dohQuery(`_mta-sts.${domain}`, 'TXT'),
-    dohQuery(`_smtp._tls.${domain}`, 'TXT'),
-    dohQuery(`default._bimi.${domain}`, 'TXT'),
-    probeDKIM(domain),
   ]);
 
   const mx = mxRecords.map(r => ({
@@ -286,29 +225,8 @@ export async function checkEmail(email) {
     ttl:      r.TTL,
   })).sort((a, b) => a.priority - b.priority);
 
-  const spf   = txtRecords.find(r => r.data.includes('v=spf1'))?.data   || null;
-  const dmarc = dmarcRecords.find(r => r.data.includes('v=DMARC1'))?.data || null;
-
-  // MTA-STS: presence check only — do NOT fetch the policy file (SSRF risk)
-  const mtaStsTxt = mtaStsRecords?.find(r => r.data.includes('v=STSv1'));
-  const mtaSts = { present: mtaStsRecords && !!mtaStsTxt };
-
-  // TLS-RPT
-  const tlsRptTxt = tlsRptRecords?.find(r => r.data.includes('v=TLSRPTv1'));
-  const tlsRpt = { present: tlsRptRecords && !!tlsRptTxt };
-
-  // BIMI
-  const bimiTxt = bimiRecords?.find(r => r.data.includes('v=BIMI1'));
-  const bimi = { present: bimiRecords && !!bimiTxt, record: bimiTxt ? bimiTxt.data : null };
-
   // Infer mail provider from MX
   const mailProvider = inferMailProvider(mx);
-
-  // SPF lookup count — regex-based count only, no recursive following
-  const spfLookups = countSPFLookups(spf);
-
-  // Full DMARC tag parsing
-  const dmarcParsed = parseDMARC(dmarc);
 
   // Basic disposable domain check
   const disposableDomains = new Set([
@@ -336,34 +254,18 @@ export async function checkEmail(email) {
   ]);
   const isFreeProvider = freeProviders.has(domain);
 
-  // Detect spoofability with robust logic
-  const security = getSpoofingVerdict(spf, dmarc);
-
   return {
     email,
     localPart,
     domain,
     mx,
-    spf,
-    dmarc,
     mailProvider,
     isDisposable,
     isFreeProvider,
-    isSpoofable:       security.isSpoofable,
-    spfStatus:         security.spf.detail,
-    dmarcStatus:       security.dmarc.detail,
+    // "0 ." is a null MX: the domain says it takes no mail.
+    acceptsMail:       mx.some(r => r.exchange),
     hasMailRecords:    mx.length > 0,
-    hasSPF:            spf !== null,
-    hasDMARC:          dmarc !== null,
     domainHasWebsite:  aRecords && aRecords.length > 0,
-    // New enhanced fields
-    dkim:              dkimResult,
-    spfLookupCount:    spfLookups.count,
-    spfLookupWarning:  spfLookups.warning,
-    dmarcParsed,
-    mtaSts,
-    tlsRpt,
-    bimi,
   };
 }
 

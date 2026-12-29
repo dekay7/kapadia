@@ -40,7 +40,7 @@ export const meta = {
   path: '/api/leak',
   tool: 'leak',
   mcpName: 'connection_info',
-  summary: 'Return caller IP, HTTP/TLS connection properties, and non-sensitive request headers.',
+  summary: 'What my client reveals: HTTP and TLS version, cipher, round-trip time, and the request headers the caller sent. For IP location and network use my_ip.',
   returns: 'your IP, HTTP/TLS info, request headers',
   rateLimit: '30/min',
   params: [],

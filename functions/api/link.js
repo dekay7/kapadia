@@ -18,8 +18,8 @@ export const meta = {
   path: '/api/link',
   tool: 'link',
   mcpName: 'inspect_link',
-  summary: 'Safely trace a public URL from the server and return redirects, safety score/grade, RDAP registration, and security headers.',
-  returns: 'redirects, safety grade, RDAP, headers',
+  summary: 'Judge whether one link is safe to open: trace its redirects from the server, check the destination against VirusTotal, and return a safety grade and domain age. To grade how well a site is secured use security_scan.',
+  returns: 'redirects, safety grade, known threats, registration',
   rateLimit: '10/min',
   params: [
     { name: 'url', description: 'Public http(s) URL to inspect', required: true, format: 'uri' },
@@ -34,6 +34,7 @@ import { decodeEntities, parseTags } from '../lib/html.js';
 import { cors, corsOptions } from '../lib/cors.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
 import { fetchRdapJson } from '../lib/rdap.js';
+import { queryVirusTotal, virusTotalLevel } from '../lib/threat-intel.js';
 
 const RDAP_BASE  = 'https://rdap.org/domain/';
 
@@ -62,13 +63,6 @@ const URL_SHORTENERS = new Set([
   'snip.ly', 'rebrand.ly', 'bl.ink', 't.ly', 'goo.gl', 'adf.ly',
   'bc.vc', 'lnkd.in', 'dlvr.it',
 ]);
-
-const CAPTURE_HEADERS = [
-  'server', 'x-powered-by', 'content-type', 'strict-transport-security',
-  'x-frame-options', 'x-content-type-options', 'content-security-policy',
-  'referrer-policy', 'permissions-policy', 'via', 'cf-cache-status',
-  'x-xss-protection', 'cache-control',
-];
 
 // ── IP utilities: see ../lib/ip.js ────────────────────────────────────────────
 
@@ -106,19 +100,6 @@ function getTld(hostname) {
 
 function hasPunycode(hostname) {
   return hostname.split('.').some(l => l.toLowerCase().startsWith('xn--'));
-}
-
-// ── Header capture ────────────────────────────────────────────────────────────
-
-function captureHeaders(headers) {
-  const out = {};
-  for (const name of CAPTURE_HEADERS) {
-    const val = headers.get(name);
-    if (val !== null) {
-      out[name] = name === 'content-security-policy' ? '[present]' : val;
-    }
-  }
-  return out;
 }
 
 // ── Browser-mimicry helpers ───────────────────────────────────────────────────
@@ -305,8 +286,6 @@ async function followRedirects(startUrl) {
       prevUrl      = current;
       current      = nextUrl;
     } else {
-      hop.headers = captureHeaders(res.headers);
-
       // Peek into the HTML body to catch non-HTTP redirect techniques
       let html = null;
       try {
@@ -414,7 +393,7 @@ function unverifiedReason(hops) {
 function computeScore({
   inputScheme, inputIsIP, finalIsIP, hasPunycode: punycodeFlag, isShortener,
   hops, hasDowngrade, domainChanges, domainAge, daysUntilExpiry,
-  rdapError, suspiciousTld, finalTld, hasMetaRefresh, hasJsRedirect,
+  rdapError, suspiciousTld, finalTld, hasMetaRefresh, hasJsRedirect, virustotal,
 }) {
   const signals = [];
   let score = 100;
@@ -424,6 +403,15 @@ function computeScore({
     signals.push({ level, reason, deduction: n });
   };
   const flag = reason => signals.push({ level: 'info', reason, deduction: 0 });
+
+  const threat = virusTotalLevel(virustotal);
+  const vendors = virustotal?.malicious;
+  if (threat === 'malicious')       deduct(75, 'critical', `Destination flagged as malicious by ${vendors} security vendors (VirusTotal)`);
+  else if (threat === 'flagged')    deduct(35, 'high', `Destination flagged as malicious by ${vendors} security vendor${vendors === 1 ? '' : 's'} (VirusTotal)`);
+  else if (threat === 'suspicious') deduct(20, 'medium', `Destination marked suspicious by ${virustotal.suspicious} security vendors (VirusTotal)`);
+  else if (threat === 'clean')      signals.push({ level: 'ok', reason: `Not flagged by any of ${virustotal.total} security vendors (VirusTotal)`, deduction: 0 });
+  else if (virustotal?.ok)          flag('VirusTotal has no results for this destination');
+  else                              flag(`Not checked against known threats (${virustotal?.error || 'VirusTotal is not available'})`);
 
   if (inputScheme === 'http:') deduct(20, 'high', 'Connection starts unencrypted (HTTP input URL)');
 
@@ -471,18 +459,6 @@ function computeScore({
     deduct(10, 'low', `Final URL returned an error (${finalHop.unreachable ? 'unreachable' : finalHop.status})`);
   }
 
-  const fHeaders = finalHop?.headers || {};
-  if (finalHop?.url && !finalHop.unreachable && finalHop.status < 400) {
-    try {
-      if (new URL(finalHop.url).protocol === 'https:' && !fHeaders['strict-transport-security']) {
-        deduct(5, 'low', 'HTTPS site is missing Strict-Transport-Security (HSTS)');
-      }
-    } catch { /* skip */ }
-    if (!fHeaders['x-content-type-options']) {
-      deduct(3, 'low', 'Missing X-Content-Type-Options security header');
-    }
-  }
-
   if (hasMetaRefresh) deduct(10, 'medium', 'Redirect chain includes an HTML meta-refresh — commonly used to evade URL scanners');
   if (hasJsRedirect)  deduct(5,  'low',    'Final page contains a JavaScript redirect — destination could not be fully resolved');
 
@@ -491,13 +467,13 @@ function computeScore({
   const unverified = unverifiedReason(hops);
   if (unverified) {
     if (finalHop?.error) signals.push({ level: 'high', reason: finalHop.error, deduction: 0 });
-    return { verified: false, score: null, grade: null, verdict: `Unverified: ${unverified}`, signals };
+    return { verified: false, score: null, grade: null, verdict: `${threat === 'malicious' ? 'Flagged as malicious. ' : ''}Unverified: ${unverified}`, signals };
   }
 
   score = Math.max(0, Math.min(100, score));
   let grade, verdict;
-  if      (score >= 85) { grade = 'A'; verdict = 'Looks safe'; }
-  else if (score >= 70) { grade = 'B'; verdict = 'Likely safe'; }
+  if      (score >= 85) { grade = 'A'; verdict = threat ? 'Looks safe' : 'No warning signs, but known threats were not checked'; }
+  else if (score >= 70) { grade = 'B'; verdict = threat ? 'Likely safe' : 'Few warning signs, but known threats were not checked'; }
   else if (score >= 50) { grade = 'C'; verdict = 'Exercise caution'; }
   else if (score >= 30) { grade = 'D'; verdict = 'Suspicious'; }
   else                  { grade = 'F'; verdict = 'High risk'; }
@@ -553,6 +529,12 @@ export async function onRequestGet(context) {
   let daysUntilExpiry = null;
   let rdapError   = false;
 
+  // Only the hostname is sent to VirusTotal, never the full URL, which may hold secrets.
+  const threatHost = normalizeHost(finalHostname);
+  const threatLookup = context.env?.VT_API_KEY && !finalHop?.error
+    ? queryVirusTotal(finalIsIP ? 'ip' : 'domain', threatHost, context.env.VT_API_KEY, context.env)
+    : null;
+
   if (!finalIsIP && finalHostname) {
     const [rdapData, dns] = await Promise.all([
       rdapLookup(finalBaseDomain),
@@ -585,10 +567,12 @@ export async function onRequestGet(context) {
     }
   }
 
+  const virustotal = await threatLookup;
+
   const { verified, score, grade, verdict, signals } = computeScore({
     inputScheme, inputIsIP, finalIsIP, hasPunycode: punycodeFlag, isShortener,
     hops, hasDowngrade, domainChanges, domainAge, daysUntilExpiry,
-    rdapError, suspiciousTld, finalTld, hasMetaRefresh, hasJsRedirect,
+    rdapError, suspiciousTld, finalTld, hasMetaRefresh, hasJsRedirect, virustotal,
   });
 
   return cors({
@@ -610,6 +594,7 @@ export async function onRequestGet(context) {
     domain,
     rdapError,
     dns: dnsData,
+    ...(virustotal ? { intel: { virustotal } } : {}),
     verified,
     score,
     grade,

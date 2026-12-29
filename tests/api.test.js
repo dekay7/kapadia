@@ -9,9 +9,10 @@ import { onRequestGet as info } from '../functions/api/info.js';
 import { onRequestGet as leak } from '../functions/api/leak.js';
 import { onRequestGet as link } from '../functions/api/link.js';
 import { onRequestGet as osint } from '../functions/api/osint.js';
-import { onRequestGet as scan, resetIntelBudgetState } from '../functions/api/scan.js';
+import { onRequestGet as scan } from '../functions/api/scan.js';
 import { enforceRateLimit, resetRateLimitState } from '../functions/lib/rate-limit.js';
 import { fetchRdapJson } from '../functions/lib/rdap.js';
+import { resetIntelBudgetState } from '../functions/lib/threat-intel.js';
 
 const DOH = 'https://cloudflare-dns.com/dns-query';
 const CODES = { A: 1, NS: 2, CNAME: 5, SOA: 6, PTR: 12, MX: 15, TXT: 16, AAAA: 28, CAA: 257 };
@@ -42,9 +43,9 @@ beforeEach(() => {
   };
 });
 
-async function call(handler, params) {
+async function call(handler, params, env = {}) {
   const request = new Request(`https://kapadia.org/api/x?${new URLSearchParams(params)}`);
-  const res = await handler({ request, env: {} });
+  const res = await handler({ request, env });
   return { status: res.status, body: await res.json() };
 }
 
@@ -98,6 +99,48 @@ test('link: a reachable page is graded', async () => {
   assert.match(body.grade, /^[A-F]$/);
 });
 
+const VT = 'https://www.virustotal.com/api/v3/domains/up.example';
+const vtSays = stats => () => Response.json({ data: { attributes: { last_analysis_stats: stats } } });
+const inspect = async (url = 'https://up.example/') => (await call(link, { url }, { VT_API_KEY: 'k' })).body;
+
+test('link: known threats decide the verdict', async () => {
+  sites['https://rdap.org/domain/up.example'] = () => Response.json({ events: [{ eventAction: 'registration', eventDate: '2001-01-01' }] });
+  sites['https://up.example/'] = html('<p>hi</p>');
+
+  sites[VT] = vtSays({ malicious: 0, suspicious: 0, harmless: 60, undetected: 30 });
+  const clean = await inspect('https://up.example/?token=secret');
+  assert.equal(clean.verified, false); // that exact url is not served
+  const good = await inspect();
+  assert.deepEqual([good.score, good.grade, good.verdict], [100, 'A', 'Looks safe']); // no points for missing headers
+  assert.equal(good.hops[0].headers, undefined);
+
+  sites[VT] = vtSays({ malicious: 1, suspicious: 0, harmless: 60, undetected: 30 });
+  assert.equal((await inspect()).grade, 'C');
+  sites[VT] = vtSays({ malicious: 5, suspicious: 0, harmless: 60, undetected: 30 });
+  assert.deepEqual([(await inspect()).grade], ['F']);
+  assert.ok(requested.filter(u => u.includes('virustotal')).every(u => u === VT), 'only the hostname is sent');
+});
+
+test('link: a threat check that did not answer is never "looks safe"', async () => {
+  sites['https://rdap.org/domain/up.example'] = () => Response.json({ events: [{ eventAction: 'registration', eventDate: '2001-01-01' }] });
+  sites['https://up.example/'] = html('<p>hi</p>');
+  const unasked = (await call(link, { url: 'https://up.example/' })).body;
+  const failed = await inspect();
+  sites[VT] = () => new Response('{}', { status: 404 });
+  const unknown = await inspect();
+  for (const body of [unasked, failed, unknown]) {
+    assert.equal(body.grade, 'A');
+    assert.match(body.verdict, /known threats were not checked/);
+  }
+});
+
+test('link: a malicious destination that is down still says so', async () => {
+  sites[VT] = vtSays({ malicious: 5, suspicious: 0, harmless: 60, undetected: 30 });
+  const body = await inspect();
+  assert.equal(body.grade, null);
+  assert.match(body.verdict, /^Flagged as malicious/);
+});
+
 const PAGE = 'https://site.example/';
 const SCRIPT = 'https://cdn.example/a.js';
 
@@ -131,44 +174,45 @@ test('dns: a failed lookup is not an empty result', async () => {
   assert.equal((await call(dns, { domain: 'partly.example' })).status, 502);
 });
 
-test('osint: a quoted, split DMARC reject counts as protected', async () => {
-  zone['_dmarc.safe.example TXT'] = ['"v=DMARC1; p=" "reject"'];
-  zone['safe.example TXT'] = ['"v=spf1 -all"'];
-  const { body } = await call(osint, { mode: 'email', target: 'a@safe.example' });
-  assert.equal(body.data.isSpoofable, false);
-  assert.equal(body.data.dmarc, 'v=DMARC1; p=reject');
+test('osint: email reports who runs the mail, not its security setup', async () => {
+  zone['x.example MX'] = ['10 aspmx.l.google.com.'];
+  const { data } = (await call(osint, { mode: 'email', target: 'a@x.example' })).body;
+  assert.deepEqual([data.mailProvider, data.acceptsMail], ['Google Workspace / Gmail', true]);
+  for (const key of ['spf', 'dmarc', 'dkim', 'isSpoofable', 'mtaSts', 'tlsRpt', 'bimi']) assert.ok(!(key in data), key);
+
+  zone = { 'x.example MX': ['0 .'], 'x.example A': 'SERVFAIL' };
+  const none = (await call(osint, { mode: 'email', target: 'a@x.example' })).body.data;
+  assert.deepEqual([none.acceptsMail, none.domainHasWebsite], [false, null]);
+
+  zone = { 'x.example MX': 'SERVFAIL' };
+  assert.equal((await call(osint, { mode: 'email', target: 'a@x.example' })).status, 502);
 });
 
-test('osint: SERVFAIL on a record that decides the verdict is an error', async () => {
-  for (const record of ['x.example TXT', '_dmarc.x.example TXT', 'x.example MX']) {
-    zone = { [record]: 'SERVFAIL' };
-    assert.equal((await call(osint, { mode: 'email', target: 'a@x.example' })).status, 502, record);
-  }
+const mailDns = async () => (await call(scan, { target: 'x.example' })).body.dns;
+
+test('scan: a quoted, split DMARC reject counts as protected', async () => {
+  zone['_dmarc.x.example TXT'] = ['"v=DMARC1; p=" "reject; pct=50"'];
+  zone['x.example TXT'] = ['"v=spf1 -all"'];
+  const dns = await mailDns();
+  assert.equal(dns.isSpoofable, false);
+  assert.equal(dns.dmarc.record, 'v=DMARC1; p=reject; pct=50');
+  assert.equal(dns.dmarc.parsed.pct, 50);
 });
 
-const email = async () => (await call(osint, { mode: 'email', target: 'a@x.example' })).body.data;
-
-test('osint: SERVFAIL on A or MTA-STS is not reported as absent', async () => {
-  zone = { 'x.example A': 'SERVFAIL', '_mta-sts.x.example TXT': 'SERVFAIL' };
-  const data = await email();
-  assert.equal(data.domainHasWebsite, null);
-  assert.equal(data.mtaSts.present, null);
-  assert.deepEqual([data.tlsRpt.present, data.bimi.present], [false, false]);
+test('scan: a failed email security lookup is not reported as absent', async () => {
+  assert.deepEqual((await mailDns()).bimi, { present: false, record: null });
+  zone = Object.fromEntries(['x.example TXT', '_dmarc.x.example TXT', 'x.example MX', '_mta-sts.x.example TXT',
+    '_smtp._tls.x.example TXT', 'default._bimi.x.example TXT'].map(name => [name, 'SERVFAIL']));
+  const dns = await mailDns();
+  for (const key of ['spf', 'dmarc', 'isSpoofable', 'mx', 'mtaSts', 'tlsRpt', 'bimi']) assert.equal(dns[key], null, key);
 });
 
-test('osint: SERVFAIL on TLS-RPT or BIMI is not reported as absent', async () => {
-  zone = { '_smtp._tls.x.example TXT': 'SERVFAIL', 'default._bimi.x.example TXT': 'SERVFAIL' };
-  const data = await email();
-  assert.deepEqual(data.tlsRpt, { present: null });
-  assert.deepEqual(data.bimi, { present: null, record: null });
-  assert.deepEqual([data.domainHasWebsite, data.mtaSts.present], [false, false]);
-});
-
-test('osint: failed DKIM selectors are counted', async () => {
-  assert.equal((await email()).dkim.failedCount, 0);
-  zone = { 'google._domainkey.x.example TXT': ['"v=DKIM1; p="'], 'k1._domainkey.x.example TXT': 'SERVFAIL' };
-  const { dkim } = await email();
+test('scan: DKIM selectors are found and failures counted', async () => {
+  zone = { 'google._domainkey.x.example TXT': ['"v=DKIM1; p="'], 'k1._domainkey.x.example TXT': 'SERVFAIL', 'x.example MX': ['20 b.example.', '10 a.example.'] };
+  const { dkim, mx } = await mailDns();
   assert.deepEqual([dkim.found.map(s => s.selector), dkim.checkedCount, dkim.failedCount], [['google'], 12, 1]);
+  assert.equal(dkim.found[0].revoked, true);
+  assert.deepEqual(mx.map(r => r.exchange), ['a.example', 'b.example']);
 });
 
 test('osint: rejects ip and domain modes (moved to /api/scan)', async () => {

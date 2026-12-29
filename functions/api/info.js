@@ -61,7 +61,7 @@ export const meta = {
   path: '/api/info',
   tool: null,
   mcpName: 'my_ip',
-  summary: 'Return caller IPv4/IPv6 address, approximate geolocation, ASN, and Cloudflare edge location.',
+  summary: 'Where am I connecting from: the caller\'s public IPv4/IPv6 address, approximate location, and network (ASN). For TLS details and request headers use connection_info.',
   returns: 'your IP, location, network, edge',
   rateLimit: '60/min',
   params: [],

@@ -1,4 +1,5 @@
-import { $, api, el, findings, kv, onArg, onRun, sec, tag } from '../lib.js';
+import { $, api, el, findings, kv, onArg, onRun, related, sec, tag } from '../lib.js';
+import { intelRows } from '../intel.js';
 
 /** What the user typed, as an http(s) URL. A bare host gets https://. */
 export function toUrl(raw) {
@@ -33,8 +34,11 @@ function summary(data) {
   const unverified = data.verified === false || data.score === null;
   const hops = data.hops?.length ?? 0;
   const redirects = data.hops?.filter(h => h.status >= 300 && h.status < 400).length ?? 0;
-  const cls = GRADE_CLASS[data.grade] || '';
-  const badge = GRADE_TAG[data.grade] || '';
+  // Without a VirusTotal answer a good grade is only half a check, so it is not shown as a pass.
+  const vt = data.intel?.virustotal;
+  const partial = GRADE_TAG[data.grade] === 'PASS' && !(vt?.ok && vt.found && vt.total);
+  const cls = partial ? 'warn' : GRADE_CLASS[data.grade] || '';
+  const badge = partial ? 'PARTIAL' : GRADE_TAG[data.grade] || '';
   return el('div', '',
     unverified
       ? el('p', 'big warn', tag('WARN', 'warn'), ` ${data.verdict || 'the destination could not be inspected'}`)
@@ -85,28 +89,10 @@ function domainRows(data) {
   return rows;
 }
 
-const SECURITY = [
-  ['strict-transport-security', 'hsts'],
-  ['content-security-policy', 'csp'],
-  ['x-frame-options', 'x-frame-options'],
-  ['x-content-type-options', 'x-content-type-options'],
-  ['referrer-policy', 'referrer-policy'],
-  ['permissions-policy', 'permissions-policy'],
-];
-const OTHER = ['server', 'x-powered-by', 'content-type', 'via', 'cf-cache-status', 'x-xss-protection', 'cache-control'];
-
-export function headerRows(headers) {
-  const show = value => (value === '[present]' ? 'set' : value || '(empty)');
-  return [
-    ...SECURITY.map(([key, label]) =>
-      (headers[key] === undefined ? [label, 'not set', 'warn'] : [label, show(headers[key])])),
-    ...OTHER.filter(key => headers[key] !== undefined).map(key => [key, show(headers[key])]),
-  ];
-}
-
 export function render(data) {
   const hops = data.hops ?? [];
-  const headers = hops.at(-1)?.headers; // absent when no final response was read
+  const threats = intelRows(data.intel);
+  const site = data.finalHostname?.includes('.') ? data.finalHostname : null;
   const domain = kv(domainRows(data));
   return [
     summary(data),
@@ -118,7 +104,11 @@ export function render(data) {
     // "man" is what indents a numbered list
     hops.length ? sec('where this link goes', el('div', 'man', el('ol', '', ...hops.map((h, i) => hopItem(h, i === hops.length - 1))))) : null,
     domain.childNodes.length ? sec('website registration', domain) : null,
-    headers ? sec('security headers', kv(headerRows(headers))) : null,
+    threats.length ? sec('known threats', kv(threats)) : null,
+    data.verified ? related(
+      site && ['scan', 'how well the site is secured', site],
+      ['chain', 'third-party scripts on the page', data.finalUrl],
+    ) : null,
   ];
 }
 

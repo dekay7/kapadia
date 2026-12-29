@@ -1,7 +1,7 @@
 ---
 title: Encoder
 desc: encode and decode base64, url, hex, html
-order: 7
+order: 10
 ---
 Encoding is not encryption. Anyone can reverse it.
 

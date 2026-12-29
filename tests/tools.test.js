@@ -8,6 +8,7 @@ import * as meta from '../public/js/tools/meta.js';
 import { decode, pretty, times } from '../public/js/tools/jwt.js';
 import * as link from '../public/js/tools/link.js';
 import { detect, sortPlatforms } from '../public/js/tools/osint.js';
+import { dkimRow } from '../public/js/tools/scan.js';
 import { barParts, nextChunkSize, pingStats, rateClass, rateTag, serverTimeMs, steadyRate, uploadRate } from '../public/js/tools/speed.js';
 import { subnet } from '../public/js/tools/subnet.js';
 
@@ -186,11 +187,15 @@ test('link and chain: only http urls are sent', () => {
   }
 });
 
-test('link: unsent security headers are reported as not set', () => {
-  const rows = link.headerRows({ 'x-frame-options': '' });
-  assert.deepEqual(rows.find(r => r[0] === 'hsts'), ['hsts', 'not set', 'warn']);
-  assert.deepEqual(rows.find(r => r[0] === 'x-frame-options'), ['x-frame-options', '(empty)']);
+test('link: domain age reads naturally', () => {
   assert.equal(link.days(400), '1yr 35d');
+});
+
+test('scan: no DKIM key found is not a pass or a failure', () => {
+  assert.equal(dkimRow({ found: [], checkedCount: 12, failedCount: 12 })[1], 'could not check');
+  assert.deepEqual(dkimRow({ found: [], checkedCount: 12, failedCount: 2 }).slice(1), ['no key at 10 common selectors, 2 could not be checked. others may exist', 'dim']);
+  assert.equal(dkimRow({ found: [{ selector: 'k1', keyBits: 1024 }], checkedCount: 12, failedCount: 0 })[2], 'warn');
+  assert.match(dkimRow({ found: [{ selector: 'k1', revoked: true }], checkedCount: 12, failedCount: 0 })[1], /only revoked/);
 });
 
 test('chain: an unchecked resource is never low risk', () => {

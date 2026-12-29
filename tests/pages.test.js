@@ -73,6 +73,12 @@ test('tool pages say they need javascript and link their manual', () => {
   }
 });
 
+test('the home page lists every tool once, under a heading', () => {
+  const html = readFileSync(join(root, 'index.html'), 'utf8');
+  for (const name of tools) assert.equal(html.split(`<li><a href="/${name}/">`).length, 2, name);
+  assert.equal(html.match(/<section class="sec">/g).length, 5);
+});
+
 test('no leftover todo or placeholder text', () => {
   everyPage(({ html }) => {
     const text = html.slice(html.indexOf('<body')).replace(/<[^>]*>/g, ' ');

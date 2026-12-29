@@ -46,6 +46,15 @@ export function link(url, text = url) {
   return a;
 }
 
+/** "related tools" section. links: [tool, label, input?]. The input is handed over in the fragment. */
+export function related(...links) {
+  return sec('related tools', el('ul', 'dim', ...links.filter(Boolean).map(([tool, label, input]) => {
+    const a = el('a', '', tool);
+    a.href = `/${tool}/${input ? `#${encodeURIComponent(input)}` : ''}`;
+    return el('li', '', a, `: ${label}`);
+  })));
+}
+
 /** GET a JSON endpoint. Throws an Error with a message fit for the user. */
 export async function api(path, params = {}, timeout = 45000) {
   let res;

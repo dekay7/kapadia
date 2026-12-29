@@ -1,7 +1,7 @@
 ---
 title: Email header analyzer
 desc: check if an email is genuine
-order: 3
+order: 2
 ---
 Paste the headers or the full source. Only the header block is read, up to 1 MB.
 
@@ -50,4 +50,4 @@ Lookalike domains such as `examp1e.com` are not detected. Read the From address 
 
 ## Privacy
 
-Parsing and scoring happen in your browser. Nothing is sent unless you press **check sender ip & domain**. That sends the originating IP address and the sender's domain to `/api/scan`, and may send the mail server's reverse DNS name to `/api/dns` to confirm it. Headers and body are not sent. See [the security scan manual](/man/scan/) for who is asked.
+Parsing and scoring happen in your browser. Nothing is sent unless you press **check sender ip & domain**. That sends the originating IP address and the sender's domain to `/api/scan`, and may send the mail server's reverse DNS name to `/api/dns` to confirm it. Headers and body are not sent. The result shows location, registration age, and reputation, not the site's security grade, which says nothing about one email. See [the security scan manual](/man/scan/) for who is asked.

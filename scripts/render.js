@@ -103,6 +103,8 @@ function write(file, text) {
 const ls = rows => `<ul class="ls">\n${rows.map(([href, name, desc, id]) =>
   `<li${id ? ` id="${id}"` : ''}><a href="${href}">${esc(name)}<span>${esc(desc)}</span></a></li>`).join('\n')}\n</ul>`;
 
+const section = (title, rows) => `<section class="sec">\n<h2>${esc(title)}</h2>\n${ls(rows)}\n</section>`;
+
 const noteBlock = (text, extraLine = '') => {
   const lines = text.trim().split(/(?<=\.)\s+/).filter(Boolean);
   if (extraLine) lines.push(extraLine);
@@ -110,6 +112,8 @@ const noteBlock = (text, extraLine = '') => {
 };
 
 const tools = load('src/tools');
+for (const t of tools) if (!t.group) throw new Error(`src/tools/${t.name}.html: missing "group" (its heading on the home page)`);
+const groups = [...new Set(tools.map(t => t.group))]; // in the order of each group's first tool
 const pages = load('src/pages');
 const manuals = load('content/man');
 
@@ -169,8 +173,8 @@ for (const p of pages) {
 write('index.html', page({
   home: true, url: '/', title: 'kapadia.org', desc: 'Small security and network tools that run in your browser or at the edge.',
   // functions/_middleware.js fills #visitor in before the page is sent.
-  body: `<dl class="kv" id="visitor" hidden></dl>\n${noteBlock('privacy-first security and network tools. most run in your browser; nothing is logged by me. click a tool or type a command below.')}\n<p class="cmd"><a href="/">kapadia.org</a> <i aria-hidden="true">$</i> ls</p>\n${ls([
-    ...tools.map(t => [`/${t.name}/`, t.name, t.desc]),
+  body: `<dl class="kv" id="visitor" hidden></dl>\n${noteBlock('privacy-first security and network tools. most run in your browser; nothing is logged by me. click a tool or type a command below.')}\n<p class="cmd"><a href="/">kapadia.org</a> <i aria-hidden="true">$</i> ls</p>\n${groups.map(g => section(g, tools.filter(t => t.group === g).map(t => [`/${t.name}/`, t.name, t.desc]))).join('\n')}
+${section('this site', [
     ['/man/curl/', 'curl', 'print your ip: curl kapadia.org'],
     ['/api/', 'api', 'json api cheatsheet and examples'],
     ['/man/', 'man', 'guides and api reference'],
@@ -217,7 +221,7 @@ ${llmsApiRows}
 
 ## Tools
 
-${tools.map(t => `- [${t.name}](${SITE}/${t.name}/): ${t.desc}${apiByTool.has(t.name) ? ` (${apiByTool.get(t.name)})` : ' (browser-only)'}`).join('\n')}
+${groups.map(g => `### ${g}\n\n${tools.filter(t => t.group === g).map(t => `- [${t.name}](${SITE}/${t.name}/): ${t.desc}${apiByTool.has(t.name) ? ` (${apiByTool.get(t.name)})` : ' (browser-only)'}`).join('\n')}`).join('\n\n')}
 
 ## Manuals (Markdown)
 

@@ -1,8 +1,10 @@
 ---
 title: Security scan
-desc: passive domain and ip security scan
-order: 14
+desc: grade a domain or ip's security setup
+order: 4
 ---
+Grades how well a domain or IP address is secured. A low grade means missing protections, not that a site is dangerous to visit. For that, use [link](/link/).
+
 Runs a complete passive security and intelligence scan for a public domain name or IP address. No port scanning or intrusive probing is performed. 5 scans per minute.
 
 A check that fails or times out is reported as such and is never shown as a pass.
@@ -41,9 +43,11 @@ Private, reserved, and internal addresses are blocked before any request is sent
 Queried through Cloudflare DNS over HTTPS:
 
 - DNSSEC validation (`AD` flag) and CAA records
-- SPF policy and DNS lookup count against the RFC 7208 limit of 10
+- SPF policy and DNS lookup count against the RFC 7208 limit of 10, without following included records
 - DMARC policy (`none`, `quarantine`, or `reject`) and email spoofing verdict
-- MTA-STS and TLS-RPT presence
+- MX mail servers
+- DKIM keys under 12 common selector names: `default`, `google`, `k1`, `selector1`, `selector2`, `mail`, `dkim`, `mandrill`, `mailjet`, `pm`, `sendgrid`, `sparkpost`. Other names may exist, so finding none is not scored. RSA keys under 2048 bits are marked weak, and revoked keys are not counted as working
+- MTA-STS, TLS-RPT, and BIMI presence. Policy files are not fetched
 
 ### Registration and certificates (domains)
 

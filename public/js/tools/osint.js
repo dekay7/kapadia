@@ -1,4 +1,4 @@
-import { $, api, el, kv, link, onArg, onRun, sec, tag } from '../lib.js';
+import { $, api, el, kv, link, onArg, onRun, related, sec } from '../lib.js';
 
 /** What to look up: { mode, target }. mode "auto" works it out from the input. */
 export function detect(input, mode = 'auto') {
@@ -21,12 +21,6 @@ export function sortPlatforms(platforms) {
 }
 
 const note = (text, cls = 'dim') => el('p', cls, text);
-const spoofing = spoofable => [
-  'spoofing',
-  el('span', '', tag(spoofable ? 'WARN' : 'OK', spoofable ? 'warn' : 'ok'), spoofable ? ' spoofable' : ' protected'),
-  spoofable ? 'warn' : 'ok',
-];
-
 function platformRows(data) {
   return Object.entries(data ?? {}).map(([key, value]) => {
     if (value === null || value === undefined || value === '') return null;
@@ -54,39 +48,10 @@ function showUsername({ username, platforms = {} }) {
   ];
 }
 
-function showDMARC(p, record) {
-  const enforced = policy => policy === 'reject' || policy === 'quarantine';
-  const meaning = { reject: 'reject, spoofed mail is blocked', quarantine: 'quarantine, spoofed mail is flagged', none: 'none, monitoring only' };
-  const alignment = a => a && (a === 's' ? 'strict' : 'relaxed');
-  return kv([
-    ['policy', meaning[p?.policy] ?? `${p?.policy}, not a valid policy`, enforced(p?.policy) ? 'ok' : 'warn'],
-    p?.subdomainPolicy && ['subdomains', p.subdomainPolicy, enforced(p.subdomainPolicy) ? 'ok' : 'warn'],
-    p?.pct !== undefined && ['coverage', p.pct < 100 ? `${p.pct}%, partial enforcement` : '100%', p.pct < 100 ? 'warn' : 'ok'],
-    ['spf alignment', alignment(p?.aspf)],
-    ['dkim alignment', alignment(p?.adkim)],
-    ['summary reports', p?.rua?.join(', ')],
-    ['failure reports', p?.ruf?.join(', ')],
-    ['record', record],
-  ]);
-}
-
 function showEmail(data) {
   const mx = data.mx ?? [];
   // "0 ." is a null MX: the domain says it takes no mail.
   const nullMx = mx.length > 0 && mx.every(r => !r.exchange);
-  const selectors = data.dkim?.found ?? [];
-  const checked = data.dkim?.checkedCount || 12;
-  const unread = data.dkim?.failedCount || 0;
-  let noKey = `no key at ${checked} common selectors. other selectors may exist`;
-  if (unread === checked) noKey = 'could not check';
-  else if (unread) noKey = `no key at ${checked - unread} selectors, could not check ${unread}. other selectors may exist`;
-  const lookups = { exceeded: ', over the limit', approaching: ', near the limit' };
-  const standards = [['mta-sts', data.mtaSts], ['tls-rpt', data.tlsRpt], ['bimi', data.bimi]]
-    .filter(([, s]) => s)
-    .map(([name, s]) => {
-      if (s.present === null) return [name, 'could not check', 'warn'];
-      return s.present ? [name, 'configured', 'ok'] : [name, 'not configured', 'dim'];
-    });
   let website = ['website', data.domainHasWebsite ? 'has an a record' : 'no a record'];
   if (data.domainHasWebsite === null) website = ['website', 'could not check', 'warn'];
 
@@ -102,32 +67,13 @@ function showEmail(data) {
       ['mail server', mailServer, mailServer === 'configured' ? 'ok' : 'warn'],
       ['free provider', data.isFreeProvider ? 'yes' : 'no'],
       ['disposable', data.isDisposable ? 'likely disposable' : 'not on blocklist', data.isDisposable ? 'warn' : 'ok'],
-      spoofing(data.isSpoofable),
       ['mail provider', data.mailProvider],
       data.domainHasWebsite !== undefined && website,
     ])),
     sec('mail servers (mx)', mx.length && !nullMx
       ? kv(mx.map(r => [`priority ${r.priority}`, r.exchange]))
       : note(nullMx ? 'this domain refuses all email (null mx)' : 'no mail servers found', 'warn')),
-    sec('sender policy (spf)', kv(data.hasSPF ? [
-      ['status', data.spfStatus || 'present', /\+all|\?all/.test(data.spfStatus) ? 'warn' : 'ok'],
-      data.spfLookupCount !== undefined && ['dns lookups',
-        `${data.spfLookupCount} of 10${lookups[data.spfLookupWarning] ?? ''}`, data.spfLookupWarning ? 'warn' : ''],
-      ['record', data.spf],
-    ] : [['status', 'missing, mail from this domain can be spoofed', 'warn']])),
-    sec('anti-spoofing policy (dmarc)', data.hasDMARC
-      ? showDMARC(data.dmarcParsed, data.dmarc)
-      : kv([['status', 'missing, no policy', 'warn']])),
-    sec('email signing (dkim)', selectors.length
-      ? kv([
-        ['found', `${selectors.length} of ${checked} common selectors`],
-        ...selectors.map(s => [s.selector,
-          s.keyBits ? `${s.keyBits}-bit${s.keyBits < 2048 ? ', weak' : ''}` : 'key record, size unknown',
-          s.keyBits >= 2048 ? 'ok' : 'warn']),
-        unread > 0 && ['could not check', `${unread} selectors`, 'warn'],
-      ])
-      : note(noKey, 'warn')),
-    standards.length ? sec('extra mail security', kv(standards)) : null,
+    related(['scan', `email security of ${data.domain} (spf, dkim, dmarc)`, data.domain]),
   ];
 }
 

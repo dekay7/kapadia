@@ -10,7 +10,7 @@
  *     optional threat intel (VirusTotal, AbuseIPDB, GreyNoise)
  *   - Domain: Shodan InternetDB on resolved IPv4s, optional threat intel
  *     (VirusTotal, AbuseIPDB, GreyNoise, urlscan.io), HTTPS hardening &
- *     /.well-known/security.txt, DNSSEC/CAA/SPF/DMARC/MTA-STS/TLS-RPT,
+ *     /.well-known/security.txt, DNSSEC/CAA, MX/SPF/DKIM/DMARC/MTA-STS/TLS-RPT/BIMI,
  *     RDAP registration, and crt.sh certificate transparency subdomains
  */
 
@@ -21,14 +21,15 @@ import { cors, corsOptions } from '../lib/cors.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
 import { fetchRdapJson } from '../lib/rdap.js';
 import { lookupIpIntel } from '../lib/ip-intel.js';
-import { analyzeDMARC, analyzeSPF, countSPFLookups, getSpoofingVerdict } from '../lib/email-auth.js';
+import { analyzeDMARC, analyzeSPF, countSPFLookups, getSpoofingVerdict, parseDMARC, probeDKIM } from '../lib/email-auth.js';
+import { cachedIntel, queryVirusTotal } from '../lib/threat-intel.js';
 
 export const meta = {
   path: '/api/scan',
   tool: 'scan',
   mcpName: 'security_scan',
-  summary: 'Run a full passive security and intelligence scan of a public domain or IP address (exposure/CVEs, optional threat intel, HTTPS hardening, security.txt, DNSSEC/CAA/SPF/DMARC/MTA-STS, RDAP, crt.sh, and IP geo/ASN/rDNS).',
-  returns: 'security grade, findings, exposure, threat intel, web, DNS/mail, RDAP/certs, or IP network intel',
+  summary: 'Grade how well a public domain or IP address is secured: exposure/CVEs, threat intel, HTTPS headers, DNSSEC/CAA, email security (SPF/DKIM/DMARC/MTA-STS/BIMI), registration, certificates, and IP location. To judge whether one link is safe to open use inspect_link.',
+  returns: 'security setup grade, findings, exposure, threat intel, web, DNS/mail, RDAP/certs, or IP network intel',
   rateLimit: '5/min',
   params: [
     { name: 'target', description: 'Public domain name, public IP address, or "self" for your connecting IP', required: true },
@@ -48,70 +49,6 @@ const CERT_TIMEOUT_MS = 7000;
 const SECURITY_TXT_MAX_BYTES = 8192;
 const CRT_SH_MAX_BYTES = 2 * 1024 * 1024;
 const MAX_IPS_TO_CHECK = 3;
-const INTEL_CACHE_TTL_S = 21600; // 6 hours — protects free-tier daily API quotas
-
-// Daily global budgets per keyed provider to protect free-tier quotas.
-const INTEL_DAILY_BUDGETS = {
-  virustotal: 100, // free tier: 500/day, 4/min
-  abuseipdb: 150,  // free tier: 1,000/day
-  greynoise: 6,    // free Community tier: 50/week (6/day <= 42/week)
-  urlscan: 50,     // free tier: ~100/day
-};
-const VT_PER_MIN_BUDGET = 4;
-
-const intelDailyMem = new Map();
-const vtMinuteMem = new Map();
-
-export function resetIntelBudgetState() {
-  intelDailyMem.clear();
-  vtMinuteMem.clear();
-}
-
-async function sha256Short(text) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text)));
-  return Array.from(new Uint8Array(digest).slice(0, 16), b => b.toString(16).padStart(2, '0')).join('');
-}
-
-async function consumeProviderBudget(env, budgetProvider, nowMs = Date.now()) {
-  const limit = INTEL_DAILY_BUDGETS[budgetProvider];
-  if (!limit) return true;
-
-  if (budgetProvider === 'virustotal') {
-    const minKey = String(Math.floor(nowMs / 60000));
-    const minCount = vtMinuteMem.get(minKey) || 0;
-    if (minCount >= VT_PER_MIN_BUDGET) return false;
-    vtMinuteMem.clear();
-    vtMinuteMem.set(minKey, minCount + 1);
-  }
-
-  const day = new Date(nowMs).toISOString().slice(0, 10);
-  const memKey = `${budgetProvider}:${day}`;
-  let count = intelDailyMem.get(memKey) || 0;
-  if (count >= limit) return false;
-
-  const kvKey = `scan-budget:${budgetProvider}:${day}`;
-  if (env?.RATE_LIMIT) {
-    try {
-      const stored = parseInt(await env.RATE_LIMIT.get(kvKey), 10) || 0;
-      if (stored > count) count = stored;
-    } catch { /* ignore KV read errors */ }
-  }
-  if (count >= limit) {
-    intelDailyMem.set(memKey, count);
-    return false;
-  }
-
-  const next = count + 1;
-  if (intelDailyMem.size > 32) intelDailyMem.clear();
-  intelDailyMem.set(memKey, next);
-
-  if (env?.RATE_LIMIT) {
-    try {
-      await env.RATE_LIMIT.put(kvKey, String(next), { expirationTtl: 86400 });
-    } catch { /* ignore KV write errors */ }
-  }
-  return true;
-}
 
 const DOMAIN_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
@@ -225,36 +162,6 @@ async function queryInternetDb(ip) {
   }
 }
 
-/** Read/write hashed JSON entries in RATE_LIMIT KV with daily provider budget caps. */
-async function cachedIntel(env, cacheNamespace, budgetProvider, keyPart, fetcher, { skipCache = false, reattachIp = null } = {}) {
-  let kvKey = null;
-  if (!skipCache && env?.RATE_LIMIT) {
-    kvKey = `scan-cache:${cacheNamespace}:${await sha256Short(keyPart)}`;
-    try {
-      const hit = await env.RATE_LIMIT.get(kvKey);
-      if (hit) {
-        const parsed = JSON.parse(hit);
-        return { ...(reattachIp ? { ip: reattachIp } : {}), ...parsed, cached: true };
-      }
-    } catch { /* ignore cache read errors */ }
-  }
-
-  const allowed = await consumeProviderBudget(env, budgetProvider);
-  if (!allowed) {
-    return { ok: false, error: 'provider quota limit reached' };
-  }
-
-  const result = await fetcher();
-  if (result?.ok && kvKey && env?.RATE_LIMIT) {
-    try {
-      const toStore = { ...result };
-      if (reattachIp) delete toStore.ip;
-      await env.RATE_LIMIT.put(kvKey, JSON.stringify(toStore), { expirationTtl: INTEL_CACHE_TTL_S });
-    } catch { /* ignore cache write errors */ }
-  }
-  return result;
-}
-
 /** Query AbuseIPDB v2 check for a public IP address (requires ABUSEIPDB_API_KEY). */
 async function queryAbuseIpDb(ip, apiKey, env, skipCache = false) {
   return cachedIntel(env, 'abuseipdb', 'abuseipdb', ip, async () => {
@@ -315,46 +222,6 @@ async function queryGreyNoise(ip, apiKey, env, skipCache = false) {
       return { ok: false, timedOut, error: timedOut ? 'timed out' : 'lookup failed' };
     }
   }, { skipCache, reattachIp: ip });
-}
-
-/** Query VirusTotal v3 reputation for an IP or domain (requires VT_API_KEY). */
-async function queryVirusTotal(kind, target, apiKey, env, skipCache = false) {
-  return cachedIntel(env, `vt-${kind}`, 'virustotal', target, async () => {
-    try {
-      const segment = kind === 'ip' ? 'ip_addresses' : 'domains';
-      const res = await fetch(`https://www.virustotal.com/api/v3/${segment}/${encodeURIComponent(target)}`, {
-        headers: { 'x-apikey': apiKey, Accept: 'application/json', 'User-Agent': SERVICE_UA },
-        signal: AbortSignal.timeout(INTEL_TIMEOUT_MS),
-      });
-      if (res.status === 404) {
-        return { ok: true, found: false, malicious: 0, suspicious: 0, harmless: 0, undetected: 0, total: 0 };
-      }
-      if (!res.ok) return { ok: false, error: `virustotal returned ${res.status}` };
-      const json = await res.json();
-      const stats = json?.data?.attributes?.last_analysis_stats;
-      if (!stats) return { ok: false, error: 'unexpected response' };
-      const malicious = Number(stats.malicious ?? 0);
-      const suspicious = Number(stats.suspicious ?? 0);
-      const harmless = Number(stats.harmless ?? 0);
-      const undetected = Number(stats.undetected ?? 0);
-      const total = malicious + suspicious + harmless + undetected;
-      const guiKind = kind === 'ip' ? 'ip-address' : 'domain';
-      return {
-        ok: true,
-        found: true,
-        malicious,
-        suspicious,
-        harmless,
-        undetected,
-        total,
-        reputation: json?.data?.attributes?.reputation ?? null,
-        link: `https://www.virustotal.com/gui/${guiKind}/${encodeURIComponent(target)}`,
-      };
-    } catch (err) {
-      const timedOut = err?.name === 'TimeoutError' || err?.name === 'AbortError';
-      return { ok: false, timedOut, error: timedOut ? 'timed out' : 'lookup failed' };
-    }
-  }, { skipCache });
 }
 
 /** Query urlscan.io search API for recent public scans of a domain (requires URLSCAN_API_KEY). */
@@ -908,8 +775,8 @@ export function scoreScan({ kind, exposure, intel, web, dns }) {
   score = Math.max(0, Math.min(100, score));
   const grade = score >= 90 ? 'A' : score >= 80 ? 'B' : score >= 65 ? 'C' : score >= 50 ? 'D' : 'F';
   const verdict =
-    grade === 'A' ? 'strong posture'
-      : grade === 'B' ? 'good posture with minor gaps'
+    grade === 'A' ? 'strong setup'
+      : grade === 'B' ? 'good setup with minor gaps'
         : grade === 'C' ? 'moderate gaps found'
           : grade === 'D' ? 'notable security gaps'
             : 'significant exposure or gaps';
@@ -958,7 +825,7 @@ export async function onRequestGet({ request, env }) {
 
   // Domain mode: resolve A and AAAA first so we enforce SSRF before any HTTP or InternetDB calls.
   const domain = parsed.value;
-  const [aRes, aaaaRes, caaRes, txtRes, dmarcRes, mtaStsRes, tlsRptRes] = await Promise.all([
+  const [aRes, aaaaRes, caaRes, txtRes, dmarcRes, mtaStsRes, tlsRptRes, mxRes, bimiRes, dkim] = await Promise.all([
     dohLookup(domain, 'A'),
     dohLookup(domain, 'AAAA'),
     dohLookup(domain, 'CAA'),
@@ -966,6 +833,9 @@ export async function onRequestGet({ request, env }) {
     dohLookup(`_dmarc.${domain}`, 'TXT'),
     dohLookup(`_mta-sts.${domain}`, 'TXT'),
     dohLookup(`_smtp._tls.${domain}`, 'TXT'),
+    dohLookup(domain, 'MX'),
+    dohLookup(`default._bimi.${domain}`, 'TXT'),
+    probeDKIM(domain),
   ]);
 
   const aIps = aRes.records.map(r => r.data);
@@ -1006,9 +876,11 @@ export async function onRequestGet({ request, env }) {
   const mtaStsRaw = mtaStsRes.ok ? mtaStsRes.records.map(r => txtValue(r.data)).find(t => /^v=STSv1/i.test(t)) ?? null : null;
   const tlsRptRaw = tlsRptRes.ok ? tlsRptRes.records.map(r => txtValue(r.data)).find(t => /^v=TLSRPTv1/i.test(t)) ?? null : null;
 
+  const bimiRaw = bimiRes.records.map(r => txtValue(r.data)).find(t => /^v=BIMI1/i.test(t)) ?? null;
+
   const spfLookup = countSPFLookups(spfRaw);
   const spfInfo = txtRes.ok ? { ...analyzeSPF(spfRaw), record: spfRaw, lookups: spfLookup.count, lookupWarning: spfLookup.warning } : null;
-  const dmarcInfo = dmarcRes.ok ? { ...analyzeDMARC(dmarcRaw), record: dmarcRaw } : null;
+  const dmarcInfo = dmarcRes.ok ? { ...analyzeDMARC(dmarcRaw), record: dmarcRaw, parsed: parseDMARC(dmarcRaw) } : null;
   const spoofing = (txtRes.ok && dmarcRes.ok) ? getSpoofingVerdict(spfRaw, dmarcRaw) : null;
 
   const dns = {
@@ -1022,6 +894,12 @@ export async function onRequestGet({ request, env }) {
     isSpoofable: spoofing ? spoofing.isSpoofable : null,
     mtaSts: mtaStsRes.ok ? { present: Boolean(mtaStsRaw), record: mtaStsRaw } : null,
     tlsRpt: tlsRptRes.ok ? { present: Boolean(tlsRptRaw), record: tlsRptRaw } : null,
+    bimi: bimiRes.ok ? { present: Boolean(bimiRaw), record: bimiRaw } : null,
+    dkim,
+    mx: mxRes.ok ? mxRes.records.map(r => {
+      const [priority, exchange = ''] = r.data.split(/\s+/);
+      return { priority: parseInt(priority, 10), exchange: exchange.replace(/\.$/, '') };
+    }).sort((a, b) => a.priority - b.priority) : null,
   };
 
   const exposure = {

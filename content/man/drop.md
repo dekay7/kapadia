@@ -1,7 +1,7 @@
 ---
 title: File drop
 desc: send files directly between devices
-order: 15
+order: 13
 ---
 Transfers files directly between two devices in your browser with end-to-end encryption. No accounts, no links to share, and no files ever touch a server.
 

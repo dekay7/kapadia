@@ -32,11 +32,12 @@ Keys are `A`, `AAAA`, `CNAME`, `MX`, `NS`, `TXT`, and `SOA`, each holding only r
 
 `url` (required, URL-encoded). 10 per minute.
 
-- `hops`: each request, with `url`, `status`, and where they apply `location`, `metaRefresh`, `domainChanged`, `downgrade`, `unreachable`, `error`, and `headers`
+- `hops`: each request, with `url`, `status`, and where they apply `location`, `metaRefresh`, `domainChanged`, `downgrade`, `unreachable`, and `error`
 - `input`, `inputScheme`, `inputIsIP`, `hasPunycode`, `isShortener`
 - `finalUrl`, `finalHostname`, `finalBaseDomain`, `finalTld`, `suspiciousTld`
 - `hasDowngrade`, `domainChanges`, `hasMetaRefresh`, `hasJsRedirect`
 - `domain` (registrar, dates, status, name servers, `agedays`, `expiryDays`), `rdapError`, `dns` (`a`, `aaaa`)
+- `intel.virustotal` (`ok`, `found`, `malicious`, `suspicious`, `harmless`, `undetected`, `total`, `link`), missing when it was not asked
 - `signals`: `level`, `reason`, `deduction`
 - `verified`, `score`, `grade`, `verdict`
 
@@ -67,9 +68,9 @@ Each resource has `src`, `sha256`, `sha256b64`, `sha512`, `sha512b64`, `sri_expe
 | Mode | Fields in `data` |
 |---|---|
 | username | `username`, `platforms` |
-| email | `email`, `localPart`, `domain`, `mx`, `mailProvider`, `hasMailRecords`, `domainHasWebsite`, `isFreeProvider`, `isDisposable`, `isSpoofable`, `spf`, `hasSPF`, `spfStatus`, `spfLookupCount`, `spfLookupWarning`, `dmarc`, `hasDMARC`, `dmarcStatus`, `dmarcParsed`, `dkim`, `mtaSts`, `tlsRpt`, `bimi` |
+| email | `email`, `localPart`, `domain`, `mx`, `mailProvider`, `acceptsMail`, `hasMailRecords`, `domainHasWebsite`, `isFreeProvider`, `isDisposable` |
 
-`null` means a DNS lookup failed, not that nothing exists: `domainHasWebsite`, and `present` in `mtaSts`, `tlsRpt`, and `bimi`. `dkim.failedCount` counts selectors not checked.
+`domainHasWebsite` is `null` when the DNS lookup failed. SPF, DKIM, DMARC, MTA-STS, TLS-RPT, and BIMI are in `/api/scan` under `dns`.
 
 Each platform is `{ found, label, profileUrl, data }`. If the lookup itself failed, `found` is false and it also has `timedOut: true` or `error`. Do not read that as not found.
 
@@ -77,7 +78,9 @@ Each platform is `{ found, label, profileUrl, data }`. If the lookup itself fail
 
 `target` (public domain name, public IP address, or `self`), required. 5 per minute.
 
-Returns `{ kind, target, verified, score, grade, verdict, findings, exposure, intel?, network?, web?, dns?, rdap?, certs? }`. For an IP address, includes `network` (geo, ASN, reverse DNS) and `exposure` (Shodan InternetDB for IPv4). For a domain, includes `exposure`, `web` (HTTP redirect, security headers, `security.txt`), `dns` (DNSSEC, CAA, SPF, DMARC, MTA-STS, TLS-RPT), `rdap`, and `certs` (`crt.sh`). When optional threat-intelligence keys are configured on the server, `intel` includes cached results from VirusTotal, AbuseIPDB, GreyNoise, and urlscan.io.
+Returns `{ kind, target, verified, score, grade, verdict, findings, exposure, intel?, network?, web?, dns?, rdap?, certs? }`. For an IP address, includes `network` (geo, ASN, reverse DNS) and `exposure` (Shodan InternetDB for IPv4). For a domain, includes `exposure`, `web` (HTTP redirect, security headers, `security.txt`), `dns` (`dnssec`, `caa`, `mx`, `spf`, `dkim`, `dmarc`, `isSpoofable`, `mtaSts`, `tlsRpt`, `bimi`), `rdap`, and `certs` (`crt.sh`). When optional threat-intelligence keys are configured on the server, `intel` includes cached results from VirusTotal, AbuseIPDB, GreyNoise, and urlscan.io.
+
+In `dns`, `null` means the lookup failed, not that nothing exists. `dkim.failedCount` counts selectors not checked.
 
 400 for an invalid or private/reserved target (including DNS rebinding).
 

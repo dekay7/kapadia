@@ -6,6 +6,7 @@ Rules for anyone, human or agent, changing kapadia.org. `README.md` has the layo
 
 - Same tools and URLs under `/<name>/` and `/api/`. `curl kapadia.org` keeps working.
 - Only necessary content. No headings that repeat the tool name, no intros, icons, emoji or animations.
+- One question per tool. `link`: is it safe to open. `scan`: how well is it secured, including email DNS records. `osint`: who is behind a username or address. `email`: is this message genuine. Do not repeat another tool's check or show its grade. Point to it with `related()`.
 - JavaScript only where a tool or the prompt needs it. No frameworks or bundler. `marked` is build time only.
 - Branch `master` is the live site. Do not push to it without the owner's approval.
 
@@ -13,7 +14,7 @@ Rules for anyone, human or agent, changing kapadia.org. `README.md` has the layo
 
 - `scripts/render.js` wraps `src/tools`, `src/pages` and `content/man` in one template and writes `public/**/*.html` and `public/js/commands.js`. Never edit generated files.
 - `scripts/check-sync.js` runs first. The IP helpers are copied between `functions/_middleware.js` and `http-handler.js`, which cannot share modules. Change them together.
-- Frontmatter: `title`, `desc` (under 45 characters, lower case, no full stop). Tools also need `order` and `note`, and may set `vendor`.
+- Frontmatter: `title`, `desc` (under 45 characters, lower case, no full stop). Tools also need `group`, `order` and `note`, and may set `vendor`.
 
 ## Writing and design
 

@@ -1,6 +1,8 @@
 /**
- * Shared SPF and DMARC analysis helpers used by /api/scan and /api/osint.
+ * SPF, DMARC, and DKIM helpers for /api/scan, the one place that judges a domain's email security.
  */
+
+import { dohLookup, txtValue } from './doh.js';
 
 export function analyzeSPF(spf) {
   if (!spf) return { present: false, strong: false, detail: 'Missing' };
@@ -89,4 +91,57 @@ export function countSPFLookups(spf) {
     .length;
   const warning = count > 10 ? 'exceeded' : count >= 8 ? 'approaching' : null;
   return { count, warning };
+}
+
+/**
+ * Probe common DKIM selectors for a domain.
+ * Selector names are hardcoded constants — no user input involved.
+ * atob() is wrapped in try/catch to handle malformed base64 in p= values.
+ */
+export async function probeDKIM(domain) {
+  const SELECTORS = [
+    'default', 'google', 'k1', 'selector1', 'selector2',
+    'mail', 'dkim', 'mandrill', 'mailjet', 'pm', 'sendgrid', 'sparkpost',
+  ];
+
+  const results = await Promise.allSettled(
+    SELECTORS.map(async (selector) => {
+      const { ok, records } = await dohLookup(`${selector}._domainkey.${domain}`, 'TXT');
+      if (!ok) return { selector, found: false, failed: true };
+      const record = records.map(r => txtValue(r.data)).find(t => t.includes('v=DKIM1'));
+      if (!record) return { selector, found: false };
+
+      // Extract key length from p= value using SubtleCrypto to get the true modulus size,
+      // bypassing the ~38-byte ASN.1 DER overhead that raw byte-counting includes.
+      let keyBits = null;
+      const pMatch = record.match(/(?:^|;)\s*p\s*=([A-Za-z0-9+/=\s]+)/i);
+      if (pMatch) {
+        const b64 = pMatch[1].replace(/\s/g, '');
+        try {
+          const keyData = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+          const cryptoKey = await crypto.subtle.importKey(
+            'spki',
+            keyData,
+            { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+            true,
+            ['verify'],
+          );
+          keyBits = cryptoKey.algorithm.modulusLength ?? null;
+        } catch {}
+      }
+
+      // An empty p= means the key was revoked (RFC 6376).
+      const revoked = /(?:^|;)\s*p\s*=\s*(;|$)/i.test(record);
+      return { selector, found: true, keyBits, ...(revoked ? { revoked } : {}) };
+    })
+  );
+
+  const found = [];
+  let failedCount = 0;
+  results.forEach((r) => {
+    if (r.status !== 'fulfilled' || r.value.failed) failedCount++;
+    else if (r.value.found) found.push(r.value);
+  });
+
+  return { found, checkedCount: SELECTORS.length, failedCount };
 }
