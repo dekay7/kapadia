@@ -227,6 +227,8 @@ button, .button {
   border: 1px solid var(--accent); cursor: pointer; text-decoration: none;
 }
 button:hover:not(:disabled), .button:hover { background: var(--accent); color: var(--bg); }
+.peer-btn[aria-pressed="true"] { background: var(--accent); color: var(--bg); }
+.inline-btn { padding: 0.1rem 1ch; }
 .prompt-menu button:hover { background: none; color: var(--accent); }
 button:disabled { opacity: 0.5; cursor: progress; }
 

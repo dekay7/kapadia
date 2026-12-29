@@ -4,7 +4,7 @@ import test from 'node:test';
 import * as chain from '../public/js/tools/chain.js';
 import { analyze, extractDomain, parseAuthResults, parseHeaders } from '../public/js/tools/email.js';
 import { decodeHtml, operations } from '../public/js/tools/encode.js';
-import * as exif from '../public/js/tools/exif.js';
+import * as meta from '../public/js/tools/meta.js';
 import { decode, pretty, times } from '../public/js/tools/jwt.js';
 import * as link from '../public/js/tools/link.js';
 import { detect, sortPlatforms } from '../public/js/tools/osint.js';
@@ -111,37 +111,42 @@ test('email: only a fully checked message looks genuine, and the body is not rea
   assert.throws(() => parseHeaders('hello there'), /no email headers/);
 });
 
-test('exif: score reflects what is in the file', () => {
-  assert.deepEqual([exif.scoreMetadata({}).score, exif.scoreMetadata({}).grade], [100, 'A']);
-  assert.equal(exif.scoreMetadata({ latitude: 1, longitude: 2 }).score, 60);
-  assert.equal(exif.scoreMetadata({ GPSLatitude: 1, SerialNumber: 'x', Artist: 'y', Make: 'z' }).grade, 'F');
+test('meta: score reflects what is in the file', () => {
+  assert.deepEqual([meta.scoreMetadata({}).score, meta.scoreMetadata({}).grade], [100, 'A']);
+  assert.equal(meta.scoreMetadata({ latitude: 1, longitude: 2 }).score, 60);
+  assert.equal(meta.scoreMetadata({ GPSLatitude: 1, SerialNumber: 'x', Artist: 'y', Make: 'z' }).grade, 'F');
+  assert.equal(meta.scoreMetadata({ Author: 'Alice', Producer: 'Word', CreationDate: '2026-01-01' }).score, 70);
 });
 
-test('exif: coordinates keep their hemisphere and nonsense is rejected', () => {
-  assert.deepEqual(exif.gpsCoords({ GPSLatitude: [51, 30, 0], GPSLatitudeRef: 'S', GPSLongitude: '0,7.5W' }),
+test('meta: coordinates keep their hemisphere and nonsense is rejected', () => {
+  assert.deepEqual(meta.gpsCoords({ GPSLatitude: [51, 30, 0], GPSLatitudeRef: 'S', GPSLongitude: '0,7.5W' }),
     { lat: -51.5, lon: -0.125 });
-  assert.equal(exif.gpsCoords({ latitude: 91, longitude: 0 }), null);
-  assert.equal(exif.gpsCoords({}), null);
+  assert.deepEqual(meta.gpsCoords({ LocationISO6709: '+37.3318-122.0312+042.5/' }),
+    { lat: 37.3318, lon: -122.0312 });
+  assert.equal(meta.gpsCoords({ latitude: 91, longitude: 0 }), null);
+  assert.equal(meta.gpsCoords({}), null);
 });
 
-test('exif: type comes from the bytes and parser errors are not a clean result', async () => {
-  assert.equal(exif.detectType(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0])), 'image/jpeg');
-  assert.equal(exif.detectType(new TextEncoder().encode('<svg></svg>')), null);
+test('meta: type comes from the bytes and parser errors are not a clean result', async () => {
+  assert.equal(meta.detectType(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0])), 'image/jpeg');
+  assert.equal(meta.detectType(new TextEncoder().encode('<svg></svg>')), 'image/svg+xml');
+  assert.equal(meta.detectType(new TextEncoder().encode('<html></html>')), null);
   const broken = { parse: async () => { throw new Error('bad'); } };
-  assert.equal((await exif.readMeta(new Uint8Array(4), 'image/jpeg', broken)).failed, true);
+  assert.equal((await meta.readMeta(new Uint8Array(4), 'image/jpeg', broken)).failed, true);
   const partial = { parse: async () => ({ Make: 'x', errors: ['segment'] }) };
-  assert.equal((await exif.readMeta(new Uint8Array(4), 'image/jpeg', partial)).failed, true);
-  assert.equal(exif.outputName('a/b<c>.heic', 'image/jpeg'), 'stripped_a_b_c_.jpg');
+  assert.equal((await meta.readMeta(new Uint8Array(4), 'image/jpeg', partial)).failed, true);
+  assert.equal(meta.outputName('a/b<c>.heic', 'image/jpeg'), 'stripped_a_b_c_.jpg');
+  assert.equal(meta.outputName('report.pdf', 'application/pdf'), 'stripped_report.pdf');
 });
 
-test('exif: the file limit holds across batches and clear drops pending reads', async () => {
+test('meta: the file limit holds across batches and clear drops pending reads', async () => {
   const added = [];
   const rejected = [];
-  const queue = exif.fileQueue(async () => ({}), { add: f => added.push(f), reject: f => rejected.push(f), idle() {} });
+  const queue = meta.fileQueue(async () => ({}), { add: f => added.push(f), reject: f => rejected.push(f), idle() {} });
   const files = n => Array.from({ length: n }, () => ({ size: 1 }));
   queue.push(files(6));
   await queue.push(files(6));
-  assert.deepEqual([added.length, rejected.length], [exif.MAX_FILES, 2]);
+  assert.deepEqual([added.length, rejected.length], [meta.MAX_FILES, 2]);
 
   added.length = 0;
   const stale = queue.push(files(1));

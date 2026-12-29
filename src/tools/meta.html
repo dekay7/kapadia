@@ -1,0 +1,16 @@
+---
+title: Metadata inspector
+desc: inspect and strip file metadata
+order: 8
+note: runs in your browser. files never leave your device.
+vendor: exifr.min.js
+---
+<label class="drop" id="drop">drop files here or choose files to inspect and remove hidden metadata (location, author, device, dates, software). images, pdf, office, audio, and video. up to 10 files, 50 MB each.
+  <input type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml,image/tiff,image/heic,image/heif,image/avif,application/pdf,.docx,.xlsx,.pptx,.odt,.ods,.odp,.epub,.zip,audio/mpeg,audio/flac,audio/wav,audio/ogg,audio/mp4,video/mp4,video/quicktime,video/x-msvideo">
+</label>
+<p id="status" role="status"></p>
+<div id="out" class="out"></div>
+<div class="row" id="actions" hidden>
+  <button type="button" id="strip-all" hidden>strip all (.zip)</button>
+  <button type="button" id="clear">clear</button>
+</div>

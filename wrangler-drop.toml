@@ -1,0 +1,24 @@
+name               = "kapadia-drop"
+main               = "drop-signaling.js"
+compatibility_date = "2025-05-10"
+
+# Ephemeral WebRTC signaling for kapadia.org/drop.
+# Matches peers by hashed IP (same network) or 6-digit pairing code.
+[[routes]]
+pattern   = "https://kapadia.org/ws/drop*"
+zone_name = "kapadia.org"
+
+[[durable_objects.bindings]]
+name       = "DROP_ROOM"
+class_name = "DropRoom"
+
+# SQLite-backed Durable Object class (supported on Cloudflare Workers Free plan).
+# DropRoom keeps all state ephemeral in memory / WebSocket attachments and never writes to storage.
+[[migrations]]
+tag                = "v1"
+new_sqlite_classes = ["DropRoom"]
+
+[[kv_namespaces]]
+binding    = "RATE_LIMIT"
+id         = "798b4fe0c67941bea4b02942f588b696"
+preview_id = "f927940e20204ebdbb9959e12aec95ed"

@@ -1,0 +1,382 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import test from 'node:test';
+
+import worker from '../drop-signaling.js';
+import {
+  CODE_JOIN_LIMIT_PER_MIN,
+  DropRoom,
+  generateHandle,
+  hashLanKey,
+  isAllowedOrigin,
+  isValidSignalData,
+  LAN_JOIN_LIMIT_PER_MIN,
+  MAX_SIGNAL_BYTES,
+  normalizeCode,
+  sanitizeDevice,
+} from '../functions/lib/drop-signaling-core.js';
+import {
+  base64ToBytes,
+  bytesToBase64,
+  commitPublicKey,
+  decryptFrame,
+  deriveSession,
+  encryptFrame,
+  extractDtlsFingerprint,
+  generateKeyPair,
+  randomPrefix,
+  sha256Hex,
+  verifyCommitment,
+} from '../public/js/tools/drop/crypto.js';
+import {
+  barParts,
+  createSerialQueue,
+  detectDevice,
+  formatBytes,
+  formatPairingCode,
+  formatRate,
+  FRAME,
+  generatePairingCode,
+  parsePairingCode,
+  sanitizeFilename,
+  wsUrlFor,
+} from '../public/js/tools/drop/proto.js';
+
+// ── E2EE Crypto ────────────────────────────────────────────────────────────
+
+test('drop crypto: commit-before-reveal, directional keys, DTLS-bound 40-bit SAS, and anti-reflection', async () => {
+  const alice = await generateKeyPair();
+  const bob = await generateKeyPair();
+  const eve = await generateKeyPair();
+
+  // Commit-before-reveal verifies authentic key and rejects a swapped key.
+  const commit = await commitPublicKey(alice.pubRaw);
+  assert.equal(await verifyCommitment(alice.pubRaw, commit), true);
+  assert.equal(await verifyCommitment(eve.pubRaw, commit), false);
+  assert.equal(await verifyCommitment(alice.pubRaw, 'not-a-hash'), false);
+
+  const fpA = extractDtlsFingerprint('v=0\na=fingerprint:sha-256 AA:BB:CC:DD\n');
+  const fpB = extractDtlsFingerprint('v=0\na=fingerprint:sha-256 11:22:33:44\n');
+  assert.equal(fpA, 'AA:BB:CC:DD');
+
+  const aSess = await deriveSession(alice.privateKey, alice.pubRaw, bob.pubRaw, 'send', [fpA, fpB]);
+  const bSess = await deriveSession(bob.privateKey, bob.pubRaw, alice.pubRaw, 'recv', [fpB, fpA]);
+
+  assert.equal(aSess.sas, bSess.sas);
+  assert.match(aSess.sas, /^[A-Z2-7]{4}-[A-Z2-7]{4}$/);
+
+  // Changing DTLS fingerprint must change the SAS.
+  const tamperedDtls = await deriveSession(bob.privateKey, bob.pubRaw, alice.pubRaw, 'recv', [fpB, 'FF:FF:FF:FF']);
+  assert.notEqual(aSess.sas, tamperedDtls.sas);
+
+  // Alice -> Bob works under (aSess.sendKey -> bSess.recvKey).
+  const prefix = randomPrefix();
+  const payload = new TextEncoder().encode('hello private file transfer');
+  const frame = await encryptFrame(aSess.sendKey, prefix, 0, FRAME.CHUNK, payload);
+  const decrypted = await decryptFrame(bSess.recvKey, frame, 0);
+  assert.equal(decrypted.kind, FRAME.CHUNK);
+  assert.equal(decrypted.seq, 0);
+  assert.deepEqual(decrypted.payload, payload);
+
+  // Reflection attack: Alice's own frame MUST NOT decrypt under Alice's recvKey.
+  await assert.rejects(() => decryptFrame(aSess.recvKey, frame, 0));
+
+  // Bob -> Alice works under (bSess.sendKey -> aSess.recvKey).
+  const ack = await encryptFrame(bSess.sendKey, randomPrefix(), 0, FRAME.ACK, new TextEncoder().encode('{"ok":true}'));
+  const ackDec = await decryptFrame(aSess.recvKey, ack, 0);
+  assert.equal(ackDec.kind, FRAME.ACK);
+});
+
+test('drop crypto: tampered header, ciphertext, or out-of-order seq is rejected', async () => {
+  const alice = await generateKeyPair();
+  const bob = await generateKeyPair();
+  const aSess = await deriveSession(alice.privateKey, alice.pubRaw, bob.pubRaw, 'send');
+  const bSess = await deriveSession(bob.privateKey, bob.pubRaw, alice.pubRaw, 'recv');
+
+  const frame = await encryptFrame(aSess.sendKey, randomPrefix(), 5, FRAME.CHUNK, new Uint8Array([1, 2, 3, 4]));
+
+  // Wrong expected sequence number (replay / reorder protection).
+  await assert.rejects(() => decryptFrame(bSess.recvKey, frame, 4), /sequence/);
+
+  // Tampered header kind byte (authenticated via AAD).
+  const badKind = new Uint8Array(frame);
+  badKind[0] = FRAME.DONE;
+  await assert.rejects(() => decryptFrame(bSess.recvKey, badKind, 5));
+
+  // Tampered ciphertext byte.
+  const badBody = new Uint8Array(frame);
+  badBody[badBody.length - 1] ^= 0xff;
+  await assert.rejects(() => decryptFrame(bSess.recvKey, badBody, 5));
+});
+
+test('drop proto: createSerialQueue prevents async chunk/DONE races', async () => {
+  const alice = await generateKeyPair();
+  const bob = await generateKeyPair();
+  const aSess = await deriveSession(alice.privateKey, alice.pubRaw, bob.pubRaw, 'send');
+  const bSess = await deriveSession(bob.privateKey, bob.pubRaw, alice.pubRaw, 'recv');
+
+  const prefix = randomPrefix();
+  const bigChunk = new Uint8Array(16 * 1024).fill(0x41);
+  const donePayload = new TextEncoder().encode(JSON.stringify({ bytes: bigChunk.length }));
+  const f1 = await encryptFrame(aSess.sendKey, prefix, 1, FRAME.CHUNK, bigChunk);
+  const f2 = await encryptFrame(aSess.sendKey, prefix, 2, FRAME.DONE, donePayload);
+
+  for (let trial = 0; trial < 30; trial++) {
+    const enqueue = createSerialQueue();
+    let recvSeq = 1;
+    let receivedBytes = 0;
+    let err = null;
+    const push = data => enqueue(async () => {
+      const frame = await decryptFrame(bSess.recvKey, data, recvSeq++);
+      if (frame.kind === FRAME.CHUNK) receivedBytes += frame.payload.byteLength;
+      else if (frame.kind === FRAME.DONE) assert.equal(receivedBytes, bigChunk.length);
+    }, e => { err = e; });
+    push(f1);
+    await push(f2);
+    assert.equal(err, null);
+  }
+});
+
+test('drop crypto: sha256Hex and base64 helpers match Node crypto', async () => {
+  const data = new TextEncoder().encode('kapadia.org/drop integrity check');
+  const expected = createHash('sha256').update(data).digest('hex');
+  assert.equal(await sha256Hex(data), expected);
+  assert.deepEqual(base64ToBytes(bytesToBase64(data)), data);
+});
+
+// ── Protocol & Sanitization ────────────────────────────────────────────────
+
+test('drop proto: pairing codes generate, format, and parse cleanly', () => {
+  for (let i = 0; i < 10; i++) {
+    const code = generatePairingCode();
+    assert.match(code, /^\d{6}$/);
+    const formatted = formatPairingCode(code);
+    assert.match(formatted, /^\d{3}-\d{3}$/);
+    assert.equal(parsePairingCode(formatted), code);
+  }
+  assert.equal(parsePairingCode(' 482 - 917 '), '482917');
+  assert.equal(parsePairingCode('12345'), null);
+  assert.equal(parsePairingCode('1234567'), null);
+  assert.equal(parsePairingCode('abcdef'), null);
+});
+
+test('drop proto: sanitizeFilename blocks traversal, bidi overrides, and unsafe chars', () => {
+  assert.equal(sanitizeFilename('../../etc/passwd'), 'passwd');
+  assert.equal(sanitizeFilename('C:\\Users\\darsh\\secret.pdf'), 'secret.pdf');
+  assert.equal(sanitizeFilename('invoice\u202egnp.exe'), 'invoicegnp.exe');
+  assert.equal(sanitizeFilename('...hidden\x00name?.txt'), 'hiddenname_.txt');
+  assert.equal(sanitizeFilename('   '), 'file');
+  assert.equal(sanitizeFilename('..'), 'file');
+
+  const longName = `${'a'.repeat(250)}.tar.gz`;
+  const clean = sanitizeFilename(longName);
+  assert.ok(clean.length <= 180);
+  assert.ok(clean.endsWith('.gz'));
+});
+
+test('drop proto: device, byte/rate formatting, progress bar, and wsUrl', () => {
+  assert.equal(detectDevice('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'), 'iphone');
+  assert.equal(detectDevice('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'), 'mac');
+  assert.equal(detectDevice('Mozilla/5.0 (Linux; Android 15)'), 'android');
+  assert.equal(formatBytes(512), '512 B');
+  assert.equal(formatBytes(1024 * 1024 * 12.5), '12.5 MB');
+  assert.equal(formatRate(1024 * 1024 * 5), '5.0 MB/s');
+  assert.deepEqual(barParts(0.5, 10), { filled: '█████', empty: '░░░░░', pct: 50 });
+  assert.equal(
+    wsUrlFor({ protocol: 'https:', host: 'kapadia.org' }, { mode: 'code', code: '482917', device: 'mac' }),
+    'wss://kapadia.org/ws/drop?mode=code&device=mac&code=482917',
+  );
+  assert.equal(
+    wsUrlFor({ protocol: 'http:', host: 'localhost:8788' }, { mode: 'lan', device: 'linux' }),
+    'ws://localhost:8788/ws/drop?mode=lan&device=linux',
+  );
+});
+
+// ── Signaling Worker & Durable Object ──────────────────────────────────────
+
+class MockSocket {
+  constructor() {
+    this.sent = [];
+    this.closed = null;
+    this._attachment = null;
+  }
+  send(data) { this.sent.push(JSON.parse(data)); }
+  close(code, reason) { this.closed = { code, reason }; }
+  serializeAttachment(val) { this._attachment = structuredClone(val); }
+  deserializeAttachment() { return this._attachment; }
+}
+
+class MockWebSocketPair {
+  constructor() {
+    this[0] = new MockSocket();
+    this[1] = new MockSocket();
+  }
+}
+
+function makeRoom() {
+  const sockets = new Set();
+  const ctx = {
+    acceptWebSocket(ws) { sockets.add(ws); },
+    getWebSockets() { return [...sockets].filter(s => !s.closed); },
+  };
+  const room = new DropRoom(ctx, {
+    WebSocketPair: MockWebSocketPair,
+    makeWsResponse: client => ({ status: 101, webSocket: client }),
+  });
+  return { room, sockets };
+}
+
+test('signaling: origin allowlist, code normalization, device allowlist, and salted IP hash', async () => {
+  assert.equal(isAllowedOrigin('https://kapadia.org'), true);
+  assert.equal(isAllowedOrigin('https://feat-drop.kapadia.pages.dev'), true);
+  assert.equal(isAllowedOrigin('http://localhost:8788'), true);
+  assert.equal(isAllowedOrigin('https://evil.example'), false);
+  assert.equal(isAllowedOrigin('https://kapadia.org.evil.example'), false);
+  assert.equal(isAllowedOrigin(''), false);
+
+  assert.equal(normalizeCode('482-917'), '482917');
+  assert.equal(normalizeCode('nope'), null);
+  assert.equal(sanitizeDevice('iPhone'), 'iphone');
+  assert.equal(sanitizeDevice('<script>'), 'browser');
+  assert.match(generateHandle(), /^[a-z]+-[a-z]+$/);
+
+  const h1 = await hashLanKey('203.0.113.10', 'salt-1', '2026-12-29');
+  const h2 = await hashLanKey('203.0.113.10', 'salt-1', '2026-12-29');
+  const h3 = await hashLanKey('203.0.113.10', 'salt-1', '2026-12-30');
+  assert.equal(h1, h2);
+  assert.notEqual(h1, h3);
+  assert.ok(!h1.includes('203.0.113.10'));
+});
+
+test('signaling DropRoom: LAN discovery, anti-spoofing relay, size cap, and leave notice', async () => {
+  const { room, sockets } = makeRoom();
+
+  const req = (url) => new Request(url, { headers: { Upgrade: 'websocket' } });
+  await room.fetch(req('https://kapadia.org/ws/drop?mode=lan&device=mac'));
+  const [ws1] = [...sockets];
+  const w1 = ws1.sent[0];
+  assert.equal(w1.type, 'welcome');
+  assert.equal(w1.peers.length, 0);
+  assert.equal(w1.self.device, 'mac');
+
+  await room.fetch(req('https://kapadia.org/ws/drop?mode=lan&device=iphone'));
+  const [, ws2] = [...sockets];
+  const w2 = ws2.sent[0];
+  assert.equal(w2.type, 'welcome');
+  assert.equal(w2.peers.length, 1);
+  assert.equal(w2.peers[0].id, w1.self.id);
+  assert.equal(ws1.sent[1].type, 'peer-joined');
+  assert.equal(ws1.sent[1].peer.id, w2.self.id);
+
+  // Relay must overwrite any spoofed `from` with the real sender ID.
+  room.webSocketMessage(ws1, JSON.stringify({
+    type: 'signal',
+    from: 'spoofed-id',
+    to: w2.self.id,
+    kind: 'offer',
+    data: { type: 'offer', sdp: 'v=0' },
+  }));
+  const relayed = ws2.sent[1];
+  assert.equal(relayed.type, 'signal');
+  assert.equal(relayed.from, w1.self.id);
+  assert.equal(relayed.kind, 'offer');
+
+  // Malformed offer payload must be rejected and NOT relayed to the victim.
+  const beforeMalformed = ws2.sent.length;
+  room.webSocketMessage(ws1, JSON.stringify({
+    type: 'signal',
+    to: w2.self.id,
+    kind: 'offer',
+    data: null,
+  }));
+  assert.equal(ws1.sent.at(-1).code, 'invalid_signal');
+  assert.equal(ws2.sent.length, beforeMalformed);
+  assert.equal(isValidSignalData('offer', { type: 'answer', sdp: 'v=0' }), false);
+  assert.equal(isValidSignalData('ice', { candidate: 'candidate:1' }), true);
+
+  // Oversized message is rejected.
+  room.webSocketMessage(ws1, 'x'.repeat(MAX_SIGNAL_BYTES + 1));
+  assert.equal(ws1.sent.at(-1).code, 'message_too_large');
+
+  // Closing ws2 notifies ws1.
+  ws2.close(1000, 'bye');
+  room.webSocketClose(ws2);
+  assert.deepEqual(ws1.sent.at(-1), { type: 'peer-left', id: w2.self.id });
+});
+
+test('signaling DropRoom: code rooms enforce maximum of 2 peers', async () => {
+  const { room, sockets } = makeRoom();
+  const req = () => new Request('https://kapadia.org/ws/drop?mode=code&code=482917&device=mac', {
+    headers: { Upgrade: 'websocket' },
+  });
+
+  await room.fetch(req());
+  await room.fetch(req());
+  await room.fetch(req());
+
+  const [ws1, ws2, ws3] = [...sockets];
+  assert.equal(ws1.closed, null);
+  assert.equal(ws2.closed, null);
+  assert.equal(ws3.closed?.code, 4003);
+  assert.equal(ws3.sent[0].code, 'room_full');
+});
+
+test('signaling worker: health check, origin enforcement, code validation, and KV rate limit', async () => {
+  const health = await worker.fetch(new Request('https://kapadia.org/ws/drop/health'), {});
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { ok: true });
+
+  const badOrigin = await worker.fetch(new Request('https://kapadia.org/ws/drop?mode=lan', {
+    headers: { Upgrade: 'websocket', Origin: 'https://evil.example' },
+  }), {});
+  assert.equal(badOrigin.status, 403);
+
+  const badCode = await worker.fetch(new Request('https://kapadia.org/ws/drop?mode=code&code=abc', {
+    headers: { Upgrade: 'websocket', Origin: 'https://kapadia.org' },
+  }), {});
+  assert.equal(badCode.status, 400);
+
+  // Rate limit kicks in after CODE_JOIN_LIMIT_PER_MIN attempts.
+  const store = new Map();
+  const env = {
+    RATE_LIMIT: {
+      async get(k) { return store.get(k) ?? null; },
+      async put(k, v) { store.set(k, v); },
+    },
+    DROP_ROOM: {
+      idFromName: (n) => n,
+      get: () => ({ fetch: async () => new Response('ok', { status: 200 }) }),
+    },
+  };
+  for (let i = 0; i < CODE_JOIN_LIMIT_PER_MIN; i++) {
+    const res = await worker.fetch(new Request('https://kapadia.org/ws/drop?mode=code&code=123456', {
+      headers: { Upgrade: 'websocket', Origin: 'https://kapadia.org', 'CF-Connecting-IP': '198.51.100.5' },
+    }), env);
+    assert.equal(res.status, 200);
+  }
+  const blocked = await worker.fetch(new Request('https://kapadia.org/ws/drop?mode=code&code=123456', {
+    headers: { Upgrade: 'websocket', Origin: 'https://kapadia.org', 'CF-Connecting-IP': '198.51.100.5' },
+  }), env);
+  assert.equal(blocked.status, 429);
+
+  // LAN mode is also rate-limited per IP and hashes deterministically without ROOM_SALT.
+  const lanRooms = new Set();
+  const lanEnv = {
+    RATE_LIMIT: env.RATE_LIMIT,
+    DROP_ROOM: {
+      idFromName: (n) => { lanRooms.add(n); return n; },
+      get: () => ({ fetch: async () => new Response('ok', { status: 200 }) }),
+    },
+  };
+  for (let i = 0; i < LAN_JOIN_LIMIT_PER_MIN; i++) {
+    const res = await worker.fetch(new Request('https://kapadia.org/ws/drop?mode=lan', {
+      headers: { Upgrade: 'websocket', Origin: 'https://kapadia.org', 'CF-Connecting-IP': '198.51.100.9' },
+    }), lanEnv);
+    assert.equal(res.status, 200);
+  }
+  assert.equal(lanRooms.size, 1);
+  const lanBlocked = await worker.fetch(new Request('https://kapadia.org/ws/drop?mode=lan', {
+    headers: { Upgrade: 'websocket', Origin: 'https://kapadia.org', 'CF-Connecting-IP': '198.51.100.9' },
+  }), lanEnv);
+  assert.equal(lanBlocked.status, 429);
+});

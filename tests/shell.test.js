@@ -52,10 +52,14 @@ test('input is passed to the tool in the fragment', () => {
   assert.deepEqual(parse(`link ${url}`), { go: `/link/#${encodeURIComponent(url)}` });
 });
 
-test('v1 paths still work', () => {
+test('v1 paths and aliases still work', () => {
   for (const line of ['cd tools/dns', 'tools/dns', '/tools/dns/', '~/tools/dns', 'cd ~/tools/dns']) {
     assert.deepEqual(parse(line), { go: '/dns/' }, line);
   }
+  assert.deepEqual(parse('exif'), { go: '/meta/' });
+  assert.deepEqual(parse('cd exif'), { go: '/meta/' });
+  assert.deepEqual(parse('man exif'), { go: '/man/meta/' });
+  assert.deepEqual(parse('cd man/exif'), { go: '/man/meta/' });
 });
 
 test('unknown input prints an error and goes nowhere', () => {

@@ -6,7 +6,7 @@ Small security and network tools that run in your browser or at Cloudflare's edg
 
 ## Tools
 
-Speed test, link inspector, email header analyzer, Command Quarantine, supply chain auditor, DNS lookup, encoder, EXIF inspector, hash generator, JWT decoder, browser fingerprint, OSINT lookup, subnet calculator, and security scan. Each lives at `/<name>/` with a manual at `/man/<name>/`. The JSON API cheatsheet is at `/api/` (full reference at `/man/api/`).
+Speed test, link inspector, email header analyzer, Command Quarantine, supply chain auditor, DNS lookup, encoder, metadata inspector, hash generator, JWT decoder, browser fingerprint, OSINT lookup, subnet calculator, and security scan. Each lives at `/<name>/` with a manual at `/man/<name>/`. The JSON API cheatsheet is at `/api/` (full reference at `/man/api/`).
 
 Terminal shortcuts work across the site: `Tab` autocomplete, `↑`/`↓` history, `Esc`/`Ctrl+C` to stop a running test or clear the prompt, `Ctrl+L` to clear output, `Ctrl+A`/`E`/`U` to edit the prompt line, `/` to focus the prompt, and `Ctrl+Enter` to submit a tool form.
 
@@ -58,8 +58,9 @@ The home list, prompt completion, manual index, `/api/` table, `/mcp` tools, `/o
 
 The site is a Cloudflare Pages project. Pushing to `master` deploys it. The Pages build command must be `npm run build` with output directory `public`, because the HTML is generated. Rate limiting runs in edge memory and Cache API; the `RATE_LIMIT` KV namespace in `wrangler.toml` holds the 6-hour security scan threat-intel cache and daily provider budgets.
 
-The plain HTTP Worker is deployed separately:
+The plain HTTP Worker and WebRTC signaling Worker are deployed separately:
 
 ```bash
 npx wrangler deploy --config wrangler-http.toml
+npx wrangler deploy --config wrangler-drop.toml
 ```

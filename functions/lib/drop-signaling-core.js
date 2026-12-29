@@ -1,0 +1,347 @@
+// Ephemeral WebRTC signaling logic + Durable Object class for kapadia.org/drop.
+// Imported by drop-signaling.js (Worker entrypoint) and tests/drop.test.js.
+// No files, metadata, or signaling payloads are ever stored or logged.
+
+export const MAX_LAN_PEERS = 32;
+export const MAX_CODE_PEERS = 2;
+export const MAX_SIGNAL_BYTES = 32 * 1024;
+export const MAX_SDP_BYTES = 24 * 1024;
+export const MAX_CANDIDATE_BYTES = 2 * 1024;
+export const MSG_WINDOW_MS = 10_000;
+export const MSG_WINDOW_LIMIT = 80;
+export const CODE_JOIN_LIMIT_PER_MIN = 20;
+export const LAN_JOIN_LIMIT_PER_MIN = 30;
+export const DEFAULT_LAN_SALT = 'kapadia-drop-lan-v1';
+
+const ALLOWED_DEVICES = new Set(['mac', 'iphone', 'ipad', 'android', 'windows', 'linux', 'browser']);
+const ALLOWED_SIGNAL_KINDS = new Set(['offer', 'answer', 'ice', 'bye']);
+
+const ADJECTIVES = [
+  'amber', 'ashen', 'birch', 'brisk', 'cedar', 'clear', 'cobalt', 'coral',
+  'crisp', 'dusk', 'fern', 'flint', 'frost', 'gold', 'hazel', 'ivory',
+  'jade', 'larch', 'linen', 'maple', 'misty', 'moss', 'ochre', 'olive',
+  'opal', 'pine', 'quiet', 'river', 'ruby', 'sage', 'slate', 'solar',
+  'spruce', 'steel', 'stone', 'swift', 'teal', 'umber', 'velvet', 'warm',
+];
+
+const NOUNS = [
+  'badger', 'beaver', 'bison', 'bobcat', 'condor', 'crane', 'crow', 'deer',
+  'dove', 'eagle', 'elk', 'falcon', 'ferret', 'finch', 'fox', 'gecko',
+  'gull', 'hare', 'hawk', 'heron', 'ibis', 'jay', 'koala', 'lark',
+  'lemur', 'lynx', 'marten', 'mink', 'moose', 'newt', 'osprey', 'otter',
+  'owl', 'panda', 'plover', 'puffin', 'quail', 'raven', 'robin', 'seal',
+  'shrike', 'stork', 'swift', 'tern', 'tiger', 'trout', 'vole', 'wren',
+];
+
+// Deterministic default salt keeps LAN discovery consistent across Worker isolates
+// when ROOM_SALT is unset. Set ROOM_SALT as a Worker secret for keyed hashing.
+function getLanSalt(env) {
+  return env?.ROOM_SALT || DEFAULT_LAN_SALT;
+}
+
+function randomHex(bytes) {
+  const buf = new Uint8Array(bytes);
+  crypto.getRandomValues(buf);
+  return Array.from(buf, b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function randomInt(max) {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return buf[0] % max;
+}
+
+export function generateHandle(taken = new Set()) {
+  for (let i = 0; i < 32; i++) {
+    const name = `${ADJECTIVES[randomInt(ADJECTIVES.length)]}-${NOUNS[randomInt(NOUNS.length)]}`;
+    if (!taken.has(name)) return name;
+  }
+  return `${ADJECTIVES[randomInt(ADJECTIVES.length)]}-${NOUNS[randomInt(NOUNS.length)]}-${randomHex(2)}`;
+}
+
+export function isAllowedOrigin(origin) {
+  if (!origin || typeof origin !== 'string') return false;
+  let url;
+  try { url = new URL(origin); } catch { return false; }
+  if (url.protocol === 'https:' && (url.hostname === 'kapadia.org' || /^[a-z0-9-]+\.kapadia\.pages\.dev$/.test(url.hostname))) {
+    return url.port === '';
+  }
+  if (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1')) {
+    return true;
+  }
+  return false;
+}
+
+export function normalizeCode(raw) {
+  const digits = String(raw ?? '').replace(/[\s-]+/g, '');
+  return /^\d{6}$/.test(digits) ? digits : null;
+}
+
+export function sanitizeDevice(raw) {
+  const val = String(raw ?? '').toLowerCase().trim();
+  return ALLOWED_DEVICES.has(val) ? val : 'browser';
+}
+
+export async function hashLanKey(ip, salt = DEFAULT_LAN_SALT, day = new Date().toISOString().slice(0, 10)) {
+  const data = new TextEncoder().encode(`kapadia-drop:v1:${salt}:${day}:${ip}`);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest).slice(0, 16), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function isValidSignalData(kind, data) {
+  if (kind === 'offer' || kind === 'answer') {
+    return Boolean(
+      data && typeof data === 'object'
+      && data.type === kind
+      && typeof data.sdp === 'string'
+      && data.sdp.length > 0
+      && data.sdp.length <= MAX_SDP_BYTES,
+    );
+  }
+  if (kind === 'ice') {
+    return Boolean(
+      data && typeof data === 'object'
+      && typeof data.candidate === 'string'
+      && data.candidate.length <= MAX_CANDIDATE_BYTES,
+    );
+  }
+  if (kind === 'bye') {
+    return data === null || data === undefined || (typeof data === 'object' && !Array.isArray(data));
+  }
+  return false;
+}
+
+async function enforceJoinRateLimit(env, scope, ip, limit) {
+  if (!env?.RATE_LIMIT || !ip) return true;
+  const bucket = Math.floor(Date.now() / 60_000);
+  const key = `${scope}:${ip}:${bucket}`;
+  try {
+    const count = Number((await env.RATE_LIMIT.get(key)) || '0');
+    if (count >= limit) return false;
+    await env.RATE_LIMIT.put(key, String(count + 1), { expirationTtl: 120 });
+  } catch {
+    // Do not break signaling if KV has a transient blip.
+  }
+  return true;
+}
+
+function sendJson(ws, payload) {
+  try {
+    ws.send(JSON.stringify(payload));
+  } catch {
+    // Socket may already be closing.
+  }
+}
+
+export class DropRoom {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.msgRates = new Map(); // peerId -> { windowStart, count }
+  }
+
+  _allSockets() {
+    return this.ctx.getWebSockets();
+  }
+
+  _peerOf(ws) {
+    try { return ws.deserializeAttachment() || null; } catch { return null; }
+  }
+
+  _publicPeer(peer) {
+    return { id: peer.id, name: peer.name, device: peer.device };
+  }
+
+  async fetch(request) {
+    if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
+      return new Response('expected websocket upgrade', { status: 426 });
+    }
+
+    const url = new URL(request.url);
+    const mode = url.searchParams.get('mode') === 'code' ? 'code' : 'lan';
+    const device = sanitizeDevice(url.searchParams.get('device'));
+    const maxPeers = mode === 'code' ? MAX_CODE_PEERS : MAX_LAN_PEERS;
+
+    const existing = [];
+    const takenNames = new Set();
+    for (const sock of this._allSockets()) {
+      const meta = this._peerOf(sock);
+      if (meta) {
+        existing.push({ sock, meta });
+        takenNames.add(meta.name);
+      }
+    }
+
+    const Pair = this.env?.WebSocketPair || globalThis.WebSocketPair;
+    const makeWsResponse = this.env?.makeWsResponse
+      || (ws => new Response(null, { status: 101, webSocket: ws }));
+    const pair = new Pair();
+    const [client, server] = Object.values(pair);
+
+    this.ctx.acceptWebSocket(server);
+
+    if (existing.length >= maxPeers) {
+      sendJson(server, {
+        type: 'error',
+        code: 'room_full',
+        error: mode === 'code' ? 'that pairing code is already in use by two devices' : 'too many devices on this network right now',
+      });
+      server.close(4003, 'room full');
+      return makeWsResponse(client);
+    }
+
+    const peer = {
+      id: randomHex(6),
+      name: generateHandle(takenNames),
+      device,
+      mode,
+    };
+    server.serializeAttachment(peer);
+
+    sendJson(server, {
+      type: 'welcome',
+      mode,
+      self: this._publicPeer(peer),
+      peers: existing.map(e => this._publicPeer(e.meta)),
+    });
+
+    for (const { sock } of existing) {
+      sendJson(sock, { type: 'peer-joined', peer: this._publicPeer(peer) });
+    }
+
+    return makeWsResponse(client);
+  }
+
+  webSocketMessage(ws, raw) {
+    const sender = this._peerOf(ws);
+    if (!sender) {
+      ws.close(4000, 'unknown peer');
+      return;
+    }
+
+    const size = typeof raw === 'string'
+      ? new TextEncoder().encode(raw).byteLength
+      : (raw?.byteLength ?? 0);
+    if (size === 0 || size > MAX_SIGNAL_BYTES) {
+      sendJson(ws, { type: 'error', code: 'message_too_large', error: 'signaling message too large' });
+      return;
+    }
+
+    const now = Date.now();
+    let bucket = this.msgRates.get(sender.id);
+    if (!bucket || now - bucket.windowStart > MSG_WINDOW_MS) {
+      bucket = { windowStart: now, count: 0 };
+      this.msgRates.set(sender.id, bucket);
+    }
+    bucket.count++;
+    if (bucket.count > MSG_WINDOW_LIMIT) {
+      sendJson(ws, { type: 'error', code: 'rate_limited', error: 'too many signaling messages' });
+      return;
+    }
+
+    if (typeof raw !== 'string') return;
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
+
+    if (msg.type === 'ping') {
+      sendJson(ws, { type: 'pong' });
+      return;
+    }
+
+    if (msg.type === 'signal') {
+      const { to, kind, data } = msg;
+      if (typeof to !== 'string' || to === sender.id || !ALLOWED_SIGNAL_KINDS.has(kind)) return;
+      if (!isValidSignalData(kind, data)) {
+        sendJson(ws, { type: 'error', code: 'invalid_signal', error: 'invalid signaling payload' });
+        return;
+      }
+
+      for (const sock of this._allSockets()) {
+        const target = this._peerOf(sock);
+        if (target && target.id === to) {
+          sendJson(sock, {
+            type: 'signal',
+            from: sender.id,
+            kind,
+            data: data ?? null,
+          });
+          return;
+        }
+      }
+      sendJson(ws, { type: 'error', code: 'peer_not_found', error: 'that device is no longer connected' });
+    }
+  }
+
+  _removePeer(ws) {
+    const peer = this._peerOf(ws);
+    if (!peer) return;
+    this.msgRates.delete(peer.id);
+    for (const sock of this._allSockets()) {
+      if (sock === ws) continue;
+      const other = this._peerOf(sock);
+      if (other) sendJson(sock, { type: 'peer-left', id: peer.id });
+    }
+  }
+
+  webSocketClose(ws) {
+    this._removePeer(ws);
+  }
+
+  webSocketError(ws) {
+    this._removePeer(ws);
+  }
+}
+
+export async function handleSignalingRequest(request, env) {
+  const url = new URL(request.url);
+
+  if (url.pathname === '/ws/drop/health') {
+    return Response.json({ ok: true }, {
+      headers: {
+        'Cache-Control': 'no-store',
+        'Access-Control-Allow-Origin': 'https://kapadia.org',
+      },
+    });
+  }
+
+  if (url.pathname !== '/ws/drop') {
+    return new Response('not found', { status: 404 });
+  }
+
+  if (request.method !== 'GET' || (request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
+    return new Response('expected websocket upgrade', { status: 426 });
+  }
+
+  const origin = request.headers.get('Origin');
+  if (!isAllowedOrigin(origin)) {
+    return new Response('forbidden origin', { status: 403 });
+  }
+
+  const ip = request.headers.get('CF-Connecting-IP')
+    || (request.headers.get('X-Forwarded-For') || '').split(',')[0].trim()
+    || '127.0.0.1';
+
+  const mode = url.searchParams.get('mode') === 'code' ? 'code' : 'lan';
+  let roomName;
+
+  if (mode === 'code') {
+    const code = normalizeCode(url.searchParams.get('code'));
+    if (!code) {
+      return new Response('pairing code must be 6 digits', { status: 400 });
+    }
+    if (!(await enforceJoinRateLimit(env, 'drop-code', ip, CODE_JOIN_LIMIT_PER_MIN))) {
+      return new Response('too many pairing attempts, wait a minute', { status: 429 });
+    }
+    roomName = `code:${code}`;
+  } else {
+    if (!(await enforceJoinRateLimit(env, 'drop-lan', ip, LAN_JOIN_LIMIT_PER_MIN))) {
+      return new Response('too many connection attempts, wait a minute', { status: 429 });
+    }
+    const lanHash = await hashLanKey(ip, getLanSalt(env));
+    roomName = `lan:${lanHash}`;
+  }
+
+  const stub = env.DROP_ROOM.get(env.DROP_ROOM.idFromName(roomName));
+  return stub.fetch(request);
+}
