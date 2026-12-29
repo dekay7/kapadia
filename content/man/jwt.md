@@ -1,7 +1,7 @@
 ---
 title: JWT decoder
 desc: decode a json web token
-order: 11
+order: 15
 ---
 Shows the header, payload, and signature of a token.
 

@@ -1,7 +1,7 @@
 ---
 title: Supply chain auditor
 desc: audit third-party scripts on a page
-order: 6
+order: 10
 ---
 Fetches a page and checks every script and stylesheet it loads from another origin. A script like that can read whatever you type on the page. Subresource Integrity (SRI), an `integrity` attribute holding a hash, makes the browser refuse a changed file.
 

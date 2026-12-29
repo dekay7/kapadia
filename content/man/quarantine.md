@@ -1,7 +1,7 @@
 ---
 title: Command quarantine
 desc: explain a risky shell command
-order: 3
+order: 7
 ---
 A static reading of POSIX shell (`sh`, `bash`) commands. It lists the stages of the command and flags risky patterns. It never runs anything and never calls a command safe.
 

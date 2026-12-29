@@ -1,7 +1,7 @@
 ---
 title: Security scan
 desc: grade a domain or ip's security setup
-order: 4
+order: 8
 ---
 Grades how well a domain or IP address is secured. A low grade means missing protections, not that a site is dangerous to visit. For that, use [link](/link/).
 

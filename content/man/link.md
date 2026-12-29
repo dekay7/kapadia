@@ -1,7 +1,7 @@
 ---
 title: Link inspector
 desc: see where a link goes before you open it
-order: 1
+order: 5
 ---
 Answers one question: is this link safe to open? To see how well a site is secured, use [scan](/scan/).
 

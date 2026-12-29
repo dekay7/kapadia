@@ -1,7 +1,7 @@
 ---
 title: OSINT lookup
 desc: public info on a username or email
-order: 7
+order: 11
 ---
 Looks up public information for people and email addresses. With **auto**, an address with `@` is checked as an email and anything else as a username. 5 lookups per minute.
 

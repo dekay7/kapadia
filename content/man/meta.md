@@ -1,7 +1,7 @@
 ---
 title: Metadata inspector
 desc: read and strip metadata from files
-order: 8
+order: 12
 was: tool-exif
 ---
 Reads and removes hidden metadata across images, documents, audio, video, and archives. File formats are detected from the file's bytes, not its name. Up to 10 files, 50 MB each.

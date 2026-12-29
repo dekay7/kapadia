@@ -1,7 +1,7 @@
 ---
 title: Browser fingerprint
 desc: see what your browser reveals
-order: 14
+order: 3
 ---
 What a site you visit can learn about you. Each value is common, but together they can be enough to recognise your browser again without cookies, even if you change your IP address.
 
