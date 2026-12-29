@@ -101,3 +101,10 @@ test('only the stream page may use the camera, and nothing may use the microphon
   assert.match(blocks[0], /^\/stream\/\*\n {2}! Permissions-Policy\n/);
   assert.equal(headers.match(/microphone=\(\)/g).length, headers.match(/ {2}Permissions-Policy:/g).length);
 });
+
+test('the camera page warns, before the start button, that the link maker can watch', () => {
+  const html = readFileSync(new URL('../src/tools/stream.html', import.meta.url), 'utf8');
+  const camera = html.slice(html.indexOf('id="camera"'));
+  const warning = camera.indexOf('whoever made this link can watch your camera');
+  assert.ok(warning > 0 && warning < camera.indexOf('id="start"'));
+});

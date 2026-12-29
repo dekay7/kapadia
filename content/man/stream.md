@@ -39,5 +39,6 @@ Both links keep working. OBS remembers its own, so bookmark the page on your pho
 - Video goes directly between the two browsers over WebRTC, which encrypts it. kapadia.org relays only the connection handshake, at `/ws/drop`, and does not store or log it.
 - Each link holds a random 128-bit secret after the `#`, which browsers do not send to a server. Both sides sign the handshake with it, so kapadia.org or anyone without the link cannot watch or insert video.
 - Anyone who has either link can watch or replace your video. Treat them like passwords, and do not show the QR code on stream. Unlike file drop, the link stays in the phone's address bar so it can be bookmarked.
+- Only start the camera from a link you made yourself. If someone sends you one, they can watch your video.
 - This is the only page on the site that can ask for your camera. It never asks for the microphone.
 - The two devices learn each other's IP address. WebRTC uses Cloudflare's STUN server (`stun.cloudflare.com`) to find a route between them.

@@ -185,6 +185,11 @@ test('drop proto: sanitizeFilename blocks traversal, bidi overrides, and unsafe 
   assert.equal(sanitizeFilename('...hidden\x00name?.txt'), 'hiddenname_.txt');
   assert.equal(sanitizeFilename('   '), 'file');
   assert.equal(sanitizeFilename('..'), 'file');
+  // A line break before the slash must not hide the path from the check.
+  for (const br of ['\n', '\r', '\u2028', '\u2029']) {
+    assert.equal(sanitizeFilename(`x${br}/../../evil.sh`), 'evil.sh');
+    assert.equal(sanitizeFilename(`x${br}..\\..\\evil.exe`), 'evil.exe');
+  }
 
   const longName = `${'a'.repeat(250)}.tar.gz`;
   const clean = sanitizeFilename(longName);

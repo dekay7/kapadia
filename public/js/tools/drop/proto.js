@@ -86,9 +86,8 @@ export function parsePairFragment(raw) {
  * Strip path traversal, control/bidi characters, and OS-unsafe characters from a received filename.
  */
 export function sanitizeFilename(raw) {
-  let name = String(raw ?? '')
-    // Remove path components first.
-    .replace(/^.*[/\\]/, '')
+  // Keep only what follows the last slash. Not a regex with ".", which stops at a line break.
+  let name = String(raw ?? '').split(/[/\\]/).pop()
     // Strip ASCII control chars, DEL, and Unicode bidi/formatting overrides (Trojan Source).
     .replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
     // Replace OS-reserved filename characters.
