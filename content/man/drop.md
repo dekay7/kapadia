@@ -8,7 +8,7 @@ Transfers files directly between two devices in your browser with end-to-end enc
 ## Two ways to connect
 
 - **Nearby (same Wi-Fi):** Open `kapadia.org/drop` on two devices on the same network. They discover each other automatically under random two-word names (such as `amber-fox`). Select the other device and drop a file.
-- **QR or code:** Works on any network, for example with a phone on cellular and a laptop on Wi-Fi. Choose **qr or code** on one device, then scan the QR code with the other device's camera app and open the link. Without a camera, enter the 6-digit code instead. At most two devices can join.
+- **QR or code:** Pairs devices that are not on the same network, but a direct connection is not guaranteed across networks (see limits). Choose **qr or code** on one device, then scan the QR code with the other device's camera app and open the link. Without a camera, enter the 6-digit code instead. At most two devices can join.
 
 You can also jump straight to a pairing code from the prompt with `drop 482917`.
 
@@ -33,7 +33,7 @@ You can also jump straight to a pairing code from the prompt with `drop 482917`.
 
 - **File size:** Up to 512 MB per transfer so mobile browsers do not run out of memory.
 - **Both devices must stay open:** Because nothing is stored on a server, both tabs must remain open until the transfer finishes.
-- **Strict firewalls:** Some corporate or carrier networks block direct WebRTC peer-to-peer connections. If a direct connection fails, try connecting both devices to the same Wi-Fi network.
+- **Same network works best:** Files go directly between devices, with no relay server. Across different networks, such as a phone on cellular and a laptop on Wi-Fi, the connection often fails because many cellular, corporate and strict home networks block direct connections. For a reliable transfer, put both devices on the same Wi-Fi network.
 
 ## Privacy
 
