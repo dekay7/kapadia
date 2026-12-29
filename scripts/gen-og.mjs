@@ -184,13 +184,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       desc: 'privacy-first security and network tools. most run in your browser; nothing is logged by me.',
     },
     {
-      url: '/man/',
-      path: '/man',
-      desc: 'manuals for every tool, the json api, and curl kapadia.org.',
+      url: '/docs/',
+      path: '/docs',
+      desc: 'docs for every tool, the json api, and curl kapadia.org.',
     },
     ...tools.map(t => ({ url: `/${t.name}/`, path: `/${t.name}`, desc: t.desc })),
     ...pages.map(p => ({ url: `/${p.name}/`, path: `/${p.name}`, desc: p.desc })),
-    ...manuals.map(m => ({ url: `/man/${m.name}/`, path: `/man/${m.name}`, desc: m.desc })),
+    ...manuals.map(m => ({ url: `/docs/${m.name}/`, path: `/docs/${m.name}`, desc: m.desc })),
   ];
 
   rmSync(outDir, { recursive: true, force: true });

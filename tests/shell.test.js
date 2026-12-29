@@ -10,9 +10,10 @@ import { complete, parse } from '../public/js/shell.js';
 const root = fileURLToPath(new URL('../public/', import.meta.url));
 
 test('suggestions always start with what was typed', () => {
-  const dirs = [...tools, ...pages, 'man'];
-  const commands = [...tools, 'man', 'ls', 'cd', ...pages, 'help', 'clear',
-    ...manuals.map(m => `man ${m}`), ...dirs.map(d => `cd ${d}`), ...manuals.map(m => `cd man/${m}`)];
+  const dirs = [...tools, ...pages, 'docs'];
+  const commands = [...tools, 'docs', 'man', 'ls', 'cd', ...pages, 'help', 'clear',
+    ...manuals.map(m => `man ${m}`), ...manuals.map(m => `docs ${m}`), ...dirs.map(d => `cd ${d}`),
+    ...manuals.map(m => `cd docs/${m}`), ...manuals.map(m => `cd man/${m}`)];
   for (const command of commands) {
     for (let length = 1; length <= command.length; length++) {
       const typed = command.slice(0, length);
@@ -27,11 +28,13 @@ test('completion offers the right words', () => {
   assert.deepEqual(complete('s').sort(), ['scan', 'speed', 'subnet']);
   assert.deepEqual(complete('w'), ['webcam']);
   assert.deepEqual(complete('man '), manuals.map(m => `man ${m}`));
+  assert.deepEqual(complete('docs '), manuals.map(m => `docs ${m}`));
+  assert.deepEqual(complete('cd docs/'), manuals.map(m => `cd docs/${m}`));
   assert.deepEqual(complete('cd man/'), manuals.map(m => `cd man/${m}`));
   assert.deepEqual(complete('ma'), ['man']); // not "man dns" before the space
 });
 
-test('every generated page, tool and manual is reachable and autocompleted', () => {
+test('every generated page, tool and doc is reachable and autocompleted', () => {
   const topDirs = readdirSync(root)
     .filter(name => statSync(join(root, name)).isDirectory() && existsSync(join(root, name, 'index.html')));
   const cdHits = complete('cd ');
@@ -41,10 +44,13 @@ test('every generated page, tool and manual is reachable and autocompleted', () 
     assert.ok(cdHits.includes(`cd ${dir}`), `cd completion missing: ${dir}`);
   }
   for (const name of manuals) {
-    assert.deepEqual(parse(`man ${name}`), { go: `/man/${name}/` });
-    assert.deepEqual(parse(`cd man/${name}`), { go: `/man/${name}/` });
+    assert.deepEqual(parse(`man ${name}`), { go: `/docs/${name}/` });
+    assert.deepEqual(parse(`docs ${name}`), { go: `/docs/${name}/` });
+    assert.deepEqual(parse(`cd docs/${name}`), { go: `/docs/${name}/` });
+    assert.deepEqual(parse(`cd man/${name}`), { go: `/docs/${name}/` });
   }
-  assert.deepEqual(parse('cd docs'), { go: '/man/' });
+  assert.deepEqual(parse('man'), { go: '/docs/' });
+  assert.deepEqual(parse('cd man'), { go: '/docs/' });
 });
 
 test('input is passed to the tool in the fragment', () => {
@@ -59,12 +65,12 @@ test('v1 paths and aliases still work', () => {
   }
   assert.deepEqual(parse('exif'), { go: '/meta/' });
   assert.deepEqual(parse('cd exif'), { go: '/meta/' });
-  assert.deepEqual(parse('man exif'), { go: '/man/meta/' });
-  assert.deepEqual(parse('cd man/exif'), { go: '/man/meta/' });
+  assert.deepEqual(parse('man exif'), { go: '/docs/meta/' });
+  assert.deepEqual(parse('cd man/exif'), { go: '/docs/meta/' });
   assert.deepEqual(parse('stream'), { go: '/webcam/' });
   assert.deepEqual(parse('cd stream'), { go: '/webcam/' });
-  assert.deepEqual(parse('man stream'), { go: '/man/webcam/' });
-  assert.deepEqual(parse('cd man/stream'), { go: '/man/webcam/' });
+  assert.deepEqual(parse('man stream'), { go: '/docs/webcam/' });
+  assert.deepEqual(parse('cd man/stream'), { go: '/docs/webcam/' });
 });
 
 test('unknown input prints an error and goes nowhere', () => {

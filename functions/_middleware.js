@@ -51,11 +51,11 @@ function isCliClient(ua) {
 function markdownPathFor(pathname) {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/' || clean === '/index.html' || clean === '/man' || clean === '/docs') return '/llms.txt';
-  if (clean === '/api') return '/man/api.md';
+  if (clean === '/api') return '/docs/api.md';
   const man = clean.match(/^\/(?:man|docs)\/([a-z0-9-]+)$/);
-  if (man) return `/man/${man[1]}.md`;
+  if (man) return `/docs/${man[1]}.md`;
   const top = clean.match(/^\/([a-z0-9-]+)$/);
-  if (top) return `/man/${top[1]}.md`;
+  if (top) return `/docs/${top[1]}.md`;
   return null;
 }
 

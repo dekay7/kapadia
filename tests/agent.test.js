@@ -29,8 +29,8 @@ test('agent discovery files exist and cover every tool and manual', () => {
 
   for (const name of tools) assert.ok(llms.includes(`[${name}]`), `llms.txt missing tool ${name}`);
   for (const name of manuals) {
-    assert.ok(existsSync(join(root, 'man', `${name}.md`)), `missing /man/${name}.md`);
-    assert.ok(llms.includes(`/man/${name}.md`), `llms.txt missing manual ${name}`);
+    assert.ok(existsSync(join(root, 'docs', `${name}.md`)), `missing /docs/${name}.md`);
+    assert.ok(llms.includes(`/docs/${name}.md`), `llms.txt missing doc ${name}`);
   }
 
   const openapi = JSON.parse(readFileSync(join(root, 'openapi.json'), 'utf8'));

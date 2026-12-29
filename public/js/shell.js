@@ -1,11 +1,11 @@
 // Homepage terminal hero + site-wide copy buttons and tool shortcuts. Links still work without it.
 import { tools, pages, manuals } from './commands.js';
 
-const dirs = [...pages, 'man'];
-const builtins = ['man', 'ls', 'cd', ...pages, 'help', 'clear'];
+const dirs = [...pages, 'docs'];
+const builtins = ['docs', 'man', 'ls', 'cd', ...pages, 'help', 'clear'];
 const usage = [
   '<tool> [input]   open a tool, e.g. dns example.com',
-  'man <tool>       read its docs',
+  'man <tool>       read its docs (or docs <tool>)',
   'api              json api cheatsheet',
   'about            about this site and me',
   'ls, cd           go back to kapadia.org',
@@ -28,7 +28,9 @@ export function complete(line) {
   const all = [
     ...tools, ...builtins,
     ...manuals.map(name => `man ${name}`),
+    ...manuals.map(name => `docs ${name}`),
     ...[...tools, ...dirs].map(name => `cd ${name}`),
+    ...(text.startsWith('cd docs/') ? manuals.map(name => `cd docs/${name}`) : []),
     ...(text.startsWith('cd man/') ? manuals.map(name => `cd man/${name}`) : []),
   ];
   const hits = all.filter(c => c.startsWith(text) && c !== text);
@@ -58,17 +60,17 @@ export function parse(line) {
     const to = clean(arg);
     if (['', '~', '..', 'tools'].includes(to)) return { go: '/' };
     if (tools.includes(to) || dirs.includes(to)) return { go: `/${to}/` };
-    if (to === 'docs') return { go: '/man/' };
+    if (to === 'man') return { go: '/docs/' };
     const sub = clean(to.replace(/^(?:man|docs)\//, ''));
     if (to.startsWith('man/') || to.startsWith('docs/')) {
-      if (manuals.includes(sub)) return { go: `/man/${sub}/` };
+      if (manuals.includes(sub)) return { go: `/docs/${sub}/` };
     }
     return { print: [`cd: no such directory: ${arg}`] };
   }
   if (name === 'man' || name === 'docs') {
     const page = clean(arg);
-    if (!page) return { go: '/man/' };
-    if (manuals.includes(page)) return { go: `/man/${page}/` };
+    if (!page) return { go: '/docs/' };
+    if (manuals.includes(page)) return { go: `/docs/${page}/` };
     return { print: [`man: no manual for ${arg}`] };
   }
   return { print: [`${word}: command not found. try help`] };
@@ -152,7 +154,7 @@ function startPrompt(form) {
       b.textContent = hit.split(' ').pop();
       if (cycle && hit === value) b.setAttribute('aria-current', 'true');
       b.addEventListener('click', () => {
-        if (hit === 'man' || hit === 'cd') { set(hit + ' '); input.focus(); } else run(hit);
+        if (hit === 'man' || hit === 'docs' || hit === 'cd') { set(hit + ' '); input.focus(); } else run(hit);
       });
       return b;
     }));
@@ -265,8 +267,8 @@ function startPrompt(form) {
 }
 
 if (typeof document !== 'undefined') {
-  // v1 links such as /docs/#tool-dns redirect to /man/#tool-dns and open the manual itself.
-  const id = location.pathname === '/man/' ? location.hash.slice(1) : '';
+  // v1 links such as /docs/#tool-dns open the doc page directly.
+  const id = location.pathname === '/docs/' ? location.hash.slice(1) : '';
   const target = id ? document.getElementById(id) : null;
   const old = target?.closest('.ls') ? target.querySelector('a') : null;
   if (old) location.replace(old.href);

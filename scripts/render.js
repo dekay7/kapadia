@@ -1,7 +1,7 @@
 // Builds every HTML page from one template. Run with: npm run render
 //   src/tools/<name>.html   -> /<name>/
 //   src/pages/<name>.html   -> /<name>/   (404 -> /404.html)
-//   content/man/<name>.md   -> /man/<name>/
+//   content/man/<name>.md   -> /docs/<name>/
 // Also writes public/js/commands.js, the word list the prompt completes from, and public/v/.
 import { marked } from 'marked';
 import { createHash } from 'node:crypto';
@@ -57,14 +57,14 @@ function load(dir) {
 
 const NAV = [
   ['/api/', 'API'],
-  ['/man/', 'Docs'],
+  ['/docs/', 'Docs'],
   ['/about/', 'About'],
   ['/privacy/', 'Privacy'],
 ];
 
 function topbar(url) {
   const links = NAV.map(([href, label]) => {
-    const active = href === '/man/' ? url.startsWith('/man/') : url === href;
+    const active = href === '/docs/' ? url.startsWith('/docs/') : url === href;
     return `<a href="${href}"${active ? ' aria-current="page"' : ''}>${label}</a>`;
   }).join('');
   return `<header class="topbar">
@@ -227,7 +227,7 @@ for (const t of tools) {
       ${toolIcon(t.name)}
       <h1>${esc(t.title)}</h1>
     </div>
-    <a class="man-link" href="/man/${t.name}/">Docs</a>
+    <a class="man-link" href="/docs/${t.name}/">Docs</a>
   </div>
   <p class="page-note">${esc(prose(t.note))}</p>
 </header>
@@ -242,7 +242,7 @@ ${t.body}`,
 
 for (const m of manuals) {
   const cleanMd = m.body.replace(/^> \[!\w+\]\r?\n/gm, '');
-  write(`man/${m.name}.md`, `# ${m.title}\n\n${cleanMd}\n`);
+  write(`docs/${m.name}.md`, `# ${m.title}\n\n${cleanMd}\n`);
   const html = marked.parse(cleanMd, { gfm: true })
     .replace(/<table>/g, '<div class="scroll" tabindex="0"><table>').replace(/<\/table>/g, '</table></div>')
     .replace(/<pre><code([^>]*)>([\s\S]*?)<\/code><\/pre>/g, (block, attrs, inner) => {
@@ -252,10 +252,10 @@ for (const m of manuals) {
   const tool = tools.find(t => t.name === m.name);
   const actions = [
     tool ? `<a class="man-link" href="/${m.name}/">Open tool</a>` : '',
-    '<a class="man-link" href="/man/">All docs</a>',
+    '<a class="man-link" href="/docs/">All docs</a>',
   ].filter(Boolean).join('');
-  write(`man/${m.name}/index.html`, page({
-    url: `/man/${m.name}/`, title: `${m.title} docs`, desc: m.desc,
+  write(`docs/${m.name}/index.html`, page({
+    url: `/docs/${m.name}/`, title: `${m.title} docs`, desc: m.desc,
     body: `<header class="page-head">
   <div class="page-title">
     <h1>${esc(m.title)}</h1>
@@ -268,14 +268,14 @@ ${html}</article>`,
   }));
 }
 
-// v1 linked to /docs/#tool-dns (which redirects to /man/#tool-dns). Those ids still land on the right row.
-write('man/index.html', page({
-  url: '/man/', title: 'Docs', desc: 'Docs for every tool, the JSON API, and curl kapadia.org.',
+// v1 linked to /docs/#tool-dns. Those ids still land on the right row.
+write('docs/index.html', page({
+  url: '/docs/', title: 'Docs', desc: 'Docs for every tool, the JSON API, and curl kapadia.org.',
   body: `<header class="page-head">
   <h1>Docs</h1>
   <p class="page-note">Docs for every tool, the JSON API, and curl kapadia.org.</p>
 </header>
-${ls(manuals.map(m => [`/man/${m.name}/`, m.title, m.desc, m.was || `tool-${m.name}`]))}`,
+${ls(manuals.map(m => [`/docs/${m.name}/`, m.title, m.desc, m.was || `tool-${m.name}`]))}`,
 }));
 
 const apiTableRows = [
@@ -324,7 +324,7 @@ const llmsTxt = `# kapadia.org
 - MCP discovery manifest: ${SITE}/.well-known/mcp.json
 - OpenAPI 3.1 schema: ${SITE}/openapi.json
 - Full documentation in one file: ${SITE}/llms-full.txt
-- Token-efficient Markdown: send \`Accept: text/markdown\` to any page or manual URL, or fetch \`/man/<name>.md\` directly.
+- Token-efficient Markdown: send \`Accept: text/markdown\` to any page or doc URL, or fetch \`/docs/<name>.md\` directly.
 - Plain-text IP (CLI): \`curl ${SITE.replace('https://', '')}\`
 
 ## JSON API & MCP tools
@@ -337,13 +337,13 @@ ${llmsApiRows}
 
 ${groups.map(g => `### ${g}\n\n${tools.filter(t => t.group === g).map(t => `- [${t.name}](${SITE}/${t.name}/): ${t.desc}${apiByTool.has(t.name) ? ` (${apiByTool.get(t.name)})` : ' (browser-only)'}`).join('\n')}`).join('\n\n')}
 
-## Manuals (Markdown)
+## Docs (Markdown)
 
-${manuals.map(m => `- [${m.title}](${SITE}/man/${m.name}.md): ${m.desc}`).join('\n')}
+${manuals.map(m => `- [${m.title}](${SITE}/docs/${m.name}.md): ${m.desc}`).join('\n')}
 `;
 
 write('llms.txt', llmsTxt);
-write('llms-full.txt', `${llmsTxt}\n---\n\n${manuals.map(m => `# Manual: ${m.title}\n\n${m.body.replace(/^> \[!\w+\]\r?\n/gm, '')}`).join('\n\n---\n\n')}\n`);
+write('llms-full.txt', `${llmsTxt}\n---\n\n${manuals.map(m => `# Doc: ${m.title}\n\n${m.body.replace(/^> \[!\w+\]\r?\n/gm, '')}`).join('\n\n---\n\n')}\n`);
 
 const openapi = {
   openapi: '3.1.0',

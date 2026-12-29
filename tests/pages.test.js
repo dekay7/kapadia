@@ -80,11 +80,11 @@ test('every form control has a label', () => {
   });
 });
 
-test('tool pages say they need javascript and link their manual', () => {
+test('tool pages say they need javascript and link their docs', () => {
   for (const name of tools) {
     const html = readFileSync(join(root, name, 'index.html'), 'utf8');
     assert.match(html, /<noscript>[\s\S]*needs javascript[\s\S]*<\/noscript>/, name);
-    assert.ok(html.includes(`href="/man/${name}/"`), `${name}: no man link`);
+    assert.ok(html.includes(`href="/docs/${name}/"`), `${name}: no docs link`);
   }
 });
 
