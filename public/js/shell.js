@@ -3,22 +3,28 @@ import { tools, pages, manuals } from './commands.js';
 
 const dirs = [...pages, 'docs'];
 const builtins = ['docs', 'man', 'ls', 'cd', ...pages, 'help', 'clear'];
+const HELP_COMMANDS = [
+  ['<tool> [input]', 'open a tool, e.g. dns example.com'],
+  ['man <tool>', 'read its docs (or docs <tool>)'],
+  ['api', 'json api cheatsheet'],
+  ['about', 'about this site and me'],
+  ['ls, cd', 'go back to kapadia.org'],
+  ['privacy', 'what this site does with your data'],
+  ['clear', 'clear this output'],
+];
+const HELP_SHORTCUTS = [
+  ['esc / ctrl+c', 'stop running test or clear prompt'],
+  ['ctrl+l', 'clear output'],
+  ['ctrl+a / ctrl+e', 'start / end of prompt line'],
+  ['ctrl+u', 'clear prompt before cursor'],
+  ['/', 'focus prompt on home page'],
+  ['ctrl+enter', 'run current tool form'],
+];
 const usage = [
-  '<tool> [input]   open a tool, e.g. dns example.com',
-  'man <tool>       read its docs (or docs <tool>)',
-  'api              json api cheatsheet',
-  'about            about this site and me',
-  'ls, cd           go back to kapadia.org',
-  'privacy          what this site does with your data',
-  'clear            clear this output',
+  ...HELP_COMMANDS.map(([k, v]) => `${k.padEnd(17)}${v}`),
   '',
   'shortcuts:',
-  'esc / ctrl+c     stop running test or clear prompt',
-  'ctrl+l           clear output',
-  'ctrl+a / ctrl+e  start / end of prompt line',
-  'ctrl+u           clear prompt before cursor',
-  '/                focus prompt on home page',
-  'ctrl+enter       run current tool form',
+  ...HELP_SHORTCUTS.map(([k, v]) => `${k.padEnd(17)}${v}`),
 ];
 
 /** Every full line that could follow what has been typed. */
@@ -52,7 +58,7 @@ export function parse(line) {
 
   if (!word) return {};
   if (tools.includes(name)) return { go: `/${name}/${arg ? '#' + encodeURIComponent(arg) : ''}` };
-  if (name === 'help') return { print: usage };
+  if (name === 'help') return { print: usage, help: true };
   if (name === 'clear') return { clear: true };
   if (pages.includes(name)) return { go: `/${name}/` };
   if (['ls', '~', '', '..', 'tools'].includes(name)) return { go: '/' };
@@ -98,7 +104,7 @@ function wireSite(form) {
       }
     } else if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && k === 'l') {
       e.preventDefault();
-      if (log) log.textContent = '';
+      if (log) log.replaceChildren();
       dispatchEvent(new CustomEvent('kapadia:clear'));
     } else if (input && e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !editing) {
       e.preventDefault();
@@ -167,8 +173,17 @@ function startPrompt(form) {
     paint();
   }
 
-  function print(lines) {
-    log.textContent += (log.textContent ? '\n' : '') + lines.join('\n');
+  function node(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+
+  function helpList(rows) {
+    const dl = node('dl', 'help-grid');
+    for (const [cmd, desc] of rows) dl.append(node('dt', '', cmd), node('dd', '', desc));
+    return dl;
   }
 
   function run(line) {
@@ -176,7 +191,7 @@ function startPrompt(form) {
     at = history.length;
     draft = '';
     cycle = null;
-    const { go, print: lines, clear } = parse(line);
+    const { go, print: lines, clear, help } = parse(line);
     if (go) {
       set('');
       // The same address twice is not a navigation, so tell the tool to run again.
@@ -184,8 +199,17 @@ function startPrompt(form) {
       else location.href = go;
       return;
     }
-    if (clear) log.textContent = '';
-    if (lines) print([`$ ${line.trim()}`, ...lines]);
+    if (clear) log.replaceChildren();
+    if (help) {
+      log.append(
+        node('div', 'log-cmd', `$ ${line.trim()}`),
+        helpList(HELP_COMMANDS),
+        node('div', 'log-head', 'shortcuts:'),
+        helpList(HELP_SHORTCUTS),
+      );
+    } else if (lines) {
+      log.append(node('div', 'log-cmd', `$ ${line.trim()}`), ...lines.map(l => node('div', 'log-line', l)));
+    }
     set('');
     form.scrollIntoView({ block: 'nearest' });
   }
