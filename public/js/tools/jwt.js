@@ -1,11 +1,13 @@
 import { $, el, kv, onArg, sec, tag } from '../lib.js';
 
+const MAX_INDENT_DEPTH = 32;
+
 /** Indent valid JSON text without converting numbers, so long ids keep every digit. */
 export function pretty(json) {
   const tokens = json.match(/"(?:[^"\\]+|\\.)*"|[{}[\]:,]|[^\s{}[\]:,"]+/g);
   let depth = 0;
   let out = '';
-  const line = () => `\n${'  '.repeat(depth)}`;
+  const line = () => `\n${'  '.repeat(Math.min(depth, MAX_INDENT_DEPTH))}`;
   tokens.forEach((t, i) => {
     if (t === '{' || t === '[') {
       out += t;

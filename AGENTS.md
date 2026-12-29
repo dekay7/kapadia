@@ -67,7 +67,7 @@ Set in `public/_headers`: everything is `'self'`, plus `data:` images and `conne
 
 - Answer with `cors()` from `functions/lib/cors.js`: `Access-Control-Allow-Origin: https://kapadia.org` (never `*`) and `Cache-Control: no-store`.
 - Export `corsOptions as onRequestOptions`.
-- Call `enforceRateLimit` and add the limit to `LIMITS`. `/api/info` is the only one without.
+- Call `enforceRateLimit` and add the limit to `LIMITS`.
 - Validate every parameter and reject early.
 - Every outbound `fetch` has `signal: AbortSignal.timeout(ms)`.
 - Never return `authorization`, `cookie` or Cloudflare Access headers.

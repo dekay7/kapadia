@@ -9,6 +9,7 @@
  * - All other requests pass through normally.
  */
 import { visitor } from './lib/visitor.js';
+import { SECURITY_HEADERS } from './lib/cors.js';
 
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -74,6 +75,7 @@ export async function onRequest(context) {
         headers.set('Content-Type', 'text/markdown; charset=utf-8');
         headers.set('Vary', 'Accept');
         headers.set('Access-Control-Allow-Origin', '*');
+        for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
         return new Response(mdRes.body, { status: mdRes.status, headers });
       }
     }
@@ -93,7 +95,7 @@ export async function onRequest(context) {
     if (!ip) {
       return new Response('unknown\n', {
         status: 200,
-        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY_HEADERS },
       });
     }
 
@@ -109,6 +111,7 @@ export async function onRequest(context) {
         'Cache-Control': 'no-store',
         // Hint to the client which version they got
         'X-IP-Version': ver || 'unknown',
+        ...SECURITY_HEADERS,
       },
     });
   }

@@ -7,7 +7,8 @@ desc: What this site does with your data.
 <h2>What is processed</h2>
 <ul>
   <li>Your IP address and request headers, to answer the request. The home page, <code>curl kapadia.org</code>, and some tools show them back to you.</li>
-  <li>A rate limit counter in Cloudflare KV, keyed on your IP address and the endpoint. It expires within about two minutes.</li>
+  <li>A short-lived rate limit counter in Cloudflare edge memory and cache, keyed on your IPv4 address (or IPv6 /64 prefix) and the endpoint. It expires within about a minute.</li>
+  <li>For the security scan tool, optional third-party threat-intelligence responses for public domains and IPs (never <code>scan my ip</code>) are cached in Cloudflare KV for 6 hours under a SHA-256 hash of the target to stay within free-tier API quotas.</li>
   <li>Cloudflare hosts the site and keeps its own edge logs under its <a href="https://www.cloudflare.com/privacypolicy/">privacy policy</a>.</li>
 </ul>
 <p>The site's code does not log or save what you enter.</p>

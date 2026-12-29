@@ -14,6 +14,12 @@ export function validateUrl(raw) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return `Scheme "${parsed.protocol}" is not allowed. Only http and https are supported.`;
   }
+  if (parsed.username || parsed.password) {
+    return 'Credentials in URLs are not allowed.';
+  }
+  if (parsed.port && parsed.port !== '80' && parsed.port !== '443') {
+    return 'Only standard HTTP and HTTPS ports (80, 443) are allowed.';
+  }
   if (isBlockedHost(parsed.hostname)) return 'Private, reserved and internal hosts are not allowed.';
   return null;
 }
@@ -26,7 +32,7 @@ export async function ssrfCheck(url) {
   if (isIPHost(host)) return null;
 
   const lookups = await Promise.all([dohLookup(host, 'A'), dohLookup(host, 'AAAA')]);
-  if (lookups.every(l => !l.ok)) return 'Could not resolve the hostname to check it.';
+  if (lookups.some(l => !l.ok)) return 'Could not resolve the hostname to check it.';
   const bad = lookups.flatMap(l => l.records).find(r => isPrivateAddress(r.data));
   return bad ? `Resolved address "${bad.data}" is in a private or reserved range.` : null;
 }

@@ -10,11 +10,11 @@ All endpoints are `GET` under `https://kapadia.org` and return JSON. Errors are 
 curl "https://kapadia.org/api/dns?domain=example.com"
 ```
 
-Limits are per IP address per minute. Over the limit returns 429.
+Limits are per IPv4 address (or IPv6 /64 prefix) per minute. Over the limit returns 429.
 
 ## /api/info
 
-Your connection as Cloudflare sees it. No parameters, no limit. Unknown values are `null`.
+Your connection as Cloudflare sees it. No parameters. 60 per minute. Unknown values are `null`.
 
 `ipv4`, `ipv6`, `country`, `countryName`, `city`, `region`, `regionCode`, `postalCode`, `timezone`, `latitude`, `longitude`, `asn`, `asOrganization`, `colo`
 

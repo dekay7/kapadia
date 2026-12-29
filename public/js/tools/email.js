@@ -21,9 +21,23 @@ const first = (headers, name) => all(headers, name)[0] ?? null;
 
 const unquote = text => text.replace(/"(?:\\.|[^"\\])*"/g, ' ');
 function uncomment(text) {
-  let last;
-  do { last = text; text = text.replace(/\((?:\\.|[^()\\])*\)/g, ' '); } while (text !== last);
-  return text;
+  const out = [];
+  const opens = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\\' && opens.length > 0 && i + 1 < text.length) {
+      out.push(ch, text[++i]);
+    } else if (ch === '(') {
+      opens.push(out.length);
+      out.push(ch);
+    } else if (ch === ')' && opens.length > 0) {
+      out.length = opens.pop();
+      out.push(' ');
+    } else {
+      out.push(ch);
+    }
+  }
+  return out.join('');
 }
 
 /** Domain of an address header. A display name cannot choose it: quotes and comments go first. */
@@ -180,6 +194,12 @@ export function analyze(headers) {
     }
   }
 
+  const fromHeaders = all(headers, 'from');
+  const dupFrom = fromHeaders.length > 1;
+  if (dupFrom) {
+    add('critical', 30, `multiple From headers (${fromHeaders.length}): email clients may show a different sender than what was authenticated`);
+  }
+
   const domains = {
     from: extractDomain(first(headers, 'from')),
     dkim: auth.dkimDomain,
@@ -214,6 +234,7 @@ export function analyze(headers) {
   let verdict;
   if (score < 35) verdict = 'high risk: this email may be spoofed or malicious';
   else if (score < 55) verdict = 'multiple failures: treat this email with caution';
+  else if (dupFrom) verdict = 'suspected impersonation: multiple From headers found';
   else if (posedAs) verdict = 'suspected impersonation: the display name does not match the real sender';
   else if (!checked) verdict = 'unverified: there are no authentication results to judge by';
   else if (METHODS.some(m => auth[m] !== 'pass')) verdict = 'not every authentication check succeeded. read the problems below';

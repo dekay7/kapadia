@@ -30,7 +30,7 @@ The points are added up, then multiplied by 1.5 if the page has a payment form, 
 ## Limits
 
 - Only tags in the page's HTML are seen. Scripts added later by JavaScript are not, and neither are files from the same origin.
-- At most 20 resources. The first 128 KB of HTML is read.
+- At most 20 resources total, and at most 4 per external origin. The first 128 KB of HTML is read.
 - Files over 256 KB cannot be verified. They are reported as not checked.
 - A file can differ between two fetches for harmless reasons, and a CDN can serve you something other than what it served the auditor.
 - 5 audits per minute.

@@ -4,17 +4,25 @@
  * and per-IP rate limits stay identical across web, REST, and MCP.
  */
 import { API_ENDPOINTS } from './lib/api-registry.js';
+import { SECURITY_HEADERS } from './lib/cors.js';
+import { enforceRateLimit } from './lib/rate-limit.js';
 
 const PROTOCOL_VERSION = '2025-03-26';
 const SERVER_INFO = { name: 'kapadia-org', version: '2.0.0' };
 const INSTRUCTIONS =
   'Security and network lookup tools from kapadia.org. All tools are read-only and nothing is logged by kapadia.org.';
 
+const ALLOWED_ORIGIN = 'https://kapadia.org';
+const MAX_BODY_BYTES = 16384;
+const MAX_BATCH_SIZE = 5;
+const MAX_BATCH_TOOL_CALLS = 1;
+
 const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
   'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version',
   'Access-Control-Max-Age': '86400',
+  ...SECURITY_HEADERS,
 };
 
 const READ_ONLY = {
@@ -50,7 +58,7 @@ export const MCP_TOOLS = API_ENDPOINTS.map(({ meta }) => ({
   annotations: READ_ONLY,
 }));
 
-const DISPATCH = Object.fromEntries(API_ENDPOINTS.map(({ meta, onRequestGet }) => [
+const DISPATCH = new Map(API_ENDPOINTS.map(({ meta, onRequestGet }) => [
   meta.mcpName,
   (args) => ({
     handler: onRequestGet,
@@ -119,7 +127,7 @@ async function handleOne(msg, context) {
   if (method === 'tools/call') {
     const name = params?.name;
     const args = params?.arguments && typeof params.arguments === 'object' ? params.arguments : {};
-    const entry = typeof name === 'string' ? DISPATCH[name] : null;
+    const entry = typeof name === 'string' ? DISPATCH.get(name) : null;
     if (!entry) return rpcErr(id, -32602, `Unknown tool: ${String(name)}`);
 
     const { handler, path, params: query } = entry(args);
@@ -164,17 +172,75 @@ export async function onRequestGet({ request }) {
   });
 }
 
+async function readCappedJson(request, maxBytes) {
+  const len = Number(request.headers.get('Content-Length'));
+  if (Number.isFinite(len) && len > maxBytes) return { tooLarge: true };
+  if (!request.body) return { text: '' };
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (total <= maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  if (total > maxBytes) return { tooLarge: true };
+  const buf = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { buf.set(c, off); off += c.byteLength; }
+  return { text: new TextDecoder('utf-8', { fatal: false }).decode(buf) };
+}
+
 export async function onRequestPost(context) {
+  const { request, env } = context;
+
+  const origin = request.headers.get('Origin');
+  if (origin && origin !== ALLOWED_ORIGIN) {
+    return jsonResponse(rpcErr(null, -32600, 'Forbidden origin'), 403);
+  }
+
+  const contentType = (request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
+  if (contentType !== 'application/json') {
+    return jsonResponse(rpcErr(null, -32600, 'Unsupported Media Type: expected application/json'), 415);
+  }
+
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const limited = await enforceRateLimit(env, 'mcp', ip);
+  if (limited) {
+    return jsonResponse(rpcErr(null, -32000, 'Too many requests. Please wait before trying again.'), 429);
+  }
+
+  const body = await readCappedJson(request, MAX_BODY_BYTES);
+  if (body.tooLarge) {
+    return jsonResponse(rpcErr(null, -32600, `Payload too large (max ${MAX_BODY_BYTES} bytes)`), 413);
+  }
+
   let payload;
   try {
-    payload = await context.request.json();
+    payload = JSON.parse(body.text);
   } catch {
     return jsonResponse(rpcErr(null, -32700, 'Parse error: invalid JSON'), 400);
   }
 
   if (Array.isArray(payload)) {
     if (!payload.length) return jsonResponse(rpcErr(null, -32600, 'Empty batch'), 400);
-    const results = (await Promise.all(payload.map(m => handleOne(m, context)))).filter(Boolean);
+    if (payload.length > MAX_BATCH_SIZE) {
+      return jsonResponse(rpcErr(null, -32600, `Batch too large (max ${MAX_BATCH_SIZE} requests)`), 400);
+    }
+    const toolCalls = payload.filter(m => m && typeof m === 'object' && m.method === 'tools/call').length;
+    if (toolCalls > MAX_BATCH_TOOL_CALLS) {
+      return jsonResponse(rpcErr(null, -32600, `At most ${MAX_BATCH_TOOL_CALLS} tools/call per batch`), 400);
+    }
+    const results = [];
+    for (const m of payload) {
+      const r = await handleOne(m, context);
+      if (r) results.push(r);
+    }
     if (!results.length) return new Response(null, { status: 202, headers: CORS_HEADERS });
     return jsonResponse(results);
   }

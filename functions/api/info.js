@@ -1,4 +1,5 @@
 import { cors, corsOptions } from '../lib/cors.js';
+import { enforceRateLimit } from '../lib/rate-limit.js';
 
 /**
  * GET /api/info
@@ -11,9 +12,11 @@ import { cors, corsOptions } from '../lib/cors.js';
  *                        even if the edge connection itself was IPv4
  */
 export async function onRequestGet(context) {
-  const { request } = context;
+  const { request, env } = context;
 
   const connectingIP = request.headers.get('CF-Connecting-IP') || null;
+  const limited = await enforceRateLimit(env, 'info', connectingIP || 'unknown');
+  if (limited) return limited;
 
   // CF sets this header when it knows the client's IPv6 address
   const cfIPv6 = request.headers.get('CF-Connecting-IPv6') || null;
@@ -60,9 +63,9 @@ export const meta = {
   mcpName: 'my_ip',
   summary: 'Return caller IPv4/IPv6 address, approximate geolocation, ASN, and Cloudflare edge location.',
   returns: 'your IP, location, network, edge',
-  rateLimit: 'none',
+  rateLimit: '60/min',
   params: [],
-  responses: {},
+  responses: { 429: 'Rate limit exceeded' },
 };
 
 export { corsOptions as onRequestOptions };

@@ -1,7 +1,7 @@
 // Direct RDAP lookups using official TLD registries and IANA's bootstrap file,
 // falling back to rdap.org and Cloudflare's registrar RDAP when needed.
 
-const DIRECT = {
+const DIRECT = new Map(Object.entries({
   com: 'https://rdap.verisign.com/com/v1/',
   net: 'https://rdap.verisign.com/net/v1/',
   org: 'https://rdap.publicinterestregistry.org/rdap/',
@@ -17,7 +17,7 @@ const DIRECT = {
   ca: 'https://rdap.ca.fury.ca/rdap/',
   edu: 'https://rdap.educause.edu/',
   gov: 'https://rdap.nic.gov/rdap/',
-};
+}));
 
 let ianaMap = null;
 
@@ -30,18 +30,18 @@ async function ianaBase(tld, headers) {
       });
       if (res.ok) {
         const json = await res.json();
-        const map = {};
+        const map = new Map();
         for (const [tlds, urls] of json.services || []) {
           const base = urls.find(u => u.startsWith('https://')) || urls[0];
           if (!base) continue;
           const norm = base.endsWith('/') ? base : `${base}/`;
-          for (const t of tlds) map[t.toLowerCase()] = norm;
+          for (const t of tlds) map.set(t.toLowerCase(), norm);
         }
         ianaMap = map;
       }
     } catch { /* fall through to rdap.org */ }
   }
-  return ianaMap?.[tld] || null;
+  return ianaMap?.get(tld) || null;
 }
 
 /**
@@ -51,7 +51,7 @@ async function ianaBase(tld, headers) {
  */
 export async function fetchRdapJson(domain, headers = {}, timeoutMs = 5000) {
   const tld = domain.toLowerCase().split('.').pop();
-  const base = DIRECT[tld] || await ianaBase(tld, headers);
+  const base = DIRECT.get(tld) || await ianaBase(tld, headers);
   const enc = encodeURIComponent(domain);
   const urls = [];
   if (base) urls.push(`${base}domain/${enc}`);

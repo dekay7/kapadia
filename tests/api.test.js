@@ -5,9 +5,13 @@ import test, { beforeEach } from 'node:test';
 
 import { onRequestGet as chain } from '../functions/api/chain.js';
 import { onRequestGet as dns } from '../functions/api/dns.js';
+import { onRequestGet as info } from '../functions/api/info.js';
+import { onRequestGet as leak } from '../functions/api/leak.js';
 import { onRequestGet as link } from '../functions/api/link.js';
 import { onRequestGet as osint } from '../functions/api/osint.js';
-import { onRequestGet as scan } from '../functions/api/scan.js';
+import { onRequestGet as scan, resetIntelBudgetState } from '../functions/api/scan.js';
+import { enforceRateLimit, resetRateLimitState } from '../functions/lib/rate-limit.js';
+import { fetchRdapJson } from '../functions/lib/rdap.js';
 
 const DOH = 'https://cloudflare-dns.com/dns-query';
 const CODES = { A: 1, NS: 2, CNAME: 5, SOA: 6, PTR: 12, MX: 15, TXT: 16, AAAA: 28, CAA: 257 };
@@ -20,6 +24,8 @@ beforeEach(() => {
   zone = {};
   sites = {};
   requested = [];
+  resetRateLimitState();
+  resetIntelBudgetState();
   globalThis.fetch = async input => {
     const url = String(input);
     if (url.startsWith(DOH)) {
@@ -300,4 +306,161 @@ test('scan: optional keyed threat-intel enriches score and caches in KV', async 
   assert.equal(second.intel.greynoise.cached, true);
   assert.equal(second.intel.urlscan.cached, true);
   assert.ok(!requested.some(u => /virustotal|abuseipdb|greynoise|urlscan/.test(u)));
+
+  // Cache keys must be hashed (no cleartext domain or IP in KV keys)
+  for (const key of store.keys()) {
+    assert.ok(!key.includes('bad.example') && !key.includes('93.184.216.34'), `raw target leaked in KV key: ${key}`);
+  }
+});
+
+test('rate-limit: atomic under bursts, groups IPv6 /64, syncs cache, never uses KV writes', async () => {
+  const failingKv = {
+    async get() { throw new Error('KV quota exhausted'); },
+    async put() { throw new Error('KV quota exhausted'); },
+  };
+  const env = { RATE_LIMIT: failingKv };
+
+  // 50 concurrent calls against leak (30/min) -> exactly 30 succeed, 20 get 429, zero KV writes
+  const burst = await Promise.all(Array.from({ length: 50 }, () =>
+    leak({ request: new Request('https://kapadia.org/api/leak', { headers: { 'CF-Connecting-IP': '1.2.3.4' } }), env })));
+  assert.equal(burst.filter(r => r.status === 200).length, 30);
+  assert.equal(burst.filter(r => r.status === 429).length, 20);
+
+  // Fresh visitor still succeeds even when KV throws
+  const fresh = await leak({ request: new Request('https://kapadia.org/api/leak', { headers: { 'CF-Connecting-IP': '5.6.7.8' } }), env });
+  assert.equal(fresh.status, 200);
+  assert.equal(fresh.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(fresh.headers.get('X-Frame-Options'), 'DENY');
+  assert.match(fresh.headers.get('Strict-Transport-Security'), /max-age=/);
+
+  // Rotating lower 64 bits of an IPv6 /64 stays in the same bucket (limit 5 on scan)
+  let v6Allowed = 0;
+  for (let i = 1; i <= 15; i++) {
+    const blocked = await enforceRateLimit(env, 'scan', `2606:4700:10:20::${i.toString(16)}`);
+    if (!blocked) v6Allowed++;
+  }
+  assert.equal(v6Allowed, 5);
+
+  // /api/info is now rate-limited at 60/min
+  let infoAllowed = 0;
+  for (let i = 0; i < 65; i++) {
+    const res = await info({ request: new Request('https://kapadia.org/api/info', { headers: { 'CF-Connecting-IP': '9.9.9.9' } }), env });
+    if (res.status === 200) infoAllowed++;
+  }
+  assert.equal(infoAllowed, 60);
+
+  // Cross-isolate sync via Cache API honors prior count from another isolate
+  const cacheMap = new Map();
+  const mockCache = {
+    async match(u) { const v = cacheMap.get(u); return v ? new Response(v) : undefined; },
+    async put(u, res) { cacheMap.set(u, await res.text()); },
+  };
+  const now = 1_800_000_000_000;
+  for (let i = 0; i < 3; i++) assert.equal(await enforceRateLimit({}, 'scan', '4.4.4.4', { cache: mockCache, now }), null);
+  resetRateLimitState(); // simulate cold second isolate
+  assert.equal(await enforceRateLimit({}, 'scan', '4.4.4.4', { cache: mockCache, now }), null);
+  assert.equal(await enforceRateLimit({}, 'scan', '4.4.4.4', { cache: mockCache, now }), null);
+  assert.equal((await enforceRateLimit({}, 'scan', '4.4.4.4', { cache: mockCache, now })).status, 429);
+});
+
+test('ssrf: rejects odd ports, userinfo, self-hosts, special-use IPs, and partial DNS failures', async () => {
+  const blockedUrls = [
+    'http://example.com:8080/',
+    'http://user:pass@example.com/',
+    'https://kapadia.org/api/leak',
+    'https://preview.kapadia.pages.dev/',
+    'http://224.0.0.1/',
+    'http://198.18.0.1/',
+    'http://192.0.0.1/',
+    'http://[ff02::1]/',
+    'http://[fec0::1]/',
+    'http://[2002:7f00:1::]/',
+  ];
+  for (const url of blockedUrls) {
+    assert.equal((await call(link, { url })).status, 400, `link ${url}`);
+    assert.equal((await call(chain, { url })).status, 400, `chain ${url}`);
+  }
+
+  // Partial DoH failure (A SERVFAIL, AAAA empty) must fail closed on chain, link, and scan
+  zone['half.example A'] = 'SERVFAIL';
+  sites['https://half.example/'] = html('<p>hi</p>');
+  assert.equal((await call(chain, { url: 'https://half.example/' })).status, 400);
+  const linkRes = await call(link, { url: 'https://half.example/' });
+  assert.equal(linkRes.body.verified, false);
+  const scanRes = await call(scan, { target: 'half.example' });
+  assert.equal(scanRes.body.web.https.blocked, true);
+  assert.ok(!requested.includes('https://half.example/'));
+});
+
+test('chain: caps resources per origin and handles prototype filenames safely', async () => {
+  sites['https://p.example/'] = html(
+    Array.from({ length: 20 }, (_, i) => `<script src="https://victim.example/a.js?${i}"></script>`).join('')
+    + '<script src="https://cdnjs.cloudflare.com/ajax/libs/foo/1.0.0/constructor"></script>',
+  );
+  sites['https://cdnjs.cloudflare.com/ajax/libs/foo/1.0.0/constructor'] = () => new Response('x');
+  sites['https://api.cdnjs.com/libraries/foo/1.0.0?fields=sri'] = () => Response.json({ sri: {} });
+  for (let i = 0; i < 20; i++) sites[`https://victim.example/a.js?${i}`] = () => new Response('x');
+
+  const { status, body } = await call(chain, { url: 'https://p.example/' });
+  assert.equal(status, 200);
+  assert.equal(requested.filter(u => u.startsWith('https://victim.example/')).length, 8); // 4 resources * 2 consensus fetches
+  const cdnjsRes = body.resources.find(r => r.src.endsWith('/constructor'));
+  assert.equal(cdnjsRes.error, null);
+  assert.equal(cdnjsRes.npm.integrity, null);
+});
+
+test('scan: ignores XFF fallback, caps crt.sh size, skips self KV cache, and enforces provider daily budget', async () => {
+  // X-Forwarded-For without CF-Connecting-IP must not be trusted for target=self
+  const xffReq = new Request('https://kapadia.org/api/scan?target=self', { headers: { 'X-Forwarded-For': '8.8.8.8' } });
+  const xffRes = await scan({ request: xffReq, env: {} });
+  assert.equal(xffRes.status, 400);
+
+  // Oversized crt.sh stream (>2 MB) degrades cleanly without consuming unbounded memory
+  zone['huge.example A'] = ['93.184.216.34'];
+  let crtChunks = 0;
+  sites['https://crt.sh/?q=%.huge.example&output=json'] = () => new Response(new ReadableStream({
+    pull(ctrl) {
+      if (crtChunks++ < 100) ctrl.enqueue(new Uint8Array(64 * 1024).fill(97));
+      else ctrl.close();
+    },
+  }));
+  const huge = await call(scan, { target: 'huge.example' });
+  assert.equal(huge.status, 200);
+  assert.equal(huge.body.certs.ok, false);
+  assert.equal(huge.body.certs.error, 'response too large');
+  assert.ok(crtChunks < 40, `expected early stream cancel, got ${crtChunks} chunks`);
+
+  // Self scan must not write cache entries to KV; GreyNoise daily budget stops at 6/day
+  const store = new Map();
+  const env = {
+    RATE_LIMIT: { async get(k) { return store.get(k) ?? null; }, async put(k, v) { store.set(k, v); } },
+    GREYNOISE_API_KEY: 'gn-test',
+  };
+  let gnCalls = 0;
+  for (let i = 1; i <= 8; i++) {
+    const ip = `93.184.216.${i}`;
+    sites[`https://internetdb.shodan.io/${ip}`] = () => new Response(null, { status: 404 });
+    sites[`https://api.greynoise.io/v3/community/${ip}`] = () => {
+      gnCalls++;
+      return Response.json({ noise: false, riot: false, classification: 'benign' });
+    };
+  }
+  const selfReq = new Request('https://kapadia.org/api/scan?target=self', { headers: { 'CF-Connecting-IP': '93.184.216.1' } });
+  await scan({ request: selfReq, env });
+  assert.equal([...store.keys()].filter(k => k.startsWith('scan-cache:')).length, 0);
+
+  for (let i = 2; i <= 8; i++) {
+    resetRateLimitState();
+    const res = await (await scan({
+      request: new Request(`https://kapadia.org/api/scan?target=93.184.216.${i}`, { headers: { 'CF-Connecting-IP': '1.2.3.4' } }),
+      env,
+    })).json();
+    if (i > 6) assert.equal(res.intel.greynoise.error, 'provider quota limit reached');
+  }
+  assert.equal(gnCalls, 6);
+});
+
+test('rdap: prototype TLD name does not read Object.prototype', async () => {
+  await assert.rejects(() => fetchRdapJson('a.constructor'));
+  assert.ok(requested.every(u => !u.includes('function Object')));
 });

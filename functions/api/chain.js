@@ -36,6 +36,7 @@ import { parseTags } from '../lib/html.js';
 const SERVICE_UA     = 'kapadia.org-chain/1.0 (https://kapadia.org/tools/chain/)';
 
 const MAX_RESOURCES  = 20;
+const MAX_PER_ORIGIN = 4;
 const HTML_TIMEOUT   = 8000;
 const RES_TIMEOUT    = 6000;
 const NPM_TIMEOUT    = 5000;
@@ -102,6 +103,7 @@ export async function computeHashes(buffer) {
 export function extractResources(html, baseUrl) {
   const origin = new URL(baseUrl).origin;
   const found = new Map();
+  const perOrigin = new Map();
   const tags = parseTags(html);
   const scripts = tags.filter(t => t.name === 'script').map(t => [t.attrs.src, t.attrs.integrity]);
   const styles = tags
@@ -118,8 +120,12 @@ export function extractResources(html, baseUrl) {
 
     const integrity = attr?.trim() || null;
     const seen = found.get(url.href);
-    if (seen) seen.integrity ||= integrity;
-    else if (found.size < MAX_RESOURCES) found.set(url.href, { url: url.href, integrity });
+    if (seen) {
+      seen.integrity ||= integrity;
+    } else if (found.size < MAX_RESOURCES && (perOrigin.get(url.origin) || 0) < MAX_PER_ORIGIN) {
+      perOrigin.set(url.origin, (perOrigin.get(url.origin) || 0) + 1);
+      found.set(url.href, { url: url.href, integrity });
+    }
   }
 
   return [...found.values()];
@@ -191,7 +197,7 @@ async function npmResolve(url) {
       const res = await fetch(apiUrl, { signal: AbortSignal.timeout(NPM_TIMEOUT), headers: { 'User-Agent': SERVICE_UA } });
       if (!res.ok) return { cdn: cdn.cdn, pkg: cdn.pkg, version: cdn.version, file: cdn.file, integrity: null, integrity_type: 'file', error: 'unavailable' };
       const data = await res.json();
-      const sri = data.sri?.[cdn.file] || null;
+      const sri = data.sri && Object.hasOwn(data.sri, cdn.file) ? data.sri[cdn.file] : null;
       return { cdn: cdn.cdn, pkg: cdn.pkg, version: cdn.version, file: cdn.file, integrity: sri, integrity_type: 'file' };
     }
 

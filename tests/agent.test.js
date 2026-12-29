@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { onRequest as middleware } from '../functions/_middleware.js';
 import { API_ENDPOINTS } from '../functions/lib/api-registry.js';
+import { resetRateLimitState } from '../functions/lib/rate-limit.js';
 import { MCP_TOOLS, onRequestGet as mcpGet, onRequestOptions as mcpOptions, onRequestPost as mcpPost } from '../functions/mcp.js';
 import { manuals, tools } from '../public/js/commands.js';
 
@@ -78,6 +79,9 @@ test('middleware serves markdown for Accept: text/markdown without breaking curl
   });
   assert.equal(curlIp.status, 200);
   assert.equal(await curlIp.text(), '1.2.3.4\n');
+  assert.equal(curlIp.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.match(curlIp.headers.get('Strict-Transport-Security'), /max-age=/);
+  assert.equal(mdHome.headers.get('X-Content-Type-Options'), 'nosniff');
 });
 
 async function rpc(body, headers = {}) {
@@ -116,7 +120,10 @@ test('mcp: initialize, ping, notifications, tools/list, GET discovery and OPTION
 
   const opt = await mcpOptions();
   assert.equal(opt.status, 204);
-  assert.equal(opt.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.equal(opt.headers.get('Access-Control-Allow-Origin'), 'https://kapadia.org');
+  assert.equal(opt.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(opt.headers.get('X-Frame-Options'), 'DENY');
+  assert.match(opt.headers.get('Strict-Transport-Security'), /max-age=/);
 
   const getInfo = await mcpGet({ request: new Request('https://kapadia.org/mcp') });
   assert.equal(getInfo.status, 200);
@@ -124,6 +131,53 @@ test('mcp: initialize, ping, notifications, tools/list, GET discovery and OPTION
 
   const getSse = await mcpGet({ request: new Request('https://kapadia.org/mcp', { headers: { Accept: 'text/event-stream' } }) });
   assert.equal(getSse.status, 405);
+});
+
+test('mcp: enforces origin, content-type, size, batch caps, prototype safety, and rate limits', async () => {
+  resetRateLimitState();
+
+  const evilOrigin = await rpc({ jsonrpc: '2.0', id: 1, method: 'ping' }, { Origin: 'https://evil.example' });
+  assert.equal(evilOrigin.status, 403);
+
+  const wrongType = await rpc({ jsonrpc: '2.0', id: 1, method: 'ping' }, { 'Content-Type': 'text/plain' });
+  assert.equal(wrongType.status, 415);
+
+  const tooBig = await rpc({ jsonrpc: '2.0', id: 1, method: 'ping', params: { pad: 'x'.repeat(17000) } });
+  assert.equal(tooBig.status, 413);
+
+  const tooManyBatch = await rpc(Array.from({ length: 6 }, (_, i) => ({ jsonrpc: '2.0', id: i, method: 'ping' })));
+  assert.equal(tooManyBatch.status, 400);
+
+  const twoToolCalls = await rpc([
+    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'my_ip', arguments: {} } },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'my_ip', arguments: {} } },
+  ]);
+  assert.equal(twoToolCalls.status, 400);
+
+  for (const badName of ['toString', 'constructor', '__proto__']) {
+    const res = await rpc({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: badName, arguments: {} } });
+    assert.equal(res.status, 200, badName);
+    assert.equal(res.json.error.code, -32602, badName);
+  }
+
+  // Rate limit on /mcp (30/min) uses zero KV writes and returns 429 on #31.
+  let kvWrites = 0;
+  const env = { RATE_LIMIT: { async get() { return null; }, async put() { kvWrites++; } } };
+  let blocked = 0;
+  for (let i = 0; i < 35; i++) {
+    const res = await mcpPost({
+      request: new Request('https://kapadia.org/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.10' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: i, method: 'ping' }),
+      }),
+      env,
+    });
+    if (res.status === 429) blocked++;
+  }
+  assert.equal(blocked, 5);
+  assert.equal(kvWrites, 0);
+  resetRateLimitState();
 });
 
 test('mcp: tools/call runs my_ip, dns_lookup (mocked), and blocks SSRF in inspect_link', async () => {

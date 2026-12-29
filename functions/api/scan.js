@@ -46,8 +46,72 @@ const HTTP_TIMEOUT_MS = 7000;
 const RDAP_TIMEOUT_MS = 5000;
 const CERT_TIMEOUT_MS = 7000;
 const SECURITY_TXT_MAX_BYTES = 8192;
+const CRT_SH_MAX_BYTES = 2 * 1024 * 1024;
 const MAX_IPS_TO_CHECK = 3;
 const INTEL_CACHE_TTL_S = 21600; // 6 hours — protects free-tier daily API quotas
+
+// Daily global budgets per keyed provider to protect free-tier quotas.
+const INTEL_DAILY_BUDGETS = {
+  virustotal: 100, // free tier: 500/day, 4/min
+  abuseipdb: 150,  // free tier: 1,000/day
+  greynoise: 6,    // free Community tier: 50/week (6/day <= 42/week)
+  urlscan: 50,     // free tier: ~100/day
+};
+const VT_PER_MIN_BUDGET = 4;
+
+const intelDailyMem = new Map();
+const vtMinuteMem = new Map();
+
+export function resetIntelBudgetState() {
+  intelDailyMem.clear();
+  vtMinuteMem.clear();
+}
+
+async function sha256Short(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text)));
+  return Array.from(new Uint8Array(digest).slice(0, 16), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function consumeProviderBudget(env, budgetProvider, nowMs = Date.now()) {
+  const limit = INTEL_DAILY_BUDGETS[budgetProvider];
+  if (!limit) return true;
+
+  if (budgetProvider === 'virustotal') {
+    const minKey = String(Math.floor(nowMs / 60000));
+    const minCount = vtMinuteMem.get(minKey) || 0;
+    if (minCount >= VT_PER_MIN_BUDGET) return false;
+    vtMinuteMem.clear();
+    vtMinuteMem.set(minKey, minCount + 1);
+  }
+
+  const day = new Date(nowMs).toISOString().slice(0, 10);
+  const memKey = `${budgetProvider}:${day}`;
+  let count = intelDailyMem.get(memKey) || 0;
+  if (count >= limit) return false;
+
+  const kvKey = `scan-budget:${budgetProvider}:${day}`;
+  if (env?.RATE_LIMIT) {
+    try {
+      const stored = parseInt(await env.RATE_LIMIT.get(kvKey), 10) || 0;
+      if (stored > count) count = stored;
+    } catch { /* ignore KV read errors */ }
+  }
+  if (count >= limit) {
+    intelDailyMem.set(memKey, count);
+    return false;
+  }
+
+  const next = count + 1;
+  if (intelDailyMem.size > 32) intelDailyMem.clear();
+  intelDailyMem.set(memKey, next);
+
+  if (env?.RATE_LIMIT) {
+    try {
+      await env.RATE_LIMIT.put(kvKey, String(next), { expirationTtl: 86400 });
+    } catch { /* ignore KV write errors */ }
+  }
+  return true;
+}
 
 const DOMAIN_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
@@ -161,27 +225,39 @@ async function queryInternetDb(ip) {
   }
 }
 
-/** Read/write small JSON entries in RATE_LIMIT KV to protect free-tier API quotas. */
-async function cachedIntel(env, provider, keyPart, fetcher) {
-  const kvKey = `scan-cache:${provider}:${keyPart}`;
-  if (env?.RATE_LIMIT) {
+/** Read/write hashed JSON entries in RATE_LIMIT KV with daily provider budget caps. */
+async function cachedIntel(env, cacheNamespace, budgetProvider, keyPart, fetcher, { skipCache = false, reattachIp = null } = {}) {
+  let kvKey = null;
+  if (!skipCache && env?.RATE_LIMIT) {
+    kvKey = `scan-cache:${cacheNamespace}:${await sha256Short(keyPart)}`;
     try {
       const hit = await env.RATE_LIMIT.get(kvKey);
-      if (hit) return { ...JSON.parse(hit), cached: true };
+      if (hit) {
+        const parsed = JSON.parse(hit);
+        return { ...(reattachIp ? { ip: reattachIp } : {}), ...parsed, cached: true };
+      }
     } catch { /* ignore cache read errors */ }
   }
+
+  const allowed = await consumeProviderBudget(env, budgetProvider);
+  if (!allowed) {
+    return { ok: false, error: 'provider quota limit reached' };
+  }
+
   const result = await fetcher();
-  if (result?.ok && env?.RATE_LIMIT) {
+  if (result?.ok && kvKey && env?.RATE_LIMIT) {
     try {
-      await env.RATE_LIMIT.put(kvKey, JSON.stringify(result), { expirationTtl: INTEL_CACHE_TTL_S });
+      const toStore = { ...result };
+      if (reattachIp) delete toStore.ip;
+      await env.RATE_LIMIT.put(kvKey, JSON.stringify(toStore), { expirationTtl: INTEL_CACHE_TTL_S });
     } catch { /* ignore cache write errors */ }
   }
   return result;
 }
 
 /** Query AbuseIPDB v2 check for a public IP address (requires ABUSEIPDB_API_KEY). */
-async function queryAbuseIpDb(ip, apiKey, env) {
-  return cachedIntel(env, 'abuseipdb', ip, async () => {
+async function queryAbuseIpDb(ip, apiKey, env, skipCache = false) {
+  return cachedIntel(env, 'abuseipdb', 'abuseipdb', ip, async () => {
     try {
       const url = `https://api.abuseipdb.com/api/v2/check?ipAddress=${encodeURIComponent(ip)}&maxAgeInDays=90`;
       const res = await fetch(url, {
@@ -207,12 +283,12 @@ async function queryAbuseIpDb(ip, apiKey, env) {
       const timedOut = err?.name === 'TimeoutError' || err?.name === 'AbortError';
       return { ok: false, timedOut, error: timedOut ? 'timed out' : 'lookup failed' };
     }
-  });
+  }, { skipCache, reattachIp: ip });
 }
 
 /** Query GreyNoise Community API for a public IPv4 address (requires GREYNOISE_API_KEY). */
-async function queryGreyNoise(ip, apiKey, env) {
-  return cachedIntel(env, 'greynoise', ip, async () => {
+async function queryGreyNoise(ip, apiKey, env, skipCache = false) {
+  return cachedIntel(env, 'greynoise', 'greynoise', ip, async () => {
     try {
       const res = await fetch(`https://api.greynoise.io/v3/community/${encodeURIComponent(ip)}`, {
         headers: { key: apiKey, Accept: 'application/json', 'User-Agent': SERVICE_UA },
@@ -238,12 +314,12 @@ async function queryGreyNoise(ip, apiKey, env) {
       const timedOut = err?.name === 'TimeoutError' || err?.name === 'AbortError';
       return { ok: false, timedOut, error: timedOut ? 'timed out' : 'lookup failed' };
     }
-  });
+  }, { skipCache, reattachIp: ip });
 }
 
 /** Query VirusTotal v3 reputation for an IP or domain (requires VT_API_KEY). */
-async function queryVirusTotal(kind, target, apiKey, env) {
-  return cachedIntel(env, `vt-${kind}`, target, async () => {
+async function queryVirusTotal(kind, target, apiKey, env, skipCache = false) {
+  return cachedIntel(env, `vt-${kind}`, 'virustotal', target, async () => {
     try {
       const segment = kind === 'ip' ? 'ip_addresses' : 'domains';
       const res = await fetch(`https://www.virustotal.com/api/v3/${segment}/${encodeURIComponent(target)}`, {
@@ -278,12 +354,12 @@ async function queryVirusTotal(kind, target, apiKey, env) {
       const timedOut = err?.name === 'TimeoutError' || err?.name === 'AbortError';
       return { ok: false, timedOut, error: timedOut ? 'timed out' : 'lookup failed' };
     }
-  });
+  }, { skipCache });
 }
 
 /** Query urlscan.io search API for recent public scans of a domain (requires URLSCAN_API_KEY). */
 async function queryUrlscan(domain, apiKey, env) {
-  return cachedIntel(env, 'urlscan', domain, async () => {
+  return cachedIntel(env, 'urlscan', 'urlscan', domain, async () => {
     try {
       const q = encodeURIComponent(`domain:${domain}`);
       const res = await fetch(`https://urlscan.io/api/v1/search/?q=${q}&size=5`, {
@@ -315,16 +391,16 @@ async function queryUrlscan(domain, apiKey, env) {
 }
 
 /** Run whichever optional keyed threat-intel providers are configured in env. */
-async function queryThreatIntel({ kind, target, primaryIp, ipv4OnlyIp, env }) {
+async function queryThreatIntel({ kind, target, primaryIp, ipv4OnlyIp, env, self = false }) {
   const jobs = [];
   if (env?.VT_API_KEY) {
-    jobs.push(['virustotal', queryVirusTotal(kind, target, env.VT_API_KEY, env)]);
+    jobs.push(['virustotal', queryVirusTotal(kind, target, env.VT_API_KEY, env, self)]);
   }
   if (primaryIp && env?.ABUSEIPDB_API_KEY) {
-    jobs.push(['abuseipdb', queryAbuseIpDb(primaryIp, env.ABUSEIPDB_API_KEY, env)]);
+    jobs.push(['abuseipdb', queryAbuseIpDb(primaryIp, env.ABUSEIPDB_API_KEY, env, self)]);
   }
   if (ipv4OnlyIp && env?.GREYNOISE_API_KEY) {
-    jobs.push(['greynoise', queryGreyNoise(ipv4OnlyIp, env.GREYNOISE_API_KEY, env)]);
+    jobs.push(['greynoise', queryGreyNoise(ipv4OnlyIp, env.GREYNOISE_API_KEY, env, self)]);
   }
   if (kind === 'domain' && env?.URLSCAN_API_KEY) {
     jobs.push(['urlscan', queryUrlscan(target, env.URLSCAN_API_KEY, env)]);
@@ -376,7 +452,16 @@ async function queryCrtSh(domain) {
       signal: AbortSignal.timeout(CERT_TIMEOUT_MS),
     });
     if (!res.ok) return { ok: false, subdomains: [], certCount: 0 };
-    const raw = await res.json();
+    const len = Number(res.headers.get('content-length'));
+    if (Number.isFinite(len) && len > CRT_SH_MAX_BYTES) {
+      await res.body?.cancel().catch(() => {});
+      return { ok: false, error: 'response too large', subdomains: [], certCount: 0 };
+    }
+    const { text, truncated } = await readCappedTextWithLimit(res, CRT_SH_MAX_BYTES);
+    if (truncated) {
+      return { ok: false, error: 'response too large', subdomains: [], certCount: 0 };
+    }
+    const raw = JSON.parse(text);
     if (!Array.isArray(raw)) return { ok: false, subdomains: [], certCount: 0 };
     const subSet = new Set();
     for (const entry of raw) {
@@ -464,20 +549,26 @@ export function analyzeSecurityTxt(text, now = new Date()) {
   };
 }
 
-/** Read at most maxBytes of a Response body as UTF-8 text. */
-async function readCappedText(res, maxBytes) {
+/** Read at most maxBytes of a Response body as UTF-8 text, reporting truncation. */
+async function readCappedTextWithLimit(res, maxBytes) {
   const reader = res.body?.getReader();
-  if (!reader) return '';
+  if (!reader) return { text: '', truncated: false };
   const chunks = [];
   let total = 0;
+  let truncated = false;
   try {
-    while (total < maxBytes) {
+    while (total <= maxBytes) {
       const { done, value } = await reader.read();
       if (done) break;
-      const slice = total + value.byteLength > maxBytes ? value.subarray(0, maxBytes - total) : value;
-      chunks.push(slice);
-      total += slice.byteLength;
-      if (total >= maxBytes) break;
+      if (total + value.byteLength > maxBytes) {
+        const keep = maxBytes - total;
+        if (keep > 0) chunks.push(value.subarray(0, keep));
+        total = maxBytes;
+        truncated = true;
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
     }
   } finally {
     await reader.cancel().catch(() => {});
@@ -485,7 +576,12 @@ async function readCappedText(res, maxBytes) {
   const out = new Uint8Array(total);
   let offset = 0;
   for (const c of chunks) { out.set(c, offset); offset += c.byteLength; }
-  return new TextDecoder().decode(out);
+  return { text: new TextDecoder().decode(out), truncated };
+}
+
+/** Read at most maxBytes of a Response body as UTF-8 text. */
+async function readCappedText(res, maxBytes) {
+  return (await readCappedTextWithLimit(res, maxBytes)).text;
 }
 
 /** Probe HTTP -> HTTPS redirect, HTTPS headers, and /.well-known/security.txt. */
@@ -824,7 +920,7 @@ export function scoreScan({ kind, exposure, intel, web, dns }) {
 export const onRequestOptions = corsOptions;
 
 export async function onRequestGet({ request, env }) {
-  const clientIp = request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() || 'unknown';
+  const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
   const limited = await enforceRateLimit(env, 'scan', clientIp);
   if (limited) return limited;
 
@@ -844,6 +940,7 @@ export async function onRequestGet({ request, env }) {
         primaryIp: parsed.value,
         ipv4OnlyIp: isV4 ? parsed.value : null,
         env,
+        self: Boolean(parsed.self),
       }),
     ]);
     const exposure = isV4 ? { hosts: [host] } : { hosts: [], ipv6Only: true };
@@ -884,7 +981,7 @@ export async function onRequestGet({ request, env }) {
   }).slice(0, MAX_IPS_TO_CHECK);
 
   const checked = new Map();
-  if (aRes.ok || aaaaRes.ok) {
+  if (aRes.ok && aaaaRes.ok) {
     checked.set(`https://${domain}`, Promise.resolve(null));
     checked.set(`http://${domain}`, Promise.resolve(null));
   }

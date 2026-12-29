@@ -56,7 +56,7 @@ The home list, prompt completion, manual index, `/api/` table, `/mcp` tools, `/o
 
 ## Deploy
 
-The site is a Cloudflare Pages project. Pushing to `master` deploys it. The Pages build command must be `npm run build` with output directory `public`, because the HTML is generated. Rate limiting uses the `RATE_LIMIT` KV namespace in `wrangler.toml`.
+The site is a Cloudflare Pages project. Pushing to `master` deploys it. The Pages build command must be `npm run build` with output directory `public`, because the HTML is generated. Rate limiting runs in edge memory and Cache API; the `RATE_LIMIT` KV namespace in `wrangler.toml` holds the 6-hour security scan threat-intel cache and daily provider budgets.
 
 The plain HTTP Worker is deployed separately:
 

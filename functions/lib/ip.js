@@ -29,16 +29,21 @@ export function parseIPv6(str) {
 }
 
 export function isPrivateIPv4(o) {
-  const [a, b] = o;
+  const [a, b, c] = o;
   return (
+    a === 0 ||
     a === 10 ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) ||
     a === 127 ||
     (a === 169 && b === 254) ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    a === 0 ||
-    a >= 240
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+    (a === 192 && b === 88 && c === 99) ||
+    (a === 192 && b === 168) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113) ||
+    a >= 224
   );
 }
 
@@ -51,17 +56,38 @@ export function isPrivateIPv6(raw) {
 
   if (zero(0, 7) && w[7] <= 1) return true;                         // :: and ::1
   if (zero(0, 5) && w[5] === 0xffff) return embedded();             // ::ffff:0:0/96
+  if (zero(0, 4) && w[4] === 0xffff && w[5] === 0) return embedded(); // ::ffff:0:0:0/96
   if (zero(0, 6)) return embedded();                                // ::a.b.c.d
   if (w[0] === 0x64 && w[1] === 0xff9b) {
     if (w[2] === 1) return true;                                    // 64:ff9b:1::/48, local use
     if (zero(2, 6)) return embedded();                              // 64:ff9b::/96, NAT64
   }
-  return (w[0] & 0xfe00) === 0xfc00 || (w[0] & 0xffc0) === 0xfe80;  // fc00::/7, fe80::/10
+  if (w[0] === 0x0100 && zero(1, 4)) return true;                   // 100::/64, discard-only
+  if (w[0] === 0x2001 && (w[1] === 0x0000 || w[1] === 0x0db8)) return true; // Teredo, documentation
+  if (w[0] === 0x2001 && w[1] === 0x0002 && w[2] === 0) return true; // 2001:2::/48, benchmarking
+  if (w[0] === 0x2002) return true;                                 // 2002::/16, deprecated 6to4
+  return (
+    (w[0] & 0xfe00) === 0xfc00 ||                                   // fc00::/7, ULA
+    (w[0] & 0xffc0) === 0xfe80 ||                                   // fe80::/10, link-local
+    (w[0] & 0xffc0) === 0xfec0 ||                                   // fec0::/10, deprecated site-local
+    (w[0] & 0xff00) === 0xff00                                      // ff00::/8, multicast
+  );
 }
 
 export function isPrivateAddress(ip) {
   const o = parseIPv4(ip);
   return o ? isPrivateIPv4(o) : isPrivateIPv6(ip);
+}
+
+/** Normalize a client IP for rate limiting; IPv6 clients are grouped by /64 prefix. */
+export function rateLimitClientKey(ip) {
+  const raw = String(ip || '').trim();
+  if (!raw || raw === 'unknown') return 'unknown';
+  const v4 = parseIPv4(raw);
+  if (v4) return v4.join('.');
+  const v6 = parseIPv6(raw);
+  if (v6) return `${v6.slice(0, 4).map(w => w.toString(16).padStart(4, '0')).join(':')}::/64`;
+  return raw.toLowerCase();
 }
 
 /** Lower-case a URL hostname and drop IPv6 brackets and trailing dots. */
@@ -76,9 +102,12 @@ export function isIPHost(hostname) {
 
 const BLOCKED_HOSTS = new Set([
   'localhost', 'metadata.google.internal', 'computemetadata.internal', 'metadata.internal',
+  'kapadia.org',
 ]);
+
+const BLOCKED_SUFFIXES = ['.localhost', '.local', '.internal', '.kapadia.org', '.pages.dev'];
 
 export function isBlockedHost(hostname) {
   const h = normalizeHost(hostname);
-  return !h || BLOCKED_HOSTS.has(h) || h.endsWith('.localhost') || isPrivateAddress(h);
+  return !h || BLOCKED_HOSTS.has(h) || BLOCKED_SUFFIXES.some(s => h.endsWith(s)) || isPrivateAddress(h);
 }

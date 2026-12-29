@@ -26,7 +26,7 @@ When configured with free-tier API keys on the server, the scanner also checks:
 - **GreyNoise** (`GREYNOISE_API_KEY`): whether an IPv4 is an active internet scanner or a known benign service (RIOT)
 - **urlscan.io** (`URLSCAN_API_KEY`): recent public headless-browser scan verdicts for domains
 
-Threat-intelligence results are cached in Cloudflare KV for 6 hours to stay within free-tier quotas.
+Threat-intelligence results for non-self scans are cached in Cloudflare KV for 6 hours (keyed by a SHA-256 hash of the target) and subject to daily per-provider caps to stay within free-tier quotas.
 
 ### Web and headers (domains)
 

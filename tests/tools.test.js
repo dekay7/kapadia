@@ -59,8 +59,11 @@ test('encode: unicode round trips and bad input is named', () => {
 
 const part = value => Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)).toString('base64url');
 
-test('jwt: long numbers keep every digit', () => {
+test('jwt: long numbers keep every digit and deep nesting is bounded', () => {
   assert.match(pretty('{"id":12345678901234567890}'), /12345678901234567890/);
+  const nested = '['.repeat(8000) + ']'.repeat(8000);
+  const out = pretty(nested);
+  assert.ok(out.length < 1_200_000, `expected bounded output, got ${out.length}`);
 });
 
 test('jwt: broken tokens are reported, not accepted', () => {
@@ -187,6 +190,27 @@ test('chain: an unchecked resource is never low risk', () => {
     resource_count: 2, unprotected_count: 0, overall_risk: 'low',
   });
   assert.deepEqual([counts.protected, counts.unverified, counts.risk], [1, 1, 'unknown']);
+});
+
+test('email: duplicate From headers are flagged and deeply nested comments stay linear', () => {
+  const dup = analyze(parseHeaders([
+    'From: x@evil.com',
+    'From: ceo@bank.com',
+    'To: victim@example.com',
+    'Return-Path: <x@evil.com>',
+    'Message-ID: <1@evil.com>',
+    'Authentication-Results: mx.google.com; dkim=pass header.d=evil.com header.s=s; spf=pass smtp.mailfrom=x@evil.com; dmarc=pass (p=REJECT) header.from=evil.com',
+    'Received: from evil.com by mx.google.com with ESMTPS id 1; Mon, 28 Dec 2026 10:00:00 +0000',
+  ].join('\n')));
+  assert.ok(dup.problems.some(p => p.level === 'critical' && /multiple From/i.test(p.text)));
+  assert.match(dup.verdict, /impersonation/i);
+  assert.ok(dup.score <= 70);
+
+  const deep = `${'('.repeat(16000)}${')'.repeat(16000)}user@example.com`;
+  const start = performance.now();
+  assert.equal(extractDomain(deep), 'example.com');
+  assert.ok(performance.now() - start < 200, 'nested comments should parse in linear time');
+  assert.equal(extractDomain('a (outer (inner) unclosed <real@example.com>'), 'example.com');
 });
 
 test('speed: steady-state download and upload math handle fast and slow links', () => {
