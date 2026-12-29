@@ -81,7 +81,7 @@ function terminalHero() {
       <span class="prompt-ps" aria-hidden="true"><span class="prompt-host">kapadia.org </span>$ </span>
       <div class="prompt-line">
         <div class="prompt-ghost" aria-hidden="true"><span></span><i></i></div>
-        <input type="text" placeholder="type a tool or help" aria-label="command" aria-describedby="prompt-menu" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" maxlength="2048">
+        <input type="text" placeholder="help" aria-label="command" aria-describedby="prompt-menu" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" maxlength="2048">
       </div>
     </form>
     <div class="prompt-menu" id="prompt-menu"></div>
