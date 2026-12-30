@@ -6,6 +6,7 @@ import test from 'node:test';
 import worker from '../drop-signaling.js';
 import {
   CODE_JOIN_LIMIT_PER_MIN,
+  CODE_JOIN_LIMIT_PER_SITE,
   DropRoom,
   generateHandle,
   hashLanKey,
@@ -182,6 +183,7 @@ test('drop proto: sanitizeFilename blocks traversal, bidi overrides, and unsafe 
   assert.equal(sanitizeFilename('../../etc/passwd'), 'passwd');
   assert.equal(sanitizeFilename('C:\\Users\\darsh\\secret.pdf'), 'secret.pdf');
   assert.equal(sanitizeFilename('invoice\u202egnp.exe'), 'invoicegnp.exe');
+  assert.equal(sanitizeFilename('in\u061cvo\u200bice\ufeff.pdf'), 'invoice.pdf');
   assert.equal(sanitizeFilename('...hidden\x00name?.txt'), 'hiddenname_.txt');
   assert.equal(sanitizeFilename('   '), 'file');
   assert.equal(sanitizeFilename('..'), 'file');
@@ -408,6 +410,19 @@ test('signaling: changing address inside one IPv6 /64 does not reset the guess l
     if ((await join(env, `2606:4700:10:20::${i.toString(16)}`, 'mode=code&code=123456')).status === 200) allowed++;
   }
   assert.equal(allowed, CODE_JOIN_LIMIT_PER_MIN);
+});
+
+test('signaling: a whole IPv6 /48 has a limit too', async () => {
+  const { env } = makeEnv();
+  let allowed = 0;
+  // 2606:4700:10::/48 holds 65,536 networks, each with its own counter.
+  for (let i = 0; i < 400; i++) {
+    resetRateLimitState();
+    if ((await join(env, `2606:4700:10:${i.toString(16)}::1`, 'mode=code&code=123456')).status === 200) allowed++;
+  }
+  assert.equal(allowed, CODE_JOIN_LIMIT_PER_SITE);
+  resetRateLimitState();
+  assert.equal((await join(env, '2606:4700:11::1', 'mode=code&code=123456')).status, 200, 'the next /48 is unaffected');
 });
 
 test('signaling: the guess limit clears after its window', () => {

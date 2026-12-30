@@ -89,7 +89,7 @@ export function sanitizeFilename(raw) {
   // Keep only what follows the last slash. Not a regex with ".", which stops at a line break.
   let name = String(raw ?? '').split(/[/\\]/).pop()
     // Strip ASCII control chars, DEL, and Unicode bidi/formatting overrides (Trojan Source).
-    .replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, '')
     // Replace OS-reserved filename characters.
     .replace(/[<>:"|?*]/g, '_')
     // Strip leading dots/spaces to prevent hidden files or traversal remnants.

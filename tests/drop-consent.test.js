@@ -32,6 +32,7 @@ class FakeNode extends Emitter {
 const nodes = {};
 const byId = id => (nodes[id] ??= new FakeNode());
 byId('drop-zone').input = byId('file-input');
+const modeRadio = Object.assign(new FakeNode(), { value: 'lan', checked: true });
 let socket;
 let channel;
 let peerConn;
@@ -43,7 +44,7 @@ Object.assign(globalThis, {
     getElementById: byId,
     createElement: tagName => Object.assign(new FakeNode(), { tagName }),
     createElementNS: (ns, tagName) => Object.assign(new FakeNode(), { tagName }),
-    querySelectorAll: () => [],
+    querySelectorAll: () => [modeRadio],
   },
   location: { hash: '', pathname: '/drop/', protocol: 'https:', host: 'kapadia.org', origin: 'https://kapadia.org' },
   history: { replaceState(state, title, url) { if (!url.includes('#')) location.hash = ''; } },
@@ -303,4 +304,44 @@ test('drop signaling: receiver queues ICE arriving right behind offer while keyg
   assert.ok(socket.sent.some(m => JSON.parse(m).kind === 'answer'));
   peerConn.iceConnectionState = 'failed';
   peerConn.emit('iceconnectionstatechange');
+});
+
+test('drop: an offer that arrives while a send is starting does not start a second transfer', async () => {
+  byId('create-code').emit('click');
+  socket.emit('message', { data: JSON.stringify({
+    type: 'welcome', self: { id: 'me', name: 'red-fox', device: 'mac' }, peers: [{ id: 'other', name: 'blue-owl', device: 'iphone' }],
+  }) });
+  const opened = [];
+  const OrigPC = globalThis.RTCPeerConnection;
+  globalThis.RTCPeerConnection = class extends OrigPC { constructor() { super(); opened.push(this); } };
+  try {
+    byId('file-input').files = [new File(['abc'], 'a.txt')];
+    byId('file-input').emit('change');
+    socket.emit('message', { data: JSON.stringify({ type: 'signal', from: 'other', kind: 'offer', data: { type: 'offer', sdp: 'v=0' } }) });
+    await until(() => socket.sent.some(m => ['offer', 'answer'].includes(JSON.parse(m).kind)), 'one side to start');
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal(opened.length, 1);
+    peerConn.iceConnectionState = 'failed';
+    peerConn.emit('iceconnectionstatechange');
+  } finally {
+    globalThis.RTCPeerConnection = OrigPC;
+  }
+});
+
+test('drop: a file that waited for a device is offered once, not to every device picked later', async () => {
+  const peers = [{ id: 'a', name: 'red-elk', device: 'mac' }, { id: 'b', name: 'blue-elk', device: 'mac' }];
+  location.hash = '';
+  modeRadio.emit('change');
+  socket.emit('message', { data: JSON.stringify({ type: 'welcome', self: { id: 'me', name: 'red-fox', device: 'mac' }, peers }) });
+  byId('file-input').files = [new File(['abc'], 'a.txt')];
+  byId('file-input').emit('change');
+  const offers = () => socket.sent.map(m => JSON.parse(m)).filter(m => m.kind === 'offer').map(m => m.to);
+  assert.deepEqual(offers(), []);
+  byId('peer-list').button('red-elk').emit('click');
+  await until(() => offers().length === 1, 'the offer');
+  peerConn.iceConnectionState = 'failed';
+  peerConn.emit('iceconnectionstatechange');
+  byId('peer-list').button('blue-elk').emit('click');
+  await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual(offers(), ['a']);
 });

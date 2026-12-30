@@ -204,7 +204,7 @@ function initPage() {
         btn.addEventListener('click', () => {
           selectedPeerId = peer.id;
           renderPeers();
-          if (pendingFile && !activeTransfer) startSend(peer.id, pendingFile);
+          sendPending();
         });
         peerList.append(btn);
       }
@@ -216,16 +216,20 @@ function initPage() {
       if (list.length) {
         selectedPeerId = list[0].id;
         codePeerEl.append(el('p', '', tag('PAIRED', 'ok'), ' ', `${list[0].name} (${list[0].device})`));
-        if (pendingFile && !activeTransfer) {
-          const f = pendingFile;
-          pendingFile = null;
-          startSend(selectedPeerId, f);
-        }
+        sendPending();
       } else if (activeCode) {
         selectedPeerId = null;
         codePeerEl.append(el('p', 'dim', 'waiting for the other device to join...'));
       }
     }
+  }
+
+  /** Send the file that was waiting for a device, once. */
+  function sendPending() {
+    if (!pendingFile || !selectedPeerId || activeTransfer) return;
+    const file = pendingFile;
+    pendingFile = null;
+    startSend(selectedPeerId, file);
   }
 
   function sendSignal(to, kind, data) {
@@ -465,6 +469,10 @@ function initPage() {
       setStatus(`error: file is larger than ${formatBytes(MAX_FILE_SIZE)} limit`, 'err');
       return;
     }
+    // Made before the check, so an offer that arrives meanwhile cannot start a second transfer.
+    const seq = connectSeq;
+    const kp = await generateKeyPair();
+    if (seq !== connectSeq) return;
     if (activeTransfer) {
       setStatus('a transfer is already in progress. cancel it first.', 'warn');
       return;
@@ -477,7 +485,6 @@ function initPage() {
     const dc = pc.createDataChannel('kapadia-drop', { ordered: true });
     dc.binaryType = 'arraybuffer';
 
-    const kp = await generateKeyPair();
     const prefix = randomPrefix();
     const t = {
       role: 'send',
@@ -723,6 +730,9 @@ function initPage() {
   }
 
   async function handleIncomingOffer(peerId, offerData) {
+    const seq = connectSeq;
+    const kp = await generateKeyPair();
+    if (seq !== connectSeq) return;
     if (activeTransfer) {
       sendSignal(peerId, 'bye', { reason: 'busy' });
       return;
@@ -732,7 +742,6 @@ function initPage() {
     }
 
     const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-    const kp = await generateKeyPair();
     const prefix = randomPrefix();
     const t = {
       role: 'recv',

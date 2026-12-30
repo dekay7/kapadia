@@ -2,7 +2,7 @@
 // Imported by drop-signaling.js (Worker entrypoint) and tests/drop.test.js.
 // No files, metadata, or signaling payloads are ever stored or logged.
 
-import { rateLimitClientKey } from './ip.js';
+import { rateLimitClientKey, rateLimitSiteKey } from './ip.js';
 import { enforceRateLimit, LIMITS } from './rate-limit.js';
 
 export const MAX_LAN_PEERS = 32;
@@ -14,6 +14,8 @@ export const MAX_CANDIDATE_BYTES = 2 * 1024;
 export const MSG_WINDOW_MS = 10_000;
 export const MSG_WINDOW_LIMIT = 80;
 export const CODE_JOIN_LIMIT_PER_MIN = LIMITS['drop-code'][0];
+// One customer can hold a whole IPv6 /48, which is 65,536 of the /64 networks the first limit counts.
+export const CODE_JOIN_LIMIT_PER_SITE = CODE_JOIN_LIMIT_PER_MIN * 10;
 export const LAN_JOIN_LIMIT_PER_MIN = LIMITS['drop-lan'][0];
 export const DEFAULT_LAN_SALT = 'kapadia-drop-lan-v1';
 
@@ -129,9 +131,9 @@ export function isValidSignalData(kind, data) {
  * request at a time, so parallel guesses from any location share a single counter.
  * Held in memory only: no KV writes that could run out and switch the limit off.
  */
-async function strictJoinAllowed(env, clientKey) {
+async function strictJoinAllowed(env, clientKey, max = CODE_JOIN_LIMIT_PER_MIN) {
   const stub = env.DROP_ROOM.get(env.DROP_ROOM.idFromName(`limit:${await hashLanKey(clientKey, getLanSalt(env))}`));
-  return (await stub.fetch(new Request(LIMIT_URL))).ok;
+  return (await stub.fetch(new Request(`${LIMIT_URL}?max=${max}`))).ok;
 }
 
 function sendJson(ws, payload) {
@@ -166,13 +168,15 @@ export class DropRoom {
     return { id: peer.id, name: peer.name, device: peer.device, role: peer.role };
   }
 
-  _countJoin(now = Date.now()) {
+  _countJoin(now = Date.now(), max = CODE_JOIN_LIMIT_PER_MIN) {
     if (now - this.joins.windowStart >= 60_000) this.joins = { windowStart: now, count: 0 };
-    return ++this.joins.count <= CODE_JOIN_LIMIT_PER_MIN;
+    return ++this.joins.count <= max;
   }
 
   async fetch(request) {
-    if (request.url === LIMIT_URL) return new Response(null, { status: this._countJoin() ? 204 : 429 });
+    if (request.url.startsWith(`${LIMIT_URL}?max=`)) {
+      return new Response(null, { status: this._countJoin(Date.now(), Number(request.url.split('=')[1])) ? 204 : 429 });
+    }
 
     if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
       return new Response('expected websocket upgrade', { status: 426 });
@@ -361,7 +365,9 @@ export async function handleSignalingRequest(request, env) {
       return new Response('pairing code must be 6 digits', { status: 400 });
     }
     // The edge counter stops floods cheaply. The strict one keeps parallel guesses honest.
-    if (await enforceRateLimit(env, 'drop-code', ip) || !(await strictJoinAllowed(env, clientKey))) {
+    const siteKey = rateLimitSiteKey(ip);
+    if (await enforceRateLimit(env, 'drop-code', ip) || !(await strictJoinAllowed(env, clientKey)) ||
+      (siteKey && !(await strictJoinAllowed(env, siteKey, CODE_JOIN_LIMIT_PER_SITE)))) {
       return new Response('too many pairing attempts, wait a minute', { status: 429 });
     }
     roomName = `code:${code}`;
