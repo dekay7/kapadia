@@ -672,7 +672,7 @@ dl_worker() {
       printf 'referer = "%s"\n' "$REFERER"
       printf 'max-time = %d\n' "$max_s"
       printf 'output = "/dev/null"\n'
-      printf 'write-out = "%%{http_code} %%{size_download} %%{time_pretransfer} %%{time_starttransfer} %%{time_total}\\n"\n'
+      printf 'write-out = "%%{stderr}%%{http_code} %%{size_download} %%{time_pretransfer} %%{time_starttransfer} %%{time_total}\\n"\n'
       n=$((n + 1))
     done
     c=0
@@ -682,31 +682,33 @@ dl_worker() {
       printf 'referer = "%s"\n' "$REFERER"
       printf 'max-time = %d\n' "$max_s"
       printf 'output = "/dev/null"\n'
-      printf 'write-out = "%%{http_code} %%{size_download} %%{time_pretransfer} %%{time_starttransfer} %%{time_total}\\n"\n'
+      printf 'write-out = "%%{stderr}%%{http_code} %%{size_download} %%{time_pretransfer} %%{time_starttransfer} %%{time_total}\\n"\n'
       n=$((n + 1))
       c=$((c + 1))
     done
   } > "$cfg"
 
   mkfifo "$fifo"
-  curl -fsS -K "$cfg" > "$fifo" 2>/dev/null &
+  curl -fs -K "$cfg" 2> "$fifo" >/dev/null &
   cpid=$!
 
+  cur_ms=$(($(now_ms) - dl_start))
+  [ "$cur_ms" -lt 0 ] && cur_ms=0
   while IFS=' ' read -r code bytes t_pre t_ttfb t_tot; do
     [ -f "$tmpdir/stop_dl" ] && break
     case "$code" in
       2*)
         if [ "${bytes:-0}" -gt 0 ] 2>/dev/null; then
-          t1=$(now_ms)
-          end_rel=$((t1 - dl_start))
-          awk -v end="$end_rel" -v pre="$t_pre" -v tot="$t_tot" -v b="$bytes" 'BEGIN {
-            xfer = (tot - pre) * 1000
-            if (xfer < 1) xfer = 1
-            s = end - xfer
-            if (s < 0) s = 0
-            e = (end > s) ? end : s + 1
+          row=$(awk -v cur="$cur_ms" -v pre="$t_pre" -v tot="$t_tot" -v b="$bytes" 'BEGIN {
+            s = cur + pre * 1000
+            e = cur + tot * 1000
+            if (e <= s) e = s + 1
             printf "%.0f %.0f %s\n", s, e, b
-          }' >> "$dl_log"
+          }')
+          printf '%s\n' "$row" >> "$dl_log"
+          # shellcheck disable=SC2086
+          set -- $row
+          cur_ms="$2"
           if [ ! -f "$tmpdir/ttfb" ]; then
             awk -v a="$t_pre" -v b="$t_ttfb" 'BEGIN { if (b+0 > a+0 && a+0 > 0) printf "%.3f\n", (b - a) * 1000 }' > "$tmpdir/ttfb"
           fi
@@ -820,7 +822,7 @@ ul_worker() {
       printf 'data-binary = "@%s/%s"\n' "$tmpdir" "$f"
       printf 'max-time = %d\n' "$max_s"
       printf 'output = "/dev/null"\n'
-      printf 'write-out = "%%{http_code} %%{size_upload} %%{time_pretransfer} %%{time_total}\\n"\n'
+      printf 'write-out = "%%{stderr}%%{http_code} %%{size_upload} %%{time_pretransfer} %%{time_total}\\n"\n'
       n=$((n + 1))
     done
     c=0
@@ -834,31 +836,33 @@ ul_worker() {
       printf 'data-binary = "@%s/ul_8m"\n' "$tmpdir"
       printf 'max-time = %d\n' "$max_s"
       printf 'output = "/dev/null"\n'
-      printf 'write-out = "%%{http_code} %%{size_upload} %%{time_pretransfer} %%{time_total}\\n"\n'
+      printf 'write-out = "%%{stderr}%%{http_code} %%{size_upload} %%{time_pretransfer} %%{time_total}\\n"\n'
       n=$((n + 1))
       c=$((c + 1))
     done
   } > "$cfg"
 
   mkfifo "$fifo"
-  curl -fsS -K "$cfg" > "$fifo" 2>/dev/null &
+  curl -fs -K "$cfg" 2> "$fifo" >/dev/null &
   cpid=$!
 
+  cur_ms=$(($(now_ms) - ul_start))
+  [ "$cur_ms" -lt 0 ] && cur_ms=0
   while IFS=' ' read -r code bytes t_pre t_tot; do
     [ -f "$tmpdir/stop_ul" ] && break
     case "$code" in
       2*)
         if [ "${bytes:-0}" -gt 0 ] 2>/dev/null; then
-          t1=$(now_ms)
-          end_rel=$((t1 - ul_start))
-          awk -v end="$end_rel" -v pre="$t_pre" -v tot="$t_tot" -v b="$bytes" 'BEGIN {
-            xfer = (tot - pre) * 1000
-            if (xfer < 1) xfer = 1
-            s = end - xfer
-            if (s < 0) s = 0
-            e = (end > s) ? end : s + 1
+          row=$(awk -v cur="$cur_ms" -v pre="$t_pre" -v tot="$t_tot" -v b="$bytes" 'BEGIN {
+            s = cur + pre * 1000
+            e = cur + tot * 1000
+            if (e <= s) e = s + 1
             printf "%.0f %.0f %s\n", s, e, b
-          }' >> "$ul_log"
+          }')
+          printf '%s\n' "$row" >> "$ul_log"
+          # shellcheck disable=SC2086
+          set -- $row
+          cur_ms="$2"
         fi ;;
       ''|000) ;;
       *)
