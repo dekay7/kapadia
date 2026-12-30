@@ -1750,3 +1750,39 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
   }
   .self-card, .radar-peers { width: min(100%, 18rem); }
 }
+
+/* Three or more devices: this device on top, the rest wrap into a grid below */
+.radar-field:has(.radar-peers > :nth-child(3)) { flex-direction: column; }
+.radar-field:has(.radar-peers > :nth-child(3)) .radar-link {
+  width: 0;
+  height: 1.75rem;
+  border-top: 0;
+  border-left: 2px dashed var(--line-strong);
+}
+.radar-field:has(.radar-peers > :nth-child(3)) .radar-peers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 14rem));
+  justify-content: center;
+  width: 100%;
+  padding-top: 0.75rem;
+  border-top: 2px dashed var(--line-strong);
+}
+
+.radar-peers .peer-btn { justify-content: flex-start; }
+
+/* Phones: two compact tiles per row, so a long list stays short */
+@media (max-width: 40rem) {
+  .radar-field:has(.radar-peers > :nth-child(3)) .radar-peers { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
+  .radar-field:has(.radar-peers > :nth-child(3)) .peer-btn {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.35rem;
+    padding: 0.55rem 0.35rem;
+    text-align: center;
+  }
+  .radar-field:has(.radar-peers > :nth-child(3)) .peer-meta { align-items: center; }
+}
+
+.self-card .peer-meta { align-items: flex-start; }
+.self-head { flex-wrap: wrap; row-gap: 0.15rem; }
+.self-kicker { white-space: nowrap; }
