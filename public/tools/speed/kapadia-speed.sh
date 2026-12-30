@@ -17,14 +17,14 @@ INFO_URL='https://kapadia.org/api/info'
 PINGS=20
 SLOW_PINGS=10
 WARMUP=3
-STREAMS=4
+STREAMS=6
 PHASE_MS=10000
 MIN_PHASE_MS=4500
 CONVERGE_STEP_MS=500
 CONVERGE_WINDOW=4
 CONVERGE_TOLERANCE=0.04
 GRACE_MS=10000
-DL_STEADY_BYTES=10485760  # 10 MB per steady download request on a warm connection
+DL_STEADY_BYTES=26214400  # 25 MB per steady download request on a warm connection
 DL_STEADY_COUNT=40        # up to ~400 MB per stream (~1.6 GB across 4 streams)
 UL_STEADY_COUNT=36        # up to ~288 MB per stream (~1.15 GB across 4 streams)
 
@@ -458,53 +458,39 @@ calc_rate() {
   awk '
     NF == 4 && $4 > 0 {
       n++
-      w = $1; s[n] = $2 + 0; e[n] = $3 + 0; b[n] = $4 + 0
+      w[n] = $1; s[n] = $2 + 0; e[n] = $3 + 0; b[n] = $4 + 0
       if (n == 1 || s[n] < first) first = s[n]
       if (n == 1 || e[n] > last)  last  = e[n]
-      if (!(w in wlast) || e[n] > wlast[w]) wlast[w] = e[n]
-    }
-    NF == 3 && $3 > 0 {
-      n++
-      s[n] = $1 + 0; e[n] = $2 + 0; b[n] = $3 + 0
-      if (n == 1 || s[n] < first) first = s[n]
-      if (n == 1 || e[n] > last)  last  = e[n]
-    }
-    function rate_over(from, to,   i, dur, lo, hi, ov, tot) {
-      if (to <= from) return 0
-      tot = 0
-      for (i = 1; i <= n; i++) {
-        dur = e[i] - s[i]
-        if (dur <= 0) continue
-        lo = (s[i] > from) ? s[i] : from
-        hi = (e[i] < to)   ? e[i] : to
-        ov = hi - lo
-        if (ov > 0) tot += b[i] * (ov / dur)
-      }
-      return (tot * 8) / (to - from) / 1000
+      if (!(w[n] in wfirst) || s[n] < wfirst[w[n]]) wfirst[w[n]] = s[n]
+      if (!(w[n] in wlast)  || e[n] > wlast[w[n]])  wlast[w[n]]  = e[n]
     }
     END {
       if (n == 0) exit
-      # Cap end at earliest active worker finish so killed in-flight chunks do not leave a tail hole.
-      end_t = last
-      wc = 0
-      for (w in wlast) {
-        wc++
-        if (wc == 1 || wlast[w] < common) common = wlast[w]
-      }
-      if (wc > 1 && common - first >= 500) end_t = common
-      span = end_t - first
+      span = last - first
       if (span <= 0) exit
+      from = first
       if (span >= 3000) {
         warm = span * 0.25
         if (warm > 2000) warm = 2000
-        from = first + warm
-        if (end_t - from >= 500) {
-          steady = rate_over(from, end_t)
-          if (steady > 0) { printf "%.4f\n", steady; exit }
-        }
+        if (last - (first + warm) >= 500) from = first + warm
       }
-      r = rate_over(first, end_t)
-      if (r > 0) printf "%.4f\n", r
+      total_mbps = 0
+      for (k in wlast) {
+        wf = (wfirst[k] > from) ? wfirst[k] : from
+        wt = wlast[k]
+        if (wt - wf < 200) continue
+        wbytes = 0
+        for (i = 1; i <= n; i++) {
+          if (w[i] != k) continue
+          dur = e[i] - s[i]
+          if (dur <= 0) continue
+          lo = (s[i] > wf) ? s[i] : wf
+          hi = (e[i] < wt) ? e[i] : wt
+          if (hi > lo) wbytes += b[i] * ((hi - lo) / dur)
+        }
+        if (wbytes > 0) total_mbps += (wbytes * 8) / (wt - wf) / 1000
+      }
+      if (total_mbps > 0) printf "%.4f\n", total_mbps
     }
   ' "$1" 2>/dev/null
 }
@@ -728,40 +714,40 @@ dl_worker() {
   } > "$cfg"
 
   mkfifo "$fifo"
-  curl -fs -K "$cfg" 2> "$fifo" >/dev/null &
-  cpid=$!
-
-  cur_ms=$(($(now_ms) - dl_start))
-  [ "$cur_ms" -lt 0 ] && cur_ms=0
-  while IFS=' ' read -r code bytes t_pre t_ttfb t_tot; do
-    [ -f "$tmpdir/stop_dl" ] && break
-    case "$code" in
-      2*)
-        if [ "${bytes:-0}" -gt 0 ] 2>/dev/null; then
-          row=$(awk -v cur="$cur_ms" -v pre="$t_pre" -v tot="$t_tot" -v b="$bytes" 'BEGIN {
-            s = cur + pre * 1000
-            e = cur + tot * 1000
-            if (e <= s) e = s + 1
-            printf "%.0f %.0f %s\n", s, e, b
-          }')
-          printf '%s %s\n' "$wid" "$row" >> "$dl_log"
-          # shellcheck disable=SC2086
-          set -- $row
-          cur_ms="$2"
+  while [ ! -f "$tmpdir/stop_dl" ] && [ ! -s "$tmpdir/dl.err" ]; do
+    curl -fs -K "$cfg" 2> "$fifo" >/dev/null &
+    cpid=$!
+    cur_ms=$(($(now_ms) - dl_start))
+    [ "$cur_ms" -lt 0 ] && cur_ms=0
+    while IFS=' ' read -r code bytes t_pre t_ttfb t_tot; do
+      [ -f "$tmpdir/stop_dl" ] && break
+      case "$code" in
+        2*)
+          if [ "${bytes:-0}" -gt 0 ] 2>/dev/null; then
+            row=$(awk -v cur="$cur_ms" -v pre="$t_pre" -v tot="$t_tot" -v b="$bytes" 'BEGIN {
+              s = cur + pre * 1000
+              e = cur + tot * 1000
+              if (e <= s) e = s + 1
+              printf "%.0f %.0f %s\n", s, e, b
+            }')
+            printf '%s %s\n' "$wid" "$row" >> "$dl_log"
+            # shellcheck disable=SC2086
+            set -- $row
+            cur_ms="$2"
           if [ ! -f "$tmpdir/ttfb" ]; then
             awk -v a="$t_pre" -v b="$t_ttfb" 'BEGIN { if (b+0 > a+0 && a+0 > 0) printf "%.3f\n", (b - a) * 1000 }' > "$tmpdir/ttfb"
           fi
-        fi ;;
-      ''|000) ;;
-      *)
-        printf '%s\n' "$code" > "$tmpdir/dl.err"
-        break ;;
-    esac
-  done < "$fifo"
-
-  kill "$cpid" 2>/dev/null || true
-  wait "$cpid" 2>/dev/null || true
-  cpid=''
+          fi ;;
+        ''|000) ;;
+        *)
+          printf '%s\n' "$code" > "$tmpdir/dl.err"
+          break ;;
+      esac
+    done < "$fifo"
+    kill "$cpid" 2>/dev/null || true
+    wait "$cpid" 2>/dev/null || true
+    cpid=''
+  done
 }
 
 PIDS=''
@@ -884,37 +870,37 @@ ul_worker() {
   } > "$cfg"
 
   mkfifo "$fifo"
-  curl -fs -K "$cfg" 2> "$fifo" >/dev/null &
-  cpid=$!
-
-  cur_ms=$(($(now_ms) - ul_start))
-  [ "$cur_ms" -lt 0 ] && cur_ms=0
-  while IFS=' ' read -r code bytes t_pre t_tot; do
-    [ -f "$tmpdir/stop_ul" ] && break
-    case "$code" in
-      2*)
-        if [ "${bytes:-0}" -gt 0 ] 2>/dev/null; then
-          row=$(awk -v cur="$cur_ms" -v pre="$t_pre" -v tot="$t_tot" -v b="$bytes" 'BEGIN {
-            s = cur + pre * 1000
-            e = cur + tot * 1000
-            if (e <= s) e = s + 1
-            printf "%.0f %.0f %s\n", s, e, b
-          }')
-          printf '%s %s\n' "$wid" "$row" >> "$ul_log"
-          # shellcheck disable=SC2086
-          set -- $row
-          cur_ms="$2"
-        fi ;;
-      ''|000) ;;
-      *)
-        printf '%s\n' "$code" > "$tmpdir/ul.err"
-        break ;;
-    esac
-  done < "$fifo"
-
-  kill "$cpid" 2>/dev/null || true
-  wait "$cpid" 2>/dev/null || true
-  cpid=''
+  while [ ! -f "$tmpdir/stop_ul" ] && [ ! -s "$tmpdir/ul.err" ]; do
+    curl -fs -K "$cfg" 2> "$fifo" >/dev/null &
+    cpid=$!
+    cur_ms=$(($(now_ms) - ul_start))
+    [ "$cur_ms" -lt 0 ] && cur_ms=0
+    while IFS=' ' read -r code bytes t_pre t_tot; do
+      [ -f "$tmpdir/stop_ul" ] && break
+      case "$code" in
+        2*)
+          if [ "${bytes:-0}" -gt 0 ] 2>/dev/null; then
+            row=$(awk -v cur="$cur_ms" -v pre="$t_pre" -v tot="$t_tot" -v b="$bytes" 'BEGIN {
+              s = cur + pre * 1000
+              e = cur + tot * 1000
+              if (e <= s) e = s + 1
+              printf "%.0f %.0f %s\n", s, e, b
+            }')
+            printf '%s %s\n' "$wid" "$row" >> "$ul_log"
+            # shellcheck disable=SC2086
+            set -- $row
+            cur_ms="$2"
+          fi ;;
+        ''|000) ;;
+        *)
+          printf '%s\n' "$code" > "$tmpdir/ul.err"
+          break ;;
+      esac
+    done < "$fifo"
+    kill "$cpid" 2>/dev/null || true
+    wait "$cpid" 2>/dev/null || true
+    cpid=''
+  done
 }
 
 PIDS=''
