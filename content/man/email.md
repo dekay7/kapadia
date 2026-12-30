@@ -7,7 +7,7 @@ Paste the headers or the full source. Only the header block is read, up to 1 MB.
 
 ## Authentication
 
-SPF says whether the sending server may send for the domain. DKIM says whether the message still matches its signature. DMARC says whether either of those passed for the domain in From, and what the domain wants done if not.
+SPF says whether the sending server may send for the domain. DKIM says whether the message still matches its signature. A message can have several, and one that passes is enough. DMARC says whether either of those passed for the domain in From, and what the domain wants done if not.
 
 The results are read from the topmost `Authentication-Results` header, which your mail provider adds. The tool does not verify anything itself, so headers from an untrusted source can claim anything. Anything other than pass, including `none`, `neutral`, `temperror`, and `permerror`, counts as not passing.
 

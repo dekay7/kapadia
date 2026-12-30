@@ -2,8 +2,8 @@ export const LIMITS = Object.freeze({ maxInputChars: 32768, maxTokens: 4096 });
 
 const SEVERITY_RANK = Object.freeze({ critical: 5, high: 4, medium: 3, low: 2, info: 1, none: 0 });
 const NETWORK = new Set(['curl', 'wget', 'fetch', 'nc', 'netcat']);
-const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh']);
-const VERSIONED = /^(python|perl|ruby|node(?:js)?)(\d+(\.\d+)*)?$/;
+const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'ash', 'fish', 'csh', 'tcsh']);
+const VERSIONED = /^(python|perl|ruby|php|node(?:js)?)(\d+(\.\d+)*)?$/;
 // Per interpreter: [non-stdin option letters, inline-code option letters, valued option letters].
 const INTERPRETER_OPTIONS = Object.freeze({
   sh: ['c', 'c', 'oO'],
@@ -11,6 +11,7 @@ const INTERPRETER_OPTIONS = Object.freeze({
   perl: ['eE', 'eE', 'IMm'],
   ruby: ['e', 'e', 'Ir'],
   node: ['ep', 'ep', 'r'],
+  php: ['rf', 'r', 'dcz'],
 });
 // Commands that run another command: [short valued options, long valued options, positional args before command].
 const WRAPPERS = Object.freeze({
@@ -21,12 +22,20 @@ const WRAPPERS = Object.freeze({
   nice: ['n', ['--adjustment'], 0],
   nohup: ['', [], 0],
   time: ['', [], 0],
+  command: ['', [], 0],
+  exec: ['a', [], 0],
+  setsid: ['', [], 0],
+  stdbuf: ['ioe', ['--input', '--output', '--error'], 0],
+  busybox: ['', [], 0],
   xargs: ['EILnPsda', ['--eof', '--replace', '--max-lines', '--max-args', '--max-procs', '--max-chars', '--delimiter', '--arg-file'], 0],
 });
 const VERIFIERS = new Set(['sha256sum', 'sha512sum', 'sha1sum', 'shasum', 'md5sum', 'b2sum', 'cksum', 'gpg', 'gpg2', 'cosign']);
+// Words that open a block or a branch. The command comes after them.
+const KEYWORDS = new Set(['{', '!', 'if', 'then', 'elif', 'else', 'while', 'until', 'do']);
+const BLOCK_ENDS = new Set(['}', 'fi', 'done', 'esac']);
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const UPLOAD_OPTIONS = ['--upload-file', '-T', '--data', '--data-binary', '-d', '-F', '--form'];
-const TRANSFORMS = new Set(['base64', 'openssl', 'gzip', 'gunzip', 'xz', 'tar', 'unzip']);
+const TRANSFORMS = new Set(['base64', 'base32', 'xxd', 'openssl', 'gzip', 'gunzip', 'xz', 'tar', 'unzip']);
 
 export function tokenizeShell(source) {
   const input = typeof source === 'string' ? source.slice(0, LIMITS.maxInputChars) : '';
@@ -78,8 +87,9 @@ function unquote(value) {
   return value.replace(/^['"]|['"]$/g, '');
 }
 
+/** Command name without its folder. Quotes and backslashes inside a name change nothing: c""url and \sh run as usual. */
 function baseName(word = '') {
-  return word.slice(word.lastIndexOf('/') + 1);
+  return word.slice(word.lastIndexOf('/') + 1).replace(/["'\\]/g, '');
 }
 
 function executableName(command) {
@@ -92,7 +102,7 @@ function unwrap(words) {
   let shell = false;
   const wrappers = [];
   const nextName = () => {
-    while (ASSIGNMENT.test(words[index] || '')) index += 1;
+    while (ASSIGNMENT.test(words[index] || '') || (!wrappers.length && KEYWORDS.has(words[index]))) index += 1;
     return baseName(words[index]);
   };
   let name = nextName();
@@ -144,7 +154,7 @@ function unwrap(words) {
     return { name: 'sh', args: inlineCmd === null ? [] : ['-c', inlineCmd], wrappers };
   }
   // "sudo -s" and "sudo -i" with no command start a shell.
-  return { name: name || (shell ? 'sh' : ''), args: words.slice(index + 1), wrappers };
+  return { name: name || (shell ? 'sh' : ''), path: words[index] ?? '', args: words.slice(index + 1), wrappers };
 }
 
 function interpreterFamily(name) {
@@ -227,6 +237,8 @@ export function trimPath(path) {
   return path.slice(0, end);
 }
 
+const SYSTEM_PATH = /^\/(?:(?:home|Users)(?:\/[^/]+)?|root|etc|usr|var|bin|sbin|boot|lib|opt|System|Library)$/;
+
 /** rm, recursive and forced, aimed at the filesystem root or a home directory. */
 function isBroadDelete({ name, args }) {
   if (name !== 'rm') return false;
@@ -238,7 +250,7 @@ function isBroadDelete({ name, args }) {
   return flag('rR', '--recursive') && flag('f', '--force') && targets.some((target) => {
     const path = target.replace(/["']/g, '');
     const trimmed = trimPath(path);
-    return (path.startsWith('/') && trimmed === '') || ['~', '$HOME', '${HOME}'].includes(trimmed);
+    return (path.startsWith('/') && trimmed === '') || ['~', '$HOME', '${HOME}'].includes(trimmed) || SYSTEM_PATH.test(trimmed);
   });
 }
 
@@ -280,6 +292,7 @@ export function parseShellStructure(tokens) {
     const token = tokens[index];
     if (token.type === 'word') {
       const value = unquote(token.value);
+      if (!words.length && BLOCK_ENDS.has(token.value)) continue; // a pipe after it takes the block's output
       words.push(value);
       evidence.push(token);
       if (pendingRedirect) {
@@ -328,6 +341,13 @@ function normalizePath(path) {
   return path ? path.replace(/^\.\//, '') : '';
 }
 
+// How each program names the file it saves: the long and short option, and the letters that take a value.
+const DOWNLOAD_OPTIONS = Object.freeze({
+  curl: { output: '--output', letter: 'o', valued: 'AbcCdDeEFhHKmoPQrtTuUwxXyYz' },
+  wget: { output: '--output-document', letter: 'O', valued: 'aAeBDiIlOoPQRtTUwX' },
+});
+
+/** Files that a download command writes. */
 function downloadedFiles(command) {
   if (!isNetwork(command)) return [];
   const files = [];
@@ -337,16 +357,38 @@ function downloadedFiles(command) {
     }
   }
   const { name, args } = command.tool;
+  const options = DOWNLOAD_OPTIONS[name];
+  if (!options) return files;
+  const save = (target) => { if (target && target !== '-') files.push(normalizePath(target)); };
+  const urls = [];
+  let folder = '';
+  let named = false; // wget keeps the name in the URL unless told otherwise, curl only when asked
+  let remoteName = name === 'wget';
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
-    if (name === 'curl') {
-      if ((arg === '-o' || arg === '--output') && args[i + 1] && args[i + 1] !== '-') { files.push(normalizePath(args[++i])); continue; }
-      if (arg.startsWith('--output=')) { const target = arg.slice(9); if (target && target !== '-') files.push(normalizePath(target)); continue; }
-      if (/^-o.+/.test(arg) && arg !== '-o-') files.push(normalizePath(arg.slice(2)));
-    } else if (name === 'wget') {
-      if ((arg === '-O' || arg === '--output-document') && args[i + 1] && args[i + 1] !== '-') { files.push(normalizePath(args[++i])); continue; }
-      if (arg.startsWith('--output-document=')) { const target = arg.slice(18); if (target && target !== '-') files.push(normalizePath(target)); continue; }
-      if (/^-O.+/.test(arg) && arg !== '-O-') files.push(normalizePath(arg.slice(2)));
+    if (arg.startsWith('--')) {
+      const [option, inline] = arg.includes('=') ? [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)] : [arg, null];
+      if (option === options.output) { save(inline ?? args[++i]); named = true; }
+      else if (option === '--remote-name' || option === '--remote-name-all') remoteName = true;
+      else if (option === '--directory-prefix' || option === '--output-dir') folder = inline ?? args[++i] ?? '';
+      else if (option === '--url') urls.push(inline ?? args[++i] ?? '');
+      continue;
+    }
+    if (!arg.startsWith('-') || arg === '-') { urls.push(arg); continue; }
+    for (let at = 1; at < arg.length; at += 1) {
+      const letter = arg[at];
+      if (letter === 'O' && name === 'curl') { remoteName = true; continue; }
+      if (!options.valued.includes(letter)) continue;
+      const value = at === arg.length - 1 ? args[++i] : arg.slice(at + 1);
+      if (letter === options.letter) { save(value); named = true; }
+      if (letter === 'P' && name === 'wget') folder = value ?? '';
+      break;
+    }
+  }
+  if (remoteName && !named) {
+    for (const url of urls) {
+      const file = url.replace(/[?#].*$/, '').replace(/^[a-z]+:\/\/[^/]*/i, '').split('/').pop();
+      if (file) save(folder ? `${folder.replace(/\/+$/, '')}/${file}` : file);
     }
   }
   return files;
@@ -375,7 +417,6 @@ function extractSubstitutions(words) {
 }
 
 function has(words, value) { return words.includes(value); }
-function includesText(command, fragment) { return command.words.some((word) => word.toLowerCase().includes(fragment)); }
 function isNetwork(command) { return NETWORK.has(command.tool.name); }
 function isSensitivePath(command) { return command.words.some((word) => /(?:\.ssh|\.aws|\.config\/gcloud|\.npmrc|\.pypirc|\.bash_history|\.zsh_history|credentials)/.test(word)); }
 function isProfilePath(command) { return command.words.some((word) => /(?:\.bashrc|\.zshrc|\.profile|\.bash_profile|\.config\/autostart)/.test(word)); }
@@ -419,7 +460,8 @@ export function analyzeCommand(source) {
         if (TRANSFORMS.has(sub.tool.name)) executedDecoders.add(sub);
       }
     }
-    if (name === 'eval' || name === 'source' || name === '.' || hasInlineOption(command.tool)) {
+    const hereString = readsStdin(command.tool) && command.redirects.some((redirect) => redirect.value === '<<');
+    if (name === 'eval' || name === 'source' || name === '.' || hasInlineOption(command.tool) || hereString) {
       for (const inner of extractSubstitutions(command.words)) {
         for (const sub of parseShellStructure(tokenizeShell(inner)).commands) {
           if (isNetwork(sub)) remoteSources.push({ command: { ...sub, start: command.start, end: command.end }, verified: false });
@@ -443,8 +485,8 @@ export function analyzeCommand(source) {
       }
     }
     const script = scriptArgument(command.tool);
-    const directTarget = script ? normalizePath(script) : normalizePath(command.words[0]);
-    if ((script || command.words[0]?.startsWith('./')) && downloaded.has(directTarget)) {
+    const directTarget = script ? normalizePath(script) : normalizePath(command.tool.path);
+    if ((script || command.tool.path?.includes('/')) && downloaded.has(directTarget)) {
       const entry = downloaded.get(directTarget);
       remoteSources.push({ command: entry.command, verified: entry.verified });
     }
@@ -473,8 +515,8 @@ export function analyzeCommand(source) {
     if (dynamic) add(finding('CQ002', 'high', 'high', 'Dynamic execution is requested', 'The command asks a shell or interpreter to evaluate constructed text.', command, ['Replace dynamic evaluation with an inspected file or explicit arguments.']));
     if (wrappedInterpreter && words.some((word) => word.includes('curl ') || word.includes('wget ')) && words.some((word) => word.includes('| sh') || word.includes('| bash'))) add(finding('CQ001', 'critical', 'medium', 'Remote content flows directly into an interpreter', 'Nested shell text visibly combines a remote retrieval command and an interpreter pipeline.', command, ['Download the artifact to a file first.', 'Inspect and verify it before execution.']));
     if ([executableName(command), name, ...wrappers].some((item) => ['sudo', 'doas', 'su'].includes(item))) add(finding('CQ003', remoteSources.length ? 'high' : 'medium', 'high', 'Privilege elevation is requested', 'This command requests elevated privileges; review its complete effect first.', command, ['Remove elevation unless it is necessary.', 'Inspect the exact command as an unprivileged user first.']));
-    if (TRANSFORMS.has(name) && (has(words, '-d') || has(words, '--decode') || includesText(command, 'enc'))) {
-      if (executedDecoders.has(command)) add(finding('CQ004', 'high', 'medium', 'Decoded content may be executed', 'A decode or decrypt transform directly feeds an interpreter in the visible pipeline.', command, ['Decode to a file and inspect it before execution.']));
+    if (executedDecoders.has(command)) {
+      add(finding('CQ004', 'high', 'medium', 'Decoded content may be executed', 'A decode or decrypt transform directly feeds an interpreter in the visible pipeline.', command, ['Decode to a file and inspect it before execution.']));
     }
     const modifiesSchedule = name === 'crontab' && !has(words, '-l');
     const modifiesService = name === 'systemctl' && (has(words, 'enable') || has(words, 'link'));

@@ -719,6 +719,7 @@ dl_worker() {
     cpid=$!
     cur_ms=$(($(now_ms) - dl_start))
     [ "$cur_ms" -lt 0 ] && cur_ms=0
+    got=0
     while IFS=' ' read -r code bytes t_pre t_ttfb t_tot; do
       [ -f "$tmpdir/stop_dl" ] && break
       case "$code" in
@@ -734,6 +735,7 @@ dl_worker() {
             # shellcheck disable=SC2086
             set -- $row
             cur_ms="$2"
+            got=1
           if [ ! -f "$tmpdir/ttfb" ]; then
             awk -v a="$t_pre" -v b="$t_ttfb" 'BEGIN { if (b+0 > a+0 && a+0 > 0) printf "%.3f\n", (b - a) * 1000 }' > "$tmpdir/ttfb"
           fi
@@ -747,6 +749,8 @@ dl_worker() {
     kill "$cpid" 2>/dev/null || true
     wait "$cpid" 2>/dev/null || true
     cpid=''
+    # Nothing came through, so the connection is down. Do not spin on it.
+    [ "$got" -eq 1 ] || sleep 1
   done
 }
 
@@ -875,6 +879,7 @@ ul_worker() {
     cpid=$!
     cur_ms=$(($(now_ms) - ul_start))
     [ "$cur_ms" -lt 0 ] && cur_ms=0
+    got=0
     while IFS=' ' read -r code bytes t_pre t_tot; do
       [ -f "$tmpdir/stop_ul" ] && break
       case "$code" in
@@ -890,6 +895,7 @@ ul_worker() {
             # shellcheck disable=SC2086
             set -- $row
             cur_ms="$2"
+            got=1
           fi ;;
         ''|000) ;;
         *)
@@ -900,6 +906,8 @@ ul_worker() {
     kill "$cpid" 2>/dev/null || true
     wait "$cpid" 2>/dev/null || true
     cpid=''
+    # Nothing came through, so the connection is down. Do not spin on it.
+    [ "$got" -eq 1 ] || sleep 1
   done
 }
 

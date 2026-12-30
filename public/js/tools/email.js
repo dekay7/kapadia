@@ -102,19 +102,29 @@ export function orgDomain(domain) {
   return parts.slice(three ? -3 : -2).join('.');
 }
 
+const signingDomain = part => (part.match(/header\.d=([a-z0-9._-]+)/i) ?? part.match(/header\.i=[^\s@]*@([a-z0-9._-]+)/i))?.[1].toLowerCase() ?? null;
+
 /** One Authentication-Results header. Only the start of each ";" part counts as a result. */
-export function parseAuthResults(value) {
+export function parseAuthResults(value, from = null) {
   const found = {};
+  const signatures = [];
   for (const part of uncomment(unquote(value)).split(';')) {
     const match = part.match(/^\s*(spf|dkim|dmarc)\s*=\s*([a-z]+)/i);
-    if (match) found[match[1].toLowerCase()] ??= { result: match[2].toLowerCase(), part };
+    if (!match) continue;
+    const entry = { result: match[2].toLowerCase(), part };
+    if (match[1].toLowerCase() === 'dkim') signatures.push(entry);
+    else found[match[1].toLowerCase()] ??= entry;
   }
+  // Mail often has several signatures, and one that passes is enough. The sender's own comes first.
+  const passed = signatures.filter(s => s.result === 'pass');
+  const own = passed.find(s => from && orgDomain(signingDomain(s.part) ?? '') === orgDomain(from));
+  found.dkim = own ?? passed[0] ?? signatures[0];
   const prop = (method, re) => found[method]?.part.match(re)?.[1] ?? null;
   return {
     spf: found.spf?.result ?? null,
     dkim: found.dkim?.result ?? null,
     dmarc: found.dmarc?.result ?? null,
-    dkimDomain: (prop('dkim', /header\.d=([a-z0-9._-]+)/i) ?? prop('dkim', /header\.i=[^\s@]*@([a-z0-9._-]+)/i))?.toLowerCase() ?? null,
+    dkimDomain: found.dkim ? signingDomain(found.dkim.part) : null,
     dkimSelector: prop('dkim', /header\.s=([a-z0-9._-]+)/i),
     dkimAlg: prop('dkim', /header\.a=([a-z0-9-]+)/i),
     mailfrom: prop('spf', /smtp\.mailfrom=([^\s;]+)/i),
@@ -170,7 +180,7 @@ export function analyze(headers) {
   const add = (level, points, text) => problems.push({ level, points, text });
 
   // Only the topmost header is the receiver's. Lower ones may have been written by the sender.
-  const auth = parseAuthResults(first(headers, 'authentication-results') ?? '');
+  const auth = parseAuthResults(first(headers, 'authentication-results') ?? '', extractDomain(first(headers, 'from')));
   const signature = parseDkimSignature(first(headers, 'dkim-signature') ?? '');
   auth.dkimDomain ??= signature.d;
   if (signature.d === auth.dkimDomain) {

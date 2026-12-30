@@ -7,6 +7,8 @@ const BASIC = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0'
 const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '\u00a0': '&nbsp;' };
 
 function character(code) {
+  // Browsers read these as Windows-1252, so &#150; is a dash.
+  if (code >= 0x80 && code <= 0x9f) return new TextDecoder('windows-1252').decode(Uint8Array.of(code));
   const valid = code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff);
   return valid ? String.fromCodePoint(code) : '\ufffd';
 }
@@ -15,7 +17,8 @@ let parser;
 function defaultNamedEntity(entity, name) {
   if (typeof DOMParser !== 'undefined') {
     parser ??= new DOMParser();
-    return parser.parseFromString(entity, 'text/html').documentElement.textContent;
+    // The letter in front keeps the parser from dropping &Tab; and &NewLine; as leading space.
+    return parser.parseFromString(`x${entity}`, 'text/html').documentElement.textContent.slice(1);
   }
   const key = name.toLowerCase();
   return Object.hasOwn(BASIC, key) ? BASIC[key] : entity;

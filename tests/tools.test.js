@@ -279,3 +279,18 @@ test('speed: steady-state download and upload math handle fast and slow links', 
   assert.deepEqual([rateTag('download', 800), rateTag('download', 200), rateTag('download', 50), rateTag('download', 5)], ['BLAZING', 'FAST', 'FAIR', 'SLOW']);
   assert.deepEqual([rateTag('ping', 8), rateTag('ping', 25), rateTag('ping', 60), rateTag('ping', 150)], ['BLAZING', 'FAST', 'FAIR', 'SLOW']);
 });
+
+test('encode: numeric entities 128 to 159 read the way browsers read them', () => {
+  assert.equal(decodeHtml('a&#150;b &#x80;5 &#8364;', m => m), 'a\u2013b \u20ac5 \u20ac');
+});
+
+test('email: one passing signature is enough, and the sender\'s own is the one shown', () => {
+  const signed = results => analyze(parseHeaders(`Authentication-Results: mx.example; ${results}; spf=pass smtp.mailfrom=a@bank.example; dmarc=pass\nFrom: a@bank.example\n\n`));
+  const mixed = signed('dkim=neutral header.i=@list.example; dkim=pass header.i=@service.example; dkim=pass header.i=@bank.example');
+  assert.equal(mixed.auth.dkim, 'pass');
+  assert.equal(mixed.auth.dkimDomain, 'bank.example');
+  assert.deepEqual(mixed.problems, []);
+  // A stranger's signature does not hide that the sender's own one failed to match.
+  const other = signed('dkim=fail header.d=bank.example; dkim=pass header.d=evil.example');
+  assert.ok(other.problems.some(p => /sender mismatch/.test(p.text)));
+});
