@@ -456,6 +456,13 @@ fail() {
 # ── Steady-state throughput math (matches uploadRate / steadyRate in speed.js) ─
 calc_rate() {
   awk '
+    NF == 4 && $4 > 0 {
+      n++
+      w = $1; s[n] = $2 + 0; e[n] = $3 + 0; b[n] = $4 + 0
+      if (n == 1 || s[n] < first) first = s[n]
+      if (n == 1 || e[n] > last)  last  = e[n]
+      if (!(w in wlast) || e[n] > wlast[w]) wlast[w] = e[n]
+    }
     NF == 3 && $3 > 0 {
       n++
       s[n] = $1 + 0; e[n] = $2 + 0; b[n] = $3 + 0
@@ -477,18 +484,26 @@ calc_rate() {
     }
     END {
       if (n == 0) exit
-      span = last - first
+      # Cap end at earliest active worker finish so killed in-flight chunks do not leave a tail hole.
+      end_t = last
+      wc = 0
+      for (w in wlast) {
+        wc++
+        if (wc == 1 || wlast[w] < common) common = wlast[w]
+      }
+      if (wc > 1 && common - first >= 500) end_t = common
+      span = end_t - first
       if (span <= 0) exit
       if (span >= 3000) {
         warm = span * 0.25
         if (warm > 2000) warm = 2000
         from = first + warm
-        if (last - from >= 500) {
-          steady = rate_over(from, last)
+        if (end_t - from >= 500) {
+          steady = rate_over(from, end_t)
           if (steady > 0) { printf "%.4f\n", steady; exit }
         }
       }
-      r = rate_over(first, last)
+      r = rate_over(first, end_t)
       if (r > 0) printf "%.4f\n", r
     }
   ' "$1" 2>/dev/null
@@ -567,76 +582,98 @@ ping_stats() {
   ' "$rtt_file"
 }
 
-while [ "$i" -lt "$limit" ]; do
+ping_cfg="$tmpdir/ping_cfg"
+ping_fifo="$tmpdir/ping_fifo"
+{
+  k=0
+  while [ "$k" -lt "$PINGS" ]; do
+    [ "$k" -gt 0 ] && printf 'next\n'
+    printf 'http1.1\n'
+    printf 'url = "%s/__down?bytes=0&r=%d"\n' "$HOST" "$k"
+    printf 'referer = "%s"\n' "$REFERER"
+    printf 'max-time = 5\n'
+    printf 'dump-header = "%s/hdr_%d"\n' "$tmpdir" "$k"
+    printf 'output = "/dev/null"\n'
+    printf 'write-out = "%%{stderr}%%{http_code} %%{time_namelookup} %%{time_connect} %%{time_appconnect} %%{time_pretransfer} %%{time_starttransfer}\\n"\n'
+    k=$((k + 1))
+  done
+} > "$ping_cfg"
+
+mkfifo "$ping_fifo"
+curl -fs -K "$ping_cfg" 2> "$ping_fifo" >/dev/null &
+PIDS="$!"
+last_draw=0
+
+while IFS=' ' read -r code t_dns t_conn t_tls t_pre t_ttfb; do
   hdr="$tmpdir/hdr_$i"
-  out=$(curl -fsS -e "$REFERER" --max-time 5 -D "$hdr" -o /dev/null \
-    -w "%{http_code} %{time_namelookup} %{time_connect} %{time_appconnect} %{time_pretransfer} %{time_starttransfer}" \
-    "${HOST}/__down?bytes=0&r=${i}" 2>/dev/null)
-  rc=$?
+  case "$code" in
+    2*)
+      if [ -z "$DNS_VAL" ]; then
+        DNS_VAL=$(awk -v d="$t_dns" 'BEGIN { if (d+0 > 0) printf "%.3f", d * 1000 }')
+      fi
+      if [ -z "$TLS_VAL" ]; then
+        TLS_VAL=$(awk -v c="$t_conn" -v a="$t_tls" 'BEGIN { if (a+0 > c+0 && c+0 > 0) printf "%.3f", (a - c) * 1000 }')
+      fi
+      if [ -z "$EDGE_VAL" ]; then
+        EDGE_VAL=$(awk 'tolower($1) == "cf-ray:" {
+          n = split($2, a, "-"); v = a[n]; gsub(/[[:space:]\r\n]/, "", v); print toupper(v); exit
+        }' "$hdr")
+      fi
 
-  if [ "$rc" -eq 0 ]; then
-    # shellcheck disable=SC2086
-    set -- $out
-    code="$1"; t_dns="$2"; t_conn="$3"; t_tls="$4"; t_pre="$5"; t_ttfb="$6"
-
-    if [ -z "$DNS_VAL" ]; then
-      DNS_VAL=$(awk -v d="$t_dns" 'BEGIN { if (d+0 > 0) printf "%.3f", d * 1000 }')
-    fi
-    if [ -z "$TLS_VAL" ]; then
-      TLS_VAL=$(awk -v c="$t_conn" -v a="$t_tls" 'BEGIN { if (a+0 > c+0 && c+0 > 0) printf "%.3f", (a - c) * 1000 }')
-    fi
-    if [ -z "$EDGE_VAL" ]; then
-      EDGE_VAL=$(awk 'tolower($1) == "cf-ray:" {
-        n = split($2, a, "-"); v = a[n]; gsub(/[[:space:]\r\n]/, "", v); print toupper(v); exit
-      }' "$hdr")
-    fi
-
-    srv_ms=$(awk '
-      tolower($1) == "server-timing:" {
-        line = tolower($0)
-        if (match(line, /cfrequestduration;dur=[0-9.]+/)) {
-          v = substr(line, RSTART, RLENGTH); sub(/^.*=/, "", v); req = v + 0; has_req = 1
+      net_ms=$(awk -v pre="$t_pre" -v ttfb="$t_ttfb" '
+        tolower($1) == "server-timing:" {
+          line = tolower($0)
+          if (match(line, /cfrequestduration;dur=[0-9.]+/)) {
+            v = substr(line, RSTART, RLENGTH); sub(/^.*=/, "", v); req = v + 0; has_req = 1
+          }
+          if (match(line, /cfspeededge;dur=[0-9.]+/)) {
+            v = substr(line, RSTART, RLENGTH); sub(/^.*=/, "", v); edge = v + 0
+          }
+          if (match(line, /cfspeedworker;dur=[0-9.]+/)) {
+            v = substr(line, RSTART, RLENGTH); sub(/^.*=/, "", v); wrk = v + 0
+          }
         }
-        if (match(line, /cfspeededge;dur=[0-9.]+/)) {
-          v = substr(line, RSTART, RLENGTH); sub(/^.*=/, "", v); edge = v + 0
+        END {
+          srv = has_req ? req : (edge + wrk)
+          v = (ttfb - pre) * 1000 - srv
+          if (v < 0.5) v = 0.5
+          printf "%.4f", v
         }
-        if (match(line, /cfspeedworker;dur=[0-9.]+/)) {
-          v = substr(line, RSTART, RLENGTH); sub(/^.*=/, "", v); wrk = v + 0
-        }
-      }
-      END {
-        if (has_req) printf "%.4f", req
-        else printf "%.4f", edge + wrk
-      }
-    ' "$hdr")
+      ' "$hdr")
+      printf '%s\n' "$net_ms" >> "$rtt_file"
+      ok_count=$((ok_count + 1))
 
-    net_ms=$(awk -v pre="$t_pre" -v ttfb="$t_ttfb" -v srv="$srv_ms" 'BEGIN {
-      v = (ttfb - pre) * 1000 - srv
-      if (v < 0.5) v = 0.5
-      printf "%.4f", v
-    }')
-    printf '%s\n' "$net_ms" >> "$rtt_file"
-    ok_count=$((ok_count + 1))
-
-    stats=$(ping_stats)
-    # shellcheck disable=SC2086
-    set -- $stats
-    PING_VAL="$1"; JITTER_VAL="$2"
-    if [ "$i" -eq "$WARMUP" ]; then
-      is_slow=$(awk -v p="$PING_VAL" 'BEGIN { print (p + 0 > 400) ? 1 : 0 }')
-      [ "$is_slow" -eq 1 ] && limit="$SLOW_PINGS"
-    fi
-  elif [ "$rc" -eq 22 ]; then
-    code="${out%% *}"
-    fail "ping test failed: speed.cloudflare.com returned ${code:-error}"
-  else
-    lost=$((lost + 1))
-  fi
+      if [ "$i" -eq "$WARMUP" ]; then
+        stats=$(ping_stats)
+        # shellcheck disable=SC2086
+        set -- $stats
+        PING_VAL="$1"; JITTER_VAL="$2"
+        is_slow=$(awk -v p="$PING_VAL" 'BEGIN { print (p + 0 > 400) ? 1 : 0 }')
+        [ "$is_slow" -eq 1 ] && limit="$SLOW_PINGS"
+      fi ;;
+    ''|000)
+      lost=$((lost + 1)) ;;
+    *)
+      kill_workers
+      fail "ping test failed: speed.cloudflare.com returned ${code:-error}" ;;
+  esac
 
   i=$((i + 1))
-  PING_PROG=$(awk -v a="$i" -v b="$limit" 'BEGIN { printf "%.4f", a / b }')
-  draw
-done
+  [ "$i" -ge "$limit" ] && break
+  now_p=$(now_ms)
+  if [ $((now_p - last_draw)) -ge 100 ]; then
+    last_draw="$now_p"
+    if [ "$ok_count" -gt 0 ]; then
+      stats=$(ping_stats)
+      # shellcheck disable=SC2086
+      set -- $stats
+      PING_VAL="$1"; JITTER_VAL="$2"
+    fi
+    PING_PROG=$(awk -v a="$i" -v b="$limit" 'BEGIN { printf "%.4f", a / b }')
+    draw
+  fi
+done < "$ping_fifo"
+kill_workers
 
 [ "$ok_count" -eq 0 ] && fail "ping test failed: could not reach speed.cloudflare.com"
 stats=$(ping_stats)
@@ -669,6 +706,7 @@ dl_worker() {
     for sz in 262144 1048576 4194304; do
       [ "$n" -gt 0 ] && printf 'next\n'
       printf 'url = "%s/__down?bytes=%s&w=%s&r=%d"\n' "$HOST" "$sz" "$wid" "$n"
+      printf 'http1.1\n'
       printf 'referer = "%s"\n' "$REFERER"
       printf 'max-time = %d\n' "$max_s"
       printf 'output = "/dev/null"\n'
@@ -679,6 +717,7 @@ dl_worker() {
     while [ "$c" -lt "$DL_STEADY_COUNT" ]; do
       printf 'next\n'
       printf 'url = "%s/__down?bytes=%s&w=%s&r=%d"\n' "$HOST" "$DL_STEADY_BYTES" "$wid" "$n"
+      printf 'http1.1\n'
       printf 'referer = "%s"\n' "$REFERER"
       printf 'max-time = %d\n' "$max_s"
       printf 'output = "/dev/null"\n'
@@ -705,7 +744,7 @@ dl_worker() {
             if (e <= s) e = s + 1
             printf "%.0f %.0f %s\n", s, e, b
           }')
-          printf '%s\n' "$row" >> "$dl_log"
+          printf '%s %s\n' "$wid" "$row" >> "$dl_log"
           # shellcheck disable=SC2086
           set -- $row
           cur_ms="$2"
@@ -815,6 +854,7 @@ ul_worker() {
     for f in ul_64k ul_256k ul_1m ul_4m; do
       [ "$n" -gt 0 ] && printf 'next\n'
       printf 'url = "%s/__up?w=%s&r=%d"\n' "$HOST" "$wid" "$n"
+      printf 'http1.1\n'
       printf 'request = "POST"\n'
       printf 'referer = "%s"\n' "$REFERER"
       printf 'header = "Content-Type: application/octet-stream"\n'
@@ -829,6 +869,7 @@ ul_worker() {
     while [ "$c" -lt "$UL_STEADY_COUNT" ]; do
       printf 'next\n'
       printf 'url = "%s/__up?w=%s&r=%d"\n' "$HOST" "$wid" "$n"
+      printf 'http1.1\n'
       printf 'request = "POST"\n'
       printf 'referer = "%s"\n' "$REFERER"
       printf 'header = "Content-Type: application/octet-stream"\n'
@@ -859,7 +900,7 @@ ul_worker() {
             if (e <= s) e = s + 1
             printf "%.0f %.0f %s\n", s, e, b
           }')
-          printf '%s\n' "$row" >> "$ul_log"
+          printf '%s %s\n' "$wid" "$row" >> "$ul_log"
           # shellcheck disable=SC2086
           set -- $row
           cur_ms="$2"
