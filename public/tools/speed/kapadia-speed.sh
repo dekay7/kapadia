@@ -19,6 +19,10 @@ SLOW_PINGS=10
 WARMUP=3
 STREAMS=4
 PHASE_MS=10000
+MIN_PHASE_MS=4500
+CONVERGE_STEP_MS=500
+CONVERGE_WINDOW=4
+CONVERGE_TOLERANCE=0.04
 GRACE_MS=10000
 MIN_DL=262144       # 256 KB
 MAX_DL=26214400     # 25 MB
@@ -492,6 +496,24 @@ calc_rate() {
   ' "$1" 2>/dev/null
 }
 
+has_converged() {
+  awk -v win="$CONVERGE_WINDOW" -v tol="$CONVERGE_TOLERANCE" '
+    { a[++n] = $1 + 0 }
+    END {
+      if (n < win) exit 1
+      sum = 0
+      for (i = n - win + 1; i <= n; i++) {
+        v = a[i]
+        if (v <= 0) exit 1
+        if (i == n - win + 1 || v < lo) lo = v
+        if (i == n - win + 1 || v > hi) hi = v
+        sum += v
+      }
+      exit ((hi - lo) / (sum / win) <= tol) ? 0 : 1
+    }
+  ' "$1" 2>/dev/null
+}
+
 next_chunk() {
   awk -v cur="$1" -v took="$2" -v lo="$3" -v hi="$4" -v target="$TARGET_CHUNK_MS" 'BEGIN {
     if (took < target) {
@@ -713,6 +735,11 @@ while [ "$w" -lt "$STREAMS" ]; do
   w=$((w + 1))
 done
 
+dl_hist="$tmpdir/dl.hist"
+: > "$dl_hist"
+dl_last_check=0
+dl_last_count=0
+
 while :; do
   now=$(now_ms)
   elapsed=$((now - dl_start))
@@ -726,6 +753,18 @@ while :; do
 
   if [ -s "$tmpdir/dl.err" ]; then
     fail "download test failed: speed.cloudflare.com returned $(cat "$tmpdir/dl.err")"
+  fi
+  if [ -n "$r" ] && [ "$elapsed" -ge 3000 ] && [ $((elapsed - dl_last_check)) -ge "$CONVERGE_STEP_MS" ]; then
+    dl_count=$(wc -l < "$dl_log" 2>/dev/null || printf '0')
+    dl_count=$((dl_count + 0))
+    if [ "$dl_count" -ge "$STREAMS" ] && [ "$dl_count" -gt "$dl_last_count" ]; then
+      dl_last_check="$elapsed"
+      dl_last_count="$dl_count"
+      printf '%s\n' "$r" >> "$dl_hist"
+      if [ "$elapsed" -ge "$MIN_PHASE_MS" ] && has_converged "$dl_hist"; then
+        break
+      fi
+    fi
   fi
   if [ "$elapsed" -ge "$PHASE_MS" ]; then
     if [ -s "$dl_log" ] || [ "$elapsed" -ge $((PHASE_MS + GRACE_MS)) ]; then
@@ -812,6 +851,11 @@ while [ "$w" -lt "$STREAMS" ]; do
   w=$((w + 1))
 done
 
+ul_hist="$tmpdir/ul.hist"
+: > "$ul_hist"
+ul_last_check=0
+ul_last_count=0
+
 while :; do
   now=$(now_ms)
   elapsed=$((now - ul_start))
@@ -822,6 +866,18 @@ while :; do
 
   if [ -s "$tmpdir/ul.err" ]; then
     fail "upload test failed: speed.cloudflare.com returned $(cat "$tmpdir/ul.err")"
+  fi
+  if [ -n "$r" ] && [ "$elapsed" -ge 3000 ] && [ $((elapsed - ul_last_check)) -ge "$CONVERGE_STEP_MS" ]; then
+    ul_count=$(wc -l < "$ul_log" 2>/dev/null || printf '0')
+    ul_count=$((ul_count + 0))
+    if [ "$ul_count" -ge "$STREAMS" ] && [ "$ul_count" -gt "$ul_last_count" ]; then
+      ul_last_check="$elapsed"
+      ul_last_count="$ul_count"
+      printf '%s\n' "$r" >> "$ul_hist"
+      if [ "$elapsed" -ge "$MIN_PHASE_MS" ] && has_converged "$ul_hist"; then
+        break
+      fi
+    fi
   fi
   if [ "$elapsed" -ge "$PHASE_MS" ]; then
     if [ -s "$ul_log" ] || [ "$elapsed" -ge $((PHASE_MS + GRACE_MS)) ]; then
