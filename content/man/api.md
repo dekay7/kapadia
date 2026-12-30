@@ -26,7 +26,7 @@ Your connection as Cloudflare sees it. No parameters. 60 per minute. Unknown val
 { "A": [{ "name": "example.com", "ttl": 300, "data": "192.0.2.1" }], "AAAA": [] }
 ```
 
-Keys are `A`, `AAAA`, `CNAME`, `MX`, `NS`, `TXT`, and `SOA`, each holding only records of that type. 400 for a missing or bad domain, 404 if it does not exist, 502 if the lookup failed.
+Keys are `A`, `AAAA`, `CNAME`, `MX`, `NS`, `TXT`, and `SOA`, each holding only records of that type. `failed` lists the types whose lookup failed, and is left out when none did. 400 for a missing or bad domain, 404 if it does not exist, 502 if the lookup failed.
 
 ## /api/link
 
@@ -35,7 +35,7 @@ Keys are `A`, `AAAA`, `CNAME`, `MX`, `NS`, `TXT`, and `SOA`, each holding only r
 - `hops`: each request, with `url`, `status`, and where they apply `location`, `metaRefresh`, `domainChanged`, `downgrade`, `unreachable`, and `error`
 - `input`, `inputScheme`, `inputIsIP`, `hasPunycode`, `isShortener`
 - `finalUrl`, `finalHostname`, `finalBaseDomain`, `finalTld`, `suspiciousTld`
-- `hasDowngrade`, `domainChanges`, `hasMetaRefresh`, `hasJsRedirect`
+- `hasDowngrade`, `domainChanges`, `hasMetaRefresh` (also a `Refresh` header), `hasJsRedirect`
 - `domain` (registrar, dates, status, name servers, `agedays`, `expiryDays`), `rdapError`, `dns` (`a`, `aaaa`)
 - `intel.virustotal` (`ok`, `found`, `malicious`, `suspicious`, `harmless`, `undetected`, `total`, `link`), missing when it was not asked
 - `signals`: `level`, `reason`, `deduction`
@@ -48,7 +48,7 @@ When `verified` is false the destination could not be inspected: `score` and `gr
 `url` (required, URL-encoded). 5 per minute.
 
 - `url`, `fetched_url`, `truncated` (the page was cut at 128 KB), `timestamp`
-- `resource_count`, `unprotected_count`, `unverified_count` (failed or too big, not counted as protected)
+- `resource_count`, `skipped_count` (over the limit of 20, or 4 per origin), `unprotected_count`, `unverified_count` (failed or too big, not counted as protected)
 - `has_auth_form`, `has_payment_form`
 - `overall_score`, `overall_risk`: `low`, `medium`, `high`, `critical`, or `unknown`
 - `resources`, see below
@@ -82,7 +82,7 @@ Returns `{ kind, target, verified, score, grade, verdict, findings, exposure, in
 
 In `dns`, `null` means the lookup failed, not that nothing exists. `dkim.failedCount` counts selectors not checked.
 
-400 for an invalid or private/reserved target (including DNS rebinding).
+400 for an invalid or private/reserved target (including DNS rebinding), 404 if the domain does not exist.
 
 ## /api/leak
 

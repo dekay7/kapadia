@@ -14,14 +14,16 @@
  *     RDAP registration, and crt.sh certificate transparency subdomains
  */
 
-import { isBlockedHost, isPrivateAddress, isPrivateIPv4, normalizeHost, parseIPv4, parseIPv6 } from '../lib/ip.js';
+import { getBaseDomain, isBlockedHost, isPrivateAddress, isPrivateIPv4, normalizeHost, parseIPv4, parseIPv6 } from '../lib/ip.js';
 import { dohLookup, txtValue } from '../lib/doh.js';
 import { BlockedError, safeFetch, ssrfCheck } from '../lib/safe-fetch.js';
 import { cors, corsOptions } from '../lib/cors.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
 import { fetchRdapJson } from '../lib/rdap.js';
 import { lookupIpIntel } from '../lib/ip-intel.js';
-import { analyzeDMARC, analyzeSPF, countSPFLookups, getSpoofingVerdict, parseDMARC, probeDKIM } from '../lib/email-auth.js';
+import {
+  analyzeDMARC, analyzeSPF, countSPFLookups, followSPF, isDMARC, isSPF, isSpoofable, parseDMARC, probeDKIM,
+} from '../lib/email-auth.js';
 import { cachedIntel, queryVirusTotal } from '../lib/threat-intel.js';
 
 export const meta = {
@@ -34,7 +36,7 @@ export const meta = {
   params: [
     { name: 'target', description: 'Public domain name, public IP address, or "self" for your connecting IP', required: true },
   ],
-  responses: { 400: 'Invalid or private/reserved target', 429: 'Rate limit exceeded' },
+  responses: { 400: 'Invalid or private/reserved target', 404: 'Domain does not exist', 429: 'Rate limit exceeded' },
 };
 
 const SERVICE_UA = 'kapadia.org-scan/1.0 (https://kapadia.org/scan/)';
@@ -49,6 +51,7 @@ const CERT_TIMEOUT_MS = 7000;
 const SECURITY_TXT_MAX_BYTES = 8192;
 const CRT_SH_MAX_BYTES = 2 * 1024 * 1024;
 const MAX_IPS_TO_CHECK = 3;
+const MAX_HTTP_HOPS = 3;
 
 const DOMAIN_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
@@ -228,7 +231,8 @@ async function queryGreyNoise(ip, apiKey, env, skipCache = false) {
 async function queryUrlscan(domain, apiKey, env) {
   return cachedIntel(env, 'urlscan', 'urlscan', domain, async () => {
     try {
-      const q = encodeURIComponent(`domain:${domain}`);
+      // page.domain is the scanned page itself. A plain domain: also matches pages that only load a file from it.
+      const q = encodeURIComponent(`page.domain:${domain}`);
       const res = await fetch(`https://urlscan.io/api/v1/search/?q=${q}&size=5`, {
         headers: { 'API-Key': apiKey, Accept: 'application/json', 'User-Agent': SERVICE_UA },
         signal: AbortSignal.timeout(INTEL_TIMEOUT_MS),
@@ -238,8 +242,9 @@ async function queryUrlscan(domain, apiKey, env) {
       const results = Array.isArray(json.results) ? json.results : [];
       if (!results.length) return { ok: true, found: false, total: 0, malicious: false };
       const latest = results[0];
-      const malicious = results.some(r => Boolean(r?.verdicts?.overall?.malicious));
-      const score = Math.max(...results.map(r => Number(r?.verdicts?.overall?.score ?? 0)));
+      const verdicts = results.map(r => r?.verdicts?.overall ?? r?.verdicts).filter(v => typeof v?.malicious === 'boolean');
+      const malicious = verdicts.length ? verdicts.some(v => v.malicious) : null; // null: scans without a verdict
+      const score = Math.max(0, ...verdicts.map(v => Number(v.score) || 0));
       const reportUrl = latest?._id ? `https://urlscan.io/result/${encodeURIComponent(latest._id)}/` : null;
       return {
         ok: true,
@@ -344,6 +349,25 @@ async function queryCrtSh(domain) {
   }
 }
 
+/** The parts of a CSP header that the score needs. Several policies arrive joined by commas. */
+function readCsp(csp) {
+  const policies = String(csp || '').split(',').map(policy => {
+    const directives = new Map();
+    for (const part of policy.split(';')) {
+      const [name, ...values] = part.trim().toLowerCase().split(/\s+/);
+      if (name && !directives.has(name)) directives.set(name, values);
+    }
+    return directives;
+  });
+  return {
+    frameAncestors: policies.map(p => p.get('frame-ancestors')).filter(Boolean),
+    scripts: policies.map(p => p.get('script-src') ?? p.get('default-src')).filter(Boolean),
+  };
+}
+
+/** Browsers ignore 'unsafe-inline' next to a nonce or a hash. */
+const allowsInline = sources => sources.includes("'unsafe-inline'") && !sources.some(s => /^'(?:nonce-|sha\d+-|strict-dynamic')/.test(s));
+
 /** Inspect HTTP security headers from a final HTTPS response. */
 export function analyzeHttpHeaders(headersMap) {
   const get = name => headersMap[name.toLowerCase()] ?? null;
@@ -358,10 +382,15 @@ export function analyzeHttpHeaders(headersMap) {
   const poweredBy = get('x-powered-by');
   const aspNet = get('x-aspnet-version');
 
-  const hstsMaxAge = hsts ? Number(hsts.match(/max-age\s*=\s*(\d+)/i)?.[1] ?? NaN) : null;
-  const cspHasFrameAncestors = Boolean(csp && /(?:^|;)\s*frame-ancestors\b/i.test(csp));
-  const cspUnsafeInline = Boolean(csp && /'unsafe-inline'/i.test(csp));
-  const cspUnsafeEval = Boolean(csp && /'unsafe-eval'/i.test(csp));
+  const hstsMaxAge = hsts ? Number(hsts.match(/max-age\s*=\s*"?(\d+)/i)?.[1] ?? NaN) : null;
+  const { frameAncestors, scripts } = readCsp(csp);
+  // Every policy has to allow a script, so one strict policy is enough.
+  const cspUnsafeInline = scripts.length > 0 && scripts.every(allowsInline);
+  const cspUnsafeEval = scripts.length > 0 && scripts.every(s => s.includes("'unsafe-eval'"));
+  // Browsers ignore X-Frame-Options when frame-ancestors is set, and any value but these two.
+  const framing = frameAncestors.length
+    ? frameAncestors.some(list => !list.some(s => /^(?:\*|https?:(?:\/\/\*)?)$/.test(s)))
+    : Boolean(xfo && /^(?:deny|sameorigin)$/i.test(xfo.split(',')[0].trim()));
 
   const leaks = [];
   if (server && /\d/.test(server)) leaks.push(`server: ${server}`);
@@ -380,10 +409,11 @@ export function analyzeHttpHeaders(headersMap) {
       value: csp,
       unsafeInline: cspUnsafeInline,
       unsafeEval: cspUnsafeEval,
-      frameAncestors: cspHasFrameAncestors,
+      restrictsScripts: scripts.length > 0,
+      frameAncestors: frameAncestors.length > 0,
     },
     xFrameOptions: { present: Boolean(xfo), value: xfo },
-    clickjackingProtected: Boolean(xfo || cspHasFrameAncestors),
+    clickjackingProtected: framing,
     xContentTypeOptions: { present: Boolean(xcto), value: xcto, nosniff: Boolean(xcto && xcto.toLowerCase().includes('nosniff')) },
     referrerPolicy: { present: Boolean(rp), value: rp },
     permissionsPolicy: { present: Boolean(pp), value: pp },
@@ -457,21 +487,23 @@ async function probeWeb(domain, checked) {
 
   const httpRedirectPromise = (async () => {
     try {
-      const httpUrl = `http://${domain}/`;
-      const origin = `http://${domain}`;
-      if (!checked.has(origin)) checked.set(origin, ssrfCheck(httpUrl));
-      const blocked = await checked.get(origin);
-      if (blocked) return { ok: false, blocked: true, redirectsToHttps: null, error: blocked };
-      const res = await fetch(httpUrl, {
-        method: 'GET',
-        headers: headersInit,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
-      });
-      await res.body?.cancel().catch(() => {});
-      const loc = res.headers.get('location') || '';
-      const redirectsToHttps = [301, 302, 303, 307, 308].includes(res.status) && /^https:\/\//i.test(loc);
-      return { ok: true, status: res.status, location: loc || null, redirectsToHttps };
+      // Many sites go to http://www first, so follow until the first https address.
+      const signal = AbortSignal.timeout(HTTP_TIMEOUT_MS);
+      let url = `http://${domain}/`;
+      for (let hop = 0; ; hop++) {
+        const { origin } = new URL(url);
+        if (!checked.has(origin)) checked.set(origin, ssrfCheck(url));
+        const blocked = await checked.get(origin);
+        if (blocked) return { ok: false, blocked: true, redirectsToHttps: null, error: blocked };
+        const res = await fetch(url, { method: 'GET', headers: headersInit, redirect: 'manual', signal });
+        await res.body?.cancel().catch(() => {});
+        const loc = [301, 302, 303, 307, 308].includes(res.status) ? res.headers.get('location') : null;
+        const next = loc ? new URL(loc, url) : null;
+        if (next?.protocol !== 'http:' || hop >= MAX_HTTP_HOPS) {
+          return { ok: true, status: res.status, location: loc, redirectsToHttps: next?.protocol === 'https:' };
+        }
+        url = next.href;
+      }
     } catch {
       return { ok: false, redirectsToHttps: null };
     }
@@ -584,7 +616,7 @@ export function scoreScan({ kind, exposure, intel, web, dns }) {
   // 1b. Optional Threat Intelligence (VirusTotal, AbuseIPDB, GreyNoise, urlscan.io)
   if (intel) {
     const vt = intel.virustotal;
-    if (vt?.ok && vt.found) {
+    if (vt?.ok && vt.found && vt.total) {
       checkedCount++;
       if (vt.malicious >= 3) {
         add('critical', `VirusTotal: ${vt.malicious}/${vt.total} security vendors flagged malicious`,
@@ -638,7 +670,9 @@ export function scoreScan({ kind, exposure, intel, web, dns }) {
     const us = intel.urlscan;
     if (us?.ok && us.found) {
       checkedCount++;
-      if (us.malicious) {
+      if (us.malicious === null) {
+        add('info', 'urlscan.io: scanned before, but no verdict was given');
+      } else if (us.malicious) {
         add('critical', 'urlscan.io: recent scan flagged malicious',
           us.lastScanned ? `last scanned ${us.lastScanned.slice(0, 10)}` : null, 25);
       } else {
@@ -672,6 +706,8 @@ export function scoreScan({ kind, exposure, intel, web, dns }) {
 
       if (!h.csp.present) {
         add('medium', 'Content-Security-Policy header missing', 'no browser script/resource restriction', 10);
+      } else if (!h.csp.restrictsScripts) {
+        add('low', 'Content-Security-Policy does not restrict scripts', 'no script-src or default-src', 5);
       } else if (h.csp.unsafeInline || h.csp.unsafeEval) {
         const flags = [h.csp.unsafeInline && "'unsafe-inline'", h.csp.unsafeEval && "'unsafe-eval'"].filter(Boolean).join(', ');
         add('low', `CSP allows ${flags}`, 'weakens XSS protection', 5);
@@ -729,6 +765,10 @@ export function scoreScan({ kind, exposure, intel, web, dns }) {
     if (dns.spf) {
       if (!dns.spf.present) {
         add('medium', 'SPF record missing', 'no list of authorised mail senders', 8);
+      } else if (dns.spf.duplicate) {
+        add('medium', 'more than one SPF record', 'receivers then ignore SPF', 8);
+      } else if (dns.spf.unchecked) {
+        add('info', 'SPF redirect could not be checked', dns.spf.record);
       } else if (dns.spf.detail.includes('+all')) {
         add('high', 'SPF allows all senders (+all)', dns.spf.record, 12);
       } else if (dns.spf.lookupWarning === 'exceeded') {
@@ -743,10 +783,14 @@ export function scoreScan({ kind, exposure, intel, web, dns }) {
     if (dns.dmarc) {
       if (!dns.dmarc.present) {
         add('medium', 'DMARC record missing', 'domain is easier to spoof in email', 8);
+      } else if (dns.dmarc.duplicate) {
+        add('medium', 'more than one DMARC record', 'receivers then ignore DMARC', 8);
       } else if (dns.dmarc.policy === 'none') {
         add('low', 'DMARC is monitor-only (p=none)', 'does not block spoofed email', 5);
       } else if (dns.dmarc.strong) {
-        add('ok', `DMARC enforced (p=${dns.dmarc.policy})`);
+        add('ok', `DMARC enforced (p=${dns.dmarc.policy})`, dns.dmarc.inheritedFrom ? `from ${dns.dmarc.inheritedFrom}` : null);
+      } else if (dns.dmarc.policy === 'quarantine') {
+        add('low', `DMARC covers only ${dns.dmarc.parsed.pct}% of mail`, 'the rest is delivered as usual', 4);
       } else {
         add('low', `DMARC policy unclear (${dns.dmarc.policy})`, null, 4);
       }
@@ -838,6 +882,9 @@ export async function onRequestGet({ request, env }) {
     probeDKIM(domain),
   ]);
 
+  // Without this a name nobody registered would be graded like a badly set up site.
+  if ([aRes, aaaaRes, txtRes, mxRes].every(r => r.status === 3)) return cors({ error: 'domain does not exist' }, 404);
+
   const aIps = aRes.records.map(r => r.data);
   const aaaaIps = aaaaRes.records.map(r => r.data);
   const badIp = [...aIps, ...aaaaIps].find(ip => isPrivateAddress(ip));
@@ -866,22 +913,43 @@ export async function onRequestGet({ request, env }) {
       ipv4OnlyIp: publicIpv4s[0] || null,
       env,
     }),
-    queryRdap(domain),
+    queryRdap(getBaseDomain(domain)), // subdomains have no registration of their own
     queryCrtSh(domain),
   ]);
 
   const txtValues = txtRes.ok ? txtRes.records.map(r => txtValue(r.data)) : null;
-  const spfRaw = txtValues?.find(t => /^v=spf1(\s|$)/i.test(t)) ?? null;
-  const dmarcRaw = dmarcRes.ok ? dmarcRes.records.map(r => txtValue(r.data)).find(t => /^v=dmarc1(\s|;|$)/i.test(t)) ?? null : null;
+  const spfRecords = txtValues?.filter(isSPF) ?? [];
+  const spfRaw = spfRecords[0] ?? null;
+  // A domain without its own DMARC record is covered by the one of the domain it belongs to.
+  const base = getBaseDomain(domain);
+  let dmarcFrom = dmarcRes;
+  let inherited = false;
+  if (dmarcRes.ok && base !== domain && !dmarcRes.records.some(r => isDMARC(txtValue(r.data)))) {
+    dmarcFrom = await dohLookup(`_dmarc.${base}`, 'TXT');
+    inherited = true;
+  }
+  const dmarcRecords = dmarcFrom.records.map(r => txtValue(r.data)).filter(isDMARC);
+  const dmarcRaw = dmarcRecords[0] ?? null;
   const mtaStsRaw = mtaStsRes.ok ? mtaStsRes.records.map(r => txtValue(r.data)).find(t => /^v=STSv1/i.test(t)) ?? null : null;
   const tlsRptRaw = tlsRptRes.ok ? tlsRptRes.records.map(r => txtValue(r.data)).find(t => /^v=TLSRPTv1/i.test(t)) ?? null : null;
 
   const bimiRaw = bimiRes.records.map(r => txtValue(r.data)).find(t => /^v=BIMI1/i.test(t)) ?? null;
 
   const spfLookup = countSPFLookups(spfRaw);
-  const spfInfo = txtRes.ok ? { ...analyzeSPF(spfRaw), record: spfRaw, lookups: spfLookup.count, lookupWarning: spfLookup.warning } : null;
-  const dmarcInfo = dmarcRes.ok ? { ...analyzeDMARC(dmarcRaw), record: dmarcRaw, parsed: parseDMARC(dmarcRaw) } : null;
-  const spoofing = (txtRes.ok && dmarcRes.ok) ? getSpoofingVerdict(spfRaw, dmarcRaw) : null;
+  const decides = await followSPF(spfRaw);
+  let spfInfo = null;
+  if (txtRes.ok) {
+    spfInfo = { ...analyzeSPF(decides.record ?? spfRaw), record: spfRaw, lookups: spfLookup.count, lookupWarning: spfLookup.warning };
+    if (decides.failed) Object.assign(spfInfo, { detail: 'Redirect could not be checked', unchecked: true });
+    // Receivers ignore SPF when there is more than one record (RFC 7208 4.5), and DMARC too (RFC 7489 6.6.3).
+    if (spfRecords.length > 1) Object.assign(spfInfo, { strong: false, detail: 'Invalid: more than one record', duplicate: true });
+  }
+  let dmarcInfo = null;
+  if (dmarcFrom.ok) {
+    dmarcInfo = { ...analyzeDMARC(dmarcRaw, inherited), record: dmarcRaw, parsed: parseDMARC(dmarcRaw) };
+    if (inherited && dmarcRaw) dmarcInfo.inheritedFrom = base;
+    if (dmarcRecords.length > 1) Object.assign(dmarcInfo, { strong: false, duplicate: true });
+  }
 
   const dns = {
     ok: aRes.ok || aaaaRes.ok || txtRes.ok || caaRes.ok,
@@ -891,7 +959,7 @@ export async function onRequestGet({ request, env }) {
     caa: { ok: caaRes.ok, records: caaRes.records.map(r => r.data) },
     spf: spfInfo,
     dmarc: dmarcInfo,
-    isSpoofable: spoofing ? spoofing.isSpoofable : null,
+    isSpoofable: spfInfo && !spfInfo.unchecked && dmarcInfo ? isSpoofable(spfInfo, dmarcInfo) : null,
     mtaSts: mtaStsRes.ok ? { present: Boolean(mtaStsRaw), record: mtaStsRaw } : null,
     tlsRpt: tlsRptRes.ok ? { present: Boolean(tlsRptRaw), record: tlsRptRaw } : null,
     bimi: bimiRes.ok ? { present: Boolean(bimiRaw), record: bimiRaw } : null,

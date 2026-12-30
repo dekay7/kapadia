@@ -262,8 +262,8 @@ export async function checkEmail(email) {
     mailProvider,
     isDisposable,
     isFreeProvider,
-    // "0 ." is a null MX: the domain says it takes no mail.
-    acceptsMail:       mx.some(r => r.exchange),
+    // "0 ." is a null MX: the domain says it takes no mail. Without any MX, mail goes to the A record (RFC 5321 5.1).
+    acceptsMail:       mx.length ? mx.some(r => r.exchange) : aRecords && aRecords.length > 0,
     hasMailRecords:    mx.length > 0,
     domainHasWebsite:  aRecords && aRecords.length > 0,
   };

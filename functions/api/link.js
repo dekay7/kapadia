@@ -27,10 +27,10 @@ export const meta = {
   responses: { 400: 'Invalid or private/internal URL', 429: 'Rate limit exceeded' },
 };
 
-import { isIPHost, normalizeHost } from '../lib/ip.js';
+import { getBaseDomain, normalizeHost } from '../lib/ip.js';
 import { dohLookup } from '../lib/doh.js';
 import { ssrfCheck, validateUrl } from '../lib/safe-fetch.js';
-import { decodeEntities, parseTags } from '../lib/html.js';
+import { baseUrlOf, decodeEntities, parseTags } from '../lib/html.js';
 import { cors, corsOptions } from '../lib/cors.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
 import { fetchRdapJson } from '../lib/rdap.js';
@@ -70,27 +70,6 @@ function isIPv4Host(h) { return /^\d{1,3}(\.\d{1,3}){3}$/.test(h); }
 function isIPv6Host(h) { return h.startsWith('[') && h.endsWith(']'); }
 
 // ── Domain utilities ──────────────────────────────────────────────────────────
-
-const TWO_LEVEL_TLDS = new Set([
-  'co.uk', 'com.au', 'co.jp', 'co.nz', 'org.uk', 'me.uk',
-  'net.au', 'com.br', 'co.in', 'co.za', 'co.kr', 'com.mx',
-]);
-
-// Second-level labels that act as part of the suffix under a two-letter TLD
-const SECOND_LEVEL = new Set([
-  'com', 'co', 'org', 'net', 'edu', 'gov', 'ac', 'go', 'ne', 'or',
-  'gob', 'nom', 'ltd', 'plc', 'sch', 'mil',
-]);
-
-export function getBaseDomain(hostname) {
-  const h = normalizeHost(hostname);
-  if (isIPHost(h)) return h;
-  const parts = h.split('.');
-  if (parts.length <= 2) return h;
-  const [second, tld] = parts.slice(-2);
-  const three = TWO_LEVEL_TLDS.has(`${second}.${tld}`) || (tld.length === 2 && SECOND_LEVEL.has(second));
-  return parts.slice(three ? -3 : -2).join('.');
-}
 
 function getTld(hostname) {
   if (isIPv4Host(hostname) || isIPv6Host(hostname)) return null;
@@ -174,10 +153,12 @@ class CookieJar {
   }
 }
 
-// Reads up to BODY_PEEK_BYTES of an HTML response body; returns null for non-HTML
+// Reads up to BODY_PEEK_BYTES of an HTML response body; returns null for non-HTML.
+// Browsers guess the type when none is given, so a page without one is read too.
 async function peekHtmlBody(res) {
-  const ct = (res.headers.get('content-type') || '').toLowerCase();
-  if (!ct.includes('html') || !res.body) { await res.body?.cancel(); return null; }
+  const ct = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  const guessed = !/^[^/\s]+\/[^/\s]+$/.test(ct) || ct === '*/*' || ct === 'unknown/unknown';
+  if (!(guessed || ct.includes('html')) || !res.body) { await res.body?.cancel(); return null; }
   const reader = res.body.getReader();
   const chunks = [];
   let total = 0;
@@ -197,15 +178,20 @@ async function peekHtmlBody(res) {
   return new TextDecoder('utf-8', { fatal: false }).decode(buf);
 }
 
+// Returns the URL in "5; url=/next", the form a refresh takes in a tag and in a header
+export function refreshTarget(content) {
+  const m = (content || '').trim().match(/^[\d.]+(?:\s*[;,]\s*|\s+)(?:url\s*=\s*)?(\S[\s\S]*)$/i);
+  if (!m) return null;
+  const quoted = m[1].match(/^(["'])([\s\S]*?)(?:\1|$)/);
+  return (quoted ? quoted[2] : m[1]).trim() || null;
+}
+
 // Returns the URL from a <meta http-equiv="refresh"> tag, or null if absent
 export function detectMetaRefresh(html) {
   if (!html) return null;
   for (const { name, attrs } of parseTags(html)) {
     if (name !== 'meta' || attrs['http-equiv']?.trim().toLowerCase() !== 'refresh') continue;
-    const m = (attrs.content || '').match(/^\s*[\d.]+\s*[;,\s]\s*(?:url\s*=\s*)?(\S[\s\S]*)$/i);
-    if (!m) continue;
-    const quoted = m[1].match(/^(["'])([\s\S]*?)(?:\1|$)/);
-    const url = (quoted ? quoted[2] : m[1]).trim();
+    const url = refreshTarget(attrs.content);
     // A second pass covers pages that double-encode the query string
     if (url) return decodeEntities(url);
   }
@@ -213,17 +199,23 @@ export function detectMetaRefresh(html) {
 }
 
 // Returns true if the HTML contains common JavaScript redirect patterns
-function detectJsRedirect(html) {
+export function detectJsRedirect(html) {
   if (!html) return false;
-  return /(?:window|document|top|self)\.location(?:\.href)?\s*=|location\.(?:replace|assign)\s*\(/.test(html);
+  return JS_REDIRECTS.some(re => re.test(html));
 }
+
+const JS_REDIRECTS = [
+  /(?<![\w$-])(?:window|document|top|self|parent|globalThis)\s*\.\s*location\s*=(?!=)/,
+  /(?<![\w$-])location\s*\.\s*(?:href\s*=(?!=)|(?:replace|assign)\s*\()/,
+  /(?<![\w$.?&-])location\s*=\s*["'`]/,
+];
 
 // ── Redirect following ────────────────────────────────────────────────────────
 
 async function followRedirects(startUrl) {
   const hops         = [];
   const jar          = new CookieJar();
-  let current        = startUrl;
+  let current        = new URL(startUrl).href; // so a page that refreshes to itself is seen as the same page
   let prevUrl        = null;
   let prevProtocol   = null;
   let hasDowngrade   = false;
@@ -293,11 +285,13 @@ async function followRedirects(startUrl) {
       } catch {
         hop.error = 'The page body could not be read.';
       }
-      const metaUrl = detectMetaRefresh(html);
+      // Browsers obey a Refresh header as well as the tag, whatever the body is.
+      const headerUrl = refreshTarget(res.headers.get('refresh'));
+      const metaUrl = headerUrl || detectMetaRefresh(html);
 
       let nextUrl = null;
       if (metaUrl) {
-        try { nextUrl = new URL(metaUrl, current).href; } catch { hop.error = 'The meta refresh target is not a valid URL.'; }
+        try { nextUrl = new URL(metaUrl, headerUrl ? current : baseUrlOf(html, current)).href; } catch { hop.error = 'The meta refresh target is not a valid URL.'; }
       }
       // A page refreshing itself is not a redirect. Blocked targets are
       // rejected at the top of the loop and leave the chain unverified.
@@ -603,4 +597,4 @@ export async function onRequestGet(context) {
   });
 }
 
-export { corsOptions as onRequestOptions };
+export { corsOptions as onRequestOptions, getBaseDomain };

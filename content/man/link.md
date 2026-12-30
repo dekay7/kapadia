@@ -31,7 +31,7 @@ The score starts at 100.
 | domain expires in under 30 days | -10 |
 | registration record not found or unavailable | -15 |
 | top-level domain that is often abused | -10 |
-| HTML meta refresh redirect | -10 |
+| redirect by HTML meta refresh or `Refresh` header | -10 |
 | JavaScript redirect on the final page | -5 |
 
 A known link shortener is noted but costs nothing.

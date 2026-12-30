@@ -14,7 +14,7 @@ order: 9
 
 Only types with records are shown. TTL is how many seconds the answer may still be cached. You can paste a URL. The name needs at least two parts, such as `example.com`.
 
-Answers come from Cloudflare's resolver and may lag behind a recent change. If a lookup fails and nothing was found, you get an error, not an empty result. 20 lookups per minute.
+Answers come from Cloudflare's resolver and may lag behind a recent change. If a lookup fails and nothing was found, you get an error, not an empty result. If only some types fail, they are listed as not checked. 20 lookups per minute.
 
 ## Privacy
 

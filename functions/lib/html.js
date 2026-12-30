@@ -12,7 +12,8 @@ export function decodeEntities(s) {
   });
 }
 
-const OPEN = /<(script|style|link|meta|form|input|select)(?=[\s/>])/iy;
+const OPEN_NAMES = new Set(['base', 'script', 'style', 'link', 'meta', 'form', 'input', 'select']);
+const OPEN = /<(?:base|script|style|link|meta|form|input|select)(?=[\s/>])/iy;
 const SPACE = /[\s/]*/y;
 const NAME = /=?[^\s/>=<]*/y;
 const EQUALS = /\s*=\s*/y;
@@ -61,24 +62,27 @@ function readAttrs(html, start) {
   }
 }
 
+// Inside these a browser sees plain text, so "<!--" in a title does not start a comment.
+const RAW_TEXT = /<(script|style|title|textarea|xmp|iframe|noembed|noframes)(?=[\s/>])/iy;
+const COMMENT = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))/y;
+
 /** [{ name, attrs }] for the tags above, skipping comments and script bodies. */
 export function parseTags(html) {
   const tags = [];
   for (let at = html.indexOf('<'); at >= 0 && at < html.length; at = html.indexOf('<', at)) {
     if (html.startsWith('<!--', at)) {
-      const close = html.indexOf('-->', at + 4);
-      if (close < 0) break;
-      at = close + 3;
+      at += take(COMMENT, html, at).length;
       continue;
     }
-    const open = take(OPEN, html, at);
+    const raw = take(RAW_TEXT, html, at);
+    const open = raw ?? take(OPEN, html, at);
     if (!open) { at++; continue; }
     const name = open.slice(1).toLowerCase();
     const { attrs, end } = readAttrs(html, at + open.length);
     at = end;
     if (!attrs) continue;
-    tags.push({ name, attrs });
-    if (name === 'script' || name === 'style') {
+    if (OPEN_NAMES.has(name)) tags.push({ name, attrs });
+    if (raw) {
       const body = new RegExp(`</${name}(?=[\\s/>])`, 'gi');
       body.lastIndex = at;
       if (!body.exec(html)) break;
@@ -86,4 +90,15 @@ export function parseTags(html) {
     }
   }
   return tags;
+}
+
+/** What a page's relative addresses start from: its first <base href>, or its own address. */
+export function baseUrlOf(html, pageUrl) {
+  const href = parseTags(html || '').find(t => t.name === 'base' && t.attrs.href !== undefined)?.attrs.href;
+  try {
+    const base = new URL(href.trim(), pageUrl);
+    return /^https?:$/.test(base.protocol) ? base.href : pageUrl;
+  } catch {
+    return pageUrl;
+  }
 }

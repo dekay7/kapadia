@@ -130,6 +130,9 @@ async function handleOne(msg, context) {
     const entry = typeof name === 'string' ? DISPATCH.get(name) : null;
     if (!entry) return rpcErr(id, -32602, `Unknown tool: ${String(name)}`);
 
+    const wrong = Object.keys(args).find(k => args[k] !== null && typeof args[k] === 'object');
+    if (wrong !== undefined) return rpcErr(id, -32602, 'Tool arguments must be plain text');
+
     const { handler, path, params: query } = entry(args);
     const subReq = buildSubRequest(context.request, path, query);
     const res = await handler({ request: subReq, env: context.env });

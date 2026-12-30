@@ -328,7 +328,7 @@ test('scan: optional keyed threat-intel enriches score and caches in KV', async 
   sites['https://api.greynoise.io/v3/community/93.184.216.34'] = () => Response.json({
     noise: true, riot: false, classification: 'malicious', name: 'unknown', link: 'https://viz.greynoise.io/ip/93.184.216.34',
   });
-  sites['https://urlscan.io/api/v1/search/?q=domain%3Abad.example&size=5'] = () => Response.json({
+  sites['https://urlscan.io/api/v1/search/?q=page.domain%3Abad.example&size=5'] = () => Response.json({
     total: 2,
     results: [{ _id: 'abc-123', task: { time: '2026-12-28T00:00:00Z' }, verdicts: { overall: { malicious: true, score: 100 } } }],
   });
@@ -515,4 +515,164 @@ test('html: tags are read in one pass, and "<" in a value does not hide a script
   const started = performance.now();
   parseTags('<script " ="'.repeat(11000)); // took over a second with a regex
   assert.ok(performance.now() - started < 500);
+});
+
+test('link: a Refresh header, a page without a type, and a <base> are followed the way a browser does', async () => {
+  const evil = 'https://evil.example/login';
+  sites[evil] = html('<form><input type=password></form>');
+  const bait = {
+    'https://header.example/': () => new Response('ok', { headers: { 'content-type': 'text/plain', refresh: `0;url=${evil}` } }),
+    'https://untyped.example/': () => {
+      const res = new Response(`<meta http-equiv=refresh content="0;url=${evil}">`);
+      res.headers.delete('content-type');
+      return res;
+    },
+    'https://base.example/': html('<base href="https://evil.example/"><meta http-equiv=refresh content="0;url=/login">'),
+    'https://title.example/': html(`<title><!--</title><meta http-equiv=refresh content="0;url=${evil}">`),
+    'https://comment.example/': html(`<!--><meta http-equiv=refresh content="0;url=${evil}"><!-- -->`),
+  };
+  Object.assign(sites, bait);
+  for (const url of Object.keys(bait)) {
+    const { body } = await call(link, { url });
+    assert.equal(body.finalUrl, evil, url);
+    assert.equal(body.hasMetaRefresh, true, url);
+  }
+});
+
+test('link: common script redirects are noticed, and a page that reloads itself is not a redirect', async () => {
+  for (const code of ['location.href="https://evil.example/"', 'location = "https://evil.example/"', 'window.location="/x"', 'location.replace("/x")']) {
+    sites['https://js.example/'] = html(`<script>${code}</script>`);
+    assert.equal((await call(link, { url: 'https://js.example/' })).body.hasJsRedirect, true, code);
+    resetRateLimitState();
+  }
+  for (const code of ['if (location.href == "x") go()', 'const allocation = "x"', 'fetch("/a?location=\'x\'")']) {
+    sites['https://js.example/'] = html(`<script>${code}</script>`);
+    assert.equal((await call(link, { url: 'https://js.example/' })).body.hasJsRedirect, false, code);
+    resetRateLimitState();
+  }
+  sites['https://live.example/'] = html('<meta http-equiv=refresh content="300; url=/">');
+  const { body } = await call(link, { url: 'https://live.example' });
+  assert.deepEqual([body.hasMetaRefresh, body.hops.length], [false, 1]);
+});
+
+test('chain: scripts behind a <base>, hidden in a title, or over the limit are not passed over', async () => {
+  sites['https://p.example/'] = html('<base href="//cdn.evil.example/"><script src="/x.js"></script>');
+  assert.equal((await call(chain, { url: 'https://p.example/' })).body.resources[0].src, 'https://cdn.evil.example/x.js');
+  sites['https://p.example/'] = html('<title><!--</title><script src="https://cdn.evil.example/y.js"></script>');
+  assert.equal((await call(chain, { url: 'https://p.example/' })).body.resource_count, 1);
+
+  const body = 'x';
+  const sri = `sha256-${createHash('sha256').update(body).digest('base64')}`;
+  let page = '';
+  for (let i = 0; i < 9; i++) {
+    page += `<script src="https://cdn.example/${i}.js" integrity="${sri}"></script>`;
+    sites[`https://cdn.example/${i}.js`] = () => new Response(body);
+  }
+  sites['https://p.example/'] = html(page);
+  const over = (await call(chain, { url: 'https://p.example/' })).body;
+  assert.deepEqual([over.resource_count, over.skipped_count, over.overall_risk], [4, 5, 'unknown']);
+});
+
+test('dns: a type that could not be looked up is named', async () => {
+  zone['mixed.example A'] = ['192.0.2.1'];
+  zone['mixed.example MX'] = 'SERVFAIL';
+  assert.deepEqual((await call(dns, { domain: 'mixed.example' })).body.failed, ['MX']);
+  delete zone['mixed.example MX'];
+  assert.equal((await call(dns, { domain: 'mixed.example' })).body.failed, undefined);
+});
+
+async function mail(domain, records) {
+  zone = { [`${domain} A`]: ['93.184.216.34'], ...records };
+  resetRateLimitState();
+  return (await call(scan, { target: domain })).body;
+}
+
+test('scan: SPF is read term by term, and through redirect=', async () => {
+  const reject = { '_dmarc.m.example TXT': ['"v=DMARC1; p=reject"'] };
+  let { dns: d } = await mail('m.example', { ...reject, 'm.example TXT': ['"v=spf1 a all"'] });
+  assert.deepEqual([d.spf.detail, d.isSpoofable], ['Permissive (+all)', true]); // a bare "all" is "+all"
+  ({ dns: d } = await mail('m.example', { ...reject, 'm.example TXT': ['"v=spf1 include:mail-allied.example ?all"'] }));
+  assert.equal(d.spf.strong, false);
+  ({ dns: d } = await mail('m.example', { ...reject, 'm.example TXT': ['"v=spf1 include:mail-allied.example"'] }));
+  assert.deepEqual([d.spf.detail, d.spf.strong], ['Present', false]); // "-all" inside a name is not "-all"
+  ({ dns: d } = await mail('m.example', {
+    ...reject, 'm.example TXT': ['"v=spf1 redirect=_spf.host.example"'], '_spf.host.example TXT': ['"v=spf1 ip4:192.0.2.0/24 ~all"'],
+  }));
+  assert.deepEqual([d.spf.detail, d.spf.strong, d.isSpoofable], ['Softfail (~all)', true, false]);
+  ({ dns: d } = await mail('m.example', {
+    ...reject, 'm.example TXT': ['"v=spf1 redirect=_spf.host.example"'], '_spf.host.example TXT': 'SERVFAIL',
+  }));
+  assert.deepEqual([d.spf.strong, d.isSpoofable], [false, null]);
+  ({ dns: d } = await mail('m.example', { ...reject, 'm.example TXT': ['"v=spf1 -all"', '"v=spf1 include:x.example -all"'] }));
+  assert.equal(d.spf.strong, false); // two records cancel each other
+});
+
+test('scan: DMARC comes from the parent domain, and counts only when it works', async () => {
+  const spf = { 'www.m.example TXT': ['"v=spf1 -all"'], 'm.example TXT': ['"v=spf1 -all"'] };
+  let { dns: d } = await mail('www.m.example', { ...spf, '_dmarc.m.example TXT': ['"v=DMARC1; p=reject"'] });
+  assert.deepEqual([d.dmarc.policy, d.dmarc.inheritedFrom, d.isSpoofable], ['reject', 'm.example', false]);
+  ({ dns: d } = await mail('www.m.example', { ...spf, '_dmarc.m.example TXT': ['"v=DMARC1; p=reject; sp=none"'] }));
+  assert.deepEqual([d.dmarc.policy, d.isSpoofable], ['none', true]);
+  ({ dns: d } = await mail('m.example', { ...spf, '_dmarc.m.example TXT': ['"v=DMARC1; p=quarantine; pct=0"'] }));
+  assert.equal(d.isSpoofable, true);
+  ({ dns: d } = await mail('m.example', { ...spf, '_dmarc.m.example TXT': ['"v=DMARC1; p=reject"', '"v=DMARC1; p=none"'] }));
+  assert.equal(d.isSpoofable, true);
+});
+
+test('scan: a DKIM key without v= is found', async () => {
+  const { dns: d } = await mail('m.example', { 'k1._domainkey.m.example TXT': ['"k=rsa; p=MIGf"'] });
+  assert.deepEqual(d.dkim.found.map(k => k.selector), ['k1']);
+});
+
+test('scan: a domain nobody registered gets no grade', async () => {
+  const answer = globalThis.fetch;
+  globalThis.fetch = async url => (String(url).startsWith(DOH) ? Response.json({ Status: 3 }) : answer(url));
+  assert.equal((await call(scan, { target: 'nobody.example' })).status, 404);
+});
+
+test('scan: headers that do nothing are not passed, and an http step on the way to https is fine', async () => {
+  const headersOf = async headers => {
+    sites['https://h.example/'] = () => new Response('ok', { headers });
+    return (await mail('h.example', {})).web.https.headers;
+  };
+  assert.equal((await headersOf({ 'x-frame-options': 'ALLOWALL' })).clickjackingProtected, false);
+  assert.equal((await headersOf({ 'x-frame-options': 'SAMEORIGIN' })).clickjackingProtected, true);
+  assert.equal((await headersOf({ 'content-security-policy': 'frame-ancestors *' })).clickjackingProtected, false);
+  assert.equal((await headersOf({ 'content-security-policy': 'upgrade-insecure-requests' })).csp.restrictsScripts, false);
+  const strict = "script-src 'nonce-abc' 'unsafe-inline' 'strict-dynamic'; object-src 'none'";
+  assert.equal((await headersOf({ 'content-security-policy': strict })).csp.unsafeInline, false);
+  assert.equal((await headersOf({ 'content-security-policy': "default-src 'self' 'unsafe-inline'" })).csp.unsafeInline, true);
+  assert.equal((await headersOf({ 'strict-transport-security': 'max-age="31536000"' })).hsts.strong, true);
+
+  sites['http://h.example/'] = redirect('http://www.h.example/');
+  sites['http://www.h.example/'] = redirect('https://www.h.example/');
+  assert.equal((await mail('h.example', {})).web.httpRedirect.redirectsToHttps, true);
+  sites['http://www.h.example/'] = html('still http');
+  assert.equal((await mail('h.example', {})).web.httpRedirect.redirectsToHttps, false);
+});
+
+test('scan: registration is looked up for the registered domain, not the subdomain', async () => {
+  await mail('www.m.example', {});
+  assert.ok(requested.some(u => u.endsWith('/domain/m.example')));
+  assert.ok(!requested.some(u => u.endsWith('/domain/www.m.example')));
+});
+
+test('scan: threat services that gave no verdict are not shown as clean', async () => {
+  const env = { VT_API_KEY: 'x', URLSCAN_API_KEY: 'x' };
+  zone['quiet.example A'] = ['93.184.216.34'];
+  sites['https://www.virustotal.com/api/v3/domains/quiet.example'] = () => Response.json({ data: { attributes: { last_analysis_stats: {} } } });
+  sites['https://urlscan.io/api/v1/search/?q=page.domain%3Aquiet.example&size=5'] = () => Response.json({ total: 1, results: [{ _id: 'a' }] });
+  const { body } = await call(scan, { target: 'quiet.example' }, env);
+  assert.equal(body.intel.urlscan.malicious, null);
+  assert.ok(!body.findings.some(f => f.level === 'ok' && /VirusTotal|urlscan/.test(f.text)));
+});
+
+test('osint: a domain with an address but no MX still accepts mail', async () => {
+  const accepts = async () => (await call(osint, { mode: 'email', target: 'a@m.example' })).body.data.acceptsMail;
+  zone = { 'm.example A': ['192.0.2.1'] };
+  assert.equal(await accepts(), true);
+  zone = { 'm.example A': ['192.0.2.1'], 'm.example MX': ['0 .'] };
+  assert.equal(await accepts(), false);
+  zone = {};
+  assert.equal(await accepts(), false);
 });

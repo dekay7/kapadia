@@ -218,3 +218,16 @@ test('mcp: tools/call runs my_ip, dns_lookup (mocked), and blocks SSRF in inspec
     globalThis.fetch = realFetch;
   }
 });
+
+test('mcp: arguments that are not plain text are refused, not a crash', async () => {
+  for (const domain of [{ toString: 1, valueOf: 1 }, ['a.example'], {}]) {
+    const res = await mcpPost({
+      request: new Request('https://kapadia.org/mcp', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'dns_lookup', arguments: { domain } } }),
+      }),
+      env: {},
+    });
+    assert.equal((await res.json()).error.code, -32602);
+  }
+});

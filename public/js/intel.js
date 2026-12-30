@@ -65,8 +65,8 @@ export function intelRows(intel) {
     } else if (!us.found) {
       rows.push(['urlscan.io', 'no recent public scans', 'dim']);
     } else {
-      const cls = us.malicious ? 'critical' : 'ok';
-      const text = `${us.malicious ? 'flagged malicious' : 'clean'} (${us.total} archived scan${us.total === 1 ? '' : 's'})`;
+      const cls = us.malicious ? 'critical' : us.malicious === false ? 'ok' : 'dim';
+      const text = `${us.malicious ? 'flagged malicious' : us.malicious === false ? 'clean' : 'no verdict'} (${us.total} archived scan${us.total === 1 ? '' : 's'})`;
       rows.push([
         'urlscan.io',
         us.reportUrl ? el('span', '', `${text} `, link(us.reportUrl, 'latest report')) : text,

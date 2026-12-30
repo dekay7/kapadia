@@ -55,7 +55,7 @@ function showEmail(data) {
   let website = ['website', data.domainHasWebsite ? 'has an a record' : 'no a record'];
   if (data.domainHasWebsite === null) website = ['website', 'could not check', 'warn'];
 
-  let mailServer = 'no mx records';
+  let mailServer = data.acceptsMail ? 'no mx records, so mail goes to the website address' : 'no mx records';
   if (nullMx) mailServer = 'refuses all mail (null mx)';
   else if (data.hasMailRecords) mailServer = 'configured';
 

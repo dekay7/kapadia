@@ -55,6 +55,10 @@ export async function onRequestGet(context) {
     results[type] = lookups[i].records.map(r => ({ name: r.name, ttl: r.TTL, data: r.data }));
   });
 
+  // Types whose lookup failed, so an empty list is not read as "no record".
+  const failed = TYPES.filter((_, i) => !lookups[i].ok);
+  if (failed.length) results.failed = failed;
+
   if (lookups.every(l => !l.records.length)) {
     if (lookups.some(l => l.status === 3)) return cors({ error: 'domain does not exist' }, 404);
     // An empty result is only trustworthy if every lookup worked.

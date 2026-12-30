@@ -90,6 +90,12 @@ export function rateLimitClientKey(ip) {
   return raw.toLowerCase();
 }
 
+/** The /48 an IPv6 client is in, the block a home or company is given. null for IPv4. */
+export function rateLimitSiteKey(ip) {
+  const v6 = parseIPv6(String(ip || '').trim());
+  return v6 ? `${v6.slice(0, 3).map(w => w.toString(16).padStart(4, '0')).join(':')}::/48` : null;
+}
+
 /** Lower-case a URL hostname and drop IPv6 brackets and trailing dots. */
 export function normalizeHost(hostname) {
   return hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
@@ -110,4 +116,27 @@ const BLOCKED_SUFFIXES = ['.localhost', '.local', '.internal', '.kapadia.org', '
 export function isBlockedHost(hostname) {
   const h = normalizeHost(hostname);
   return !h || BLOCKED_HOSTS.has(h) || BLOCKED_SUFFIXES.some(s => h.endsWith(s)) || isPrivateAddress(h);
+}
+
+// Suffixes that count as one label, such as co.uk
+const TWO_LEVEL_TLDS = new Set([
+  'co.uk', 'com.au', 'co.jp', 'co.nz', 'org.uk', 'me.uk',
+  'net.au', 'com.br', 'co.in', 'co.za', 'co.kr', 'com.mx',
+]);
+
+// Second-level labels that act as part of the suffix under a two-letter TLD
+const SECOND_LEVEL = new Set([
+  'com', 'co', 'org', 'net', 'edu', 'gov', 'ac', 'go', 'ne', 'or',
+  'gob', 'nom', 'ltd', 'plc', 'sch', 'mil',
+]);
+
+/** The registrable domain of a hostname: www.example.co.uk -> example.co.uk. */
+export function getBaseDomain(hostname) {
+  const h = normalizeHost(hostname);
+  if (isIPHost(h)) return h;
+  const parts = h.split('.');
+  if (parts.length <= 2) return h;
+  const [second, tld] = parts.slice(-2);
+  const three = TWO_LEVEL_TLDS.has(`${second}.${tld}`) || (tld.length === 2 && SECOND_LEVEL.has(second));
+  return parts.slice(three ? -3 : -2).join('.');
 }

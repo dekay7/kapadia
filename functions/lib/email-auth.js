@@ -4,25 +4,38 @@
 
 import { dohLookup, txtValue } from './doh.js';
 
+const spfTerms = spf => spf.trim().split(/\s+/).slice(1);
+const spfAll = spf => spfTerms(spf).map(t => t.match(/^([+?~-]?)all$/i)).find(Boolean);
+
 export function analyzeSPF(spf) {
   if (!spf) return { present: false, strong: false, detail: 'Missing' };
-  const isPermissive = spf.includes('+all');
-  const isNeutral = spf.includes('?all');
-  const isSoftfail = spf.includes('~all');
-  const isFail = spf.includes('-all');
-
-  let detail = 'Present';
-  if (isPermissive) detail = 'Permissive (+all)';
-  else if (isNeutral) detail = 'Neutral (?all)';
-  else if (isSoftfail) detail = 'Softfail (~all)';
-  else if (isFail) detail = 'Hardfail (-all)';
-
-  return {
-    present: true,
-    strong: isFail || isSoftfail,
-    detail,
-  };
+  // Only a term of its own counts: "-all" can also be part of a domain name. A bare "all" means "+all".
+  const all = spfAll(spf);
+  const detail = {
+    '+': 'Permissive (+all)', '': 'Permissive (+all)', '?': 'Neutral (?all)', '~': 'Softfail (~all)', '-': 'Hardfail (-all)',
+  }[all?.[1]] ?? 'Present';
+  return { present: true, strong: all?.[1] === '-' || all?.[1] === '~', detail };
 }
+
+/**
+ * The record that decides: "v=spf1 redirect=other.example" hands the decision to another domain.
+ * Returns { record } or { failed: true } when a lookup on the way did not work.
+ */
+export async function followSPF(spf) {
+  let record = spf;
+  for (let hop = 0; hop < 3; hop++) {
+    const target = record && !spfAll(record) && spfTerms(record).map(t => t.match(/^redirect=([^%]+)$/i)?.[1]).find(Boolean);
+    if (!target) return { record };
+    const { ok, records } = await dohLookup(target, 'TXT');
+    if (!ok) return { failed: true };
+    record = records.map(r => txtValue(r.data)).find(isSPF) ?? null;
+    if (!record) return { failed: true };
+  }
+  return { record };
+}
+
+export const isSPF = txt => /^v=spf1(\s|$)/i.test(txt);
+export const isDMARC = txt => /^v=dmarc1(\s|;|$)/i.test(txt);
 
 /**
  * Parse all DMARC tags from a DMARC TXT record string.
@@ -61,10 +74,13 @@ export function parseDMARC(record) {
   };
 }
 
-export function analyzeDMARC(dmarc) {
+/** inherited: the record was found on the parent domain, so its subdomain policy is the one that counts. */
+export function analyzeDMARC(dmarc, inherited = false) {
   if (!dmarc) return { present: false, strong: false, policy: 'none (missing)', detail: 'Missing' };
-  const { policy } = parseDMARC(dmarc);
-  const strong = policy === 'reject' || policy === 'quarantine';
+  const parsed = parseDMARC(dmarc);
+  const policy = (inherited && parsed.subdomainPolicy) || parsed.policy;
+  // Under pct=, mail left out of "reject" is still quarantined, but mail left out of "quarantine" gets through.
+  const strong = policy === 'reject' || (policy === 'quarantine' && parsed.pct === 100);
   return {
     present: true,
     strong,
@@ -73,11 +89,9 @@ export function analyzeDMARC(dmarc) {
   };
 }
 
-export function getSpoofingVerdict(spf, dmarc) {
-  const s = analyzeSPF(spf);
-  const d = analyzeDMARC(dmarc);
-  const isSpoofable = !d.strong || (s.present && s.detail.includes('+all'));
-  return { isSpoofable, spf: s, dmarc: d };
+/** spf and dmarc as analyzeSPF and analyzeDMARC return them. */
+export function isSpoofable(spf, dmarc) {
+  return !dmarc.strong || spf.detail.includes('+all');
 }
 
 /**
@@ -108,7 +122,7 @@ export async function probeDKIM(domain) {
     SELECTORS.map(async (selector) => {
       const { ok, records } = await dohLookup(`${selector}._domainkey.${domain}`, 'TXT');
       if (!ok) return { selector, found: false, failed: true };
-      const record = records.map(r => txtValue(r.data)).find(t => t.includes('v=DKIM1'));
+      const record = records.map(r => txtValue(r.data)).find(t => /(?:^|;)\s*(?:v\s*=\s*DKIM1|p\s*=)/i.test(t)); // v= is optional
       if (!record) return { selector, found: false };
 
       // Extract key length from p= value using SubtleCrypto to get the true modulus size,

@@ -17,7 +17,7 @@ Checks GitHub, GitLab, Hacker News, Docker Hub, and npm. npm is searched for pub
 
 Nothing is sent to the address. The domain is checked through Cloudflare DNS:
 
-- mail servers, whether the domain accepts mail, and the mail provider they belong to
+- mail servers, whether the domain accepts mail, and the mail provider they belong to. A domain without mail servers can still get mail at its own address
 - whether the domain has a website address
 - free and disposable providers, from short built-in lists
 

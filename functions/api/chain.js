@@ -31,7 +31,7 @@ export const meta = {
 import { cors, corsOptions } from '../lib/cors.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
 import { BlockedError, safeFetch, validateUrl } from '../lib/safe-fetch.js';
-import { parseTags } from '../lib/html.js';
+import { baseUrlOf, parseTags } from '../lib/html.js';
 
 const SERVICE_UA     = 'kapadia.org-chain/1.0 (https://kapadia.org/tools/chain/)';
 
@@ -99,10 +99,15 @@ export async function computeHashes(buffer) {
 
 // ── HTML parsing helpers ──────────────────────────────────────────────────────
 
-/** External scripts and stylesheets as [{ url, integrity }], keyed on the full URL. */
-export function extractResources(html, baseUrl) {
-  const origin = new URL(baseUrl).origin;
+/**
+ * External scripts and stylesheets as [{ url, integrity }], keyed on the full URL.
+ * skipped, on the returned array, counts the ones over the limits, which are not audited.
+ */
+export function extractResources(html, pageUrl) {
+  const origin = new URL(pageUrl).origin;
+  const baseUrl = baseUrlOf(html, pageUrl);
   const found = new Map();
+  const skipped = new Set();
   const perOrigin = new Map();
   const tags = parseTags(html);
   const scripts = tags.filter(t => t.name === 'script').map(t => [t.attrs.src, t.attrs.integrity]);
@@ -125,10 +130,12 @@ export function extractResources(html, baseUrl) {
     } else if (found.size < MAX_RESOURCES && (perOrigin.get(url.origin) || 0) < MAX_PER_ORIGIN) {
       perOrigin.set(url.origin, (perOrigin.get(url.origin) || 0) + 1);
       found.set(url.href, { url: url.href, integrity });
+    } else {
+      skipped.add(url.href);
     }
   }
 
-  return [...found.values()];
+  return Object.assign([...found.values()], { skipped: skipped.size });
 }
 
 const PAYMENT_HOSTS = /(^|\.)(js\.stripe\.com|checkout\.stripe\.com|paypal\.com|paypalobjects\.com|braintreegateway\.com|checkout\.razorpay\.com|adyen\.com|squareup\.com|squarecdn\.com|paddle\.com|pay\.google\.com)$/;
@@ -408,7 +415,11 @@ export async function onRequestGet(context) {
   // unprotected, unverified and the rest (protected) do not overlap
   const unverifiedCount = resources.filter(r => r.error || r.truncated).length;
   const unprotectedCount = resources.filter(r => !r.sri_present && !r.error && !r.truncated).length;
-  const { overall_score, overall_risk } = computeOverallRisk(resources, sensitivity);
+  const overall = computeOverallRisk(resources, sensitivity);
+  const { overall_score } = overall;
+  // Low would say more than was checked when part of the page was left out.
+  const partial = truncated || found.skipped > 0;
+  const overall_risk = overall.overall_risk === 'low' && partial ? 'unknown' : overall.overall_risk;
 
   return cors({
     url: rawUrl,
@@ -417,6 +428,7 @@ export async function onRequestGet(context) {
     resource_count: resources.length,
     unprotected_count: unprotectedCount,
     unverified_count: unverifiedCount,
+    skipped_count: found.skipped,
     has_auth_form: sensitivity.hasAuthForm,
     has_payment_form: sensitivity.hasPaymentForm,
     overall_score,

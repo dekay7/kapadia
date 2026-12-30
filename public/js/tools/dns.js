@@ -17,6 +17,7 @@ onRun($('form'), async () => {
   if (!found.length) return el('p', 'dim', 'no records found');
   return [
     ...found.map(([type, label]) => sec(label, kv(data[type].map(r => [`ttl ${r.ttl}s`, r.data])))),
+    data.failed?.length ? el('p', 'warn', `could not check: ${data.failed.join(', ').toLowerCase()}. try again`) : null,
     related(['scan', 'grades this domain\'s security setup', domain]),
   ];
 });

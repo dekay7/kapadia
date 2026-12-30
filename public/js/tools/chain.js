@@ -1,6 +1,7 @@
 import { $, api, el, kv, onArg, onRun, related, sec, tag } from '../lib.js';
 
 const MAX_RESOURCES = 20; // the api checks no more than this
+const MAX_PER_ORIGIN = 4;
 const ORDER = ['critical', 'high', 'medium', 'unknown', 'low'];
 
 /** What the user typed, as an http(s) URL. A bare host gets https://. */
@@ -32,6 +33,7 @@ export function tally(data) {
     mismatch: checked.filter(r => r.sri_match === false).length,
     unprotected: data.unprotected_count,
     unverified,
+    skipped: data.skipped_count || 0,
     risk: data.overall_risk === 'low' && unverified ? 'unknown' : data.overall_risk,
   };
 }
@@ -94,16 +96,15 @@ function copyButton(data) {
 
 export function render(data) {
   const t = tally(data);
-  const capped = data.resources.length >= MAX_RESOURCES;
   const riskClass = { unknown: 'warn', low: 'ok' }[t.risk] || t.risk;
   const riskTag = { low: 'PASS', medium: 'WARN', unknown: 'WARN', high: 'RISK', critical: 'RISK' }[t.risk] || '';
   const notes = [
     data.has_payment_form ? 'payment form on this page: a compromised script could capture what is typed into it' : null,
     data.has_auth_form ? 'login form on this page: a compromised script could capture what is typed into it' : null,
     data.truncated ? 'page truncated: it was too large to read in full, so later resources were not checked' : null,
-    capped ? `only the first ${MAX_RESOURCES} resources are checked` : null,
+    t.skipped ? `${t.skipped} more external files were not checked. at most ${MAX_RESOURCES} are, and ${MAX_PER_ORIGIN} from one place` : null,
   ].filter(Boolean);
-  const clean = t.risk === 'low' && t.resources > 0 && !t.unverified && !data.truncated && !capped;
+  const clean = t.risk === 'low' && t.resources > 0 && !t.unverified && !data.truncated && !t.skipped;
 
   return [
     el('div', '',

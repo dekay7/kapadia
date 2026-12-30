@@ -126,7 +126,7 @@ function webSection(web) {
       ['final url', link(web.https.finalUrl)],
       ['status', String(web.https.status)],
       ['hsts', h.hsts.present ? h.hsts.value : 'not set', h.hsts.strong ? 'ok' : 'warn'],
-      ['csp', h.csp.present ? h.csp.value : 'not set', h.csp.present && !h.csp.unsafeInline && !h.csp.unsafeEval ? 'ok' : 'warn'],
+      ['csp', h.csp.present ? h.csp.value : 'not set', h.csp.present && h.csp.restrictsScripts !== false && !h.csp.unsafeInline && !h.csp.unsafeEval ? 'ok' : 'warn'],
       ['x-frame-options', h.xFrameOptions.present ? h.xFrameOptions.value : (h.csp.frameAncestors ? 'covered by csp frame-ancestors' : 'not set'), h.clickjackingProtected ? 'ok' : 'warn'],
       ['x-content-type-options', h.xContentTypeOptions.present ? h.xContentTypeOptions.value : 'not set', h.xContentTypeOptions.nosniff ? 'ok' : 'warn'],
       ['referrer-policy', h.referrerPolicy.present ? h.referrerPolicy.value : 'not set', h.referrerPolicy.present ? 'ok' : 'warn'],
@@ -192,11 +192,13 @@ export function dkimRow(dkim) {
 function dmarcRows(dmarc) {
   if (!dmarc) return [['dmarc', 'could not check', 'dim']];
   if (!dmarc.present) return [['dmarc', 'missing', 'warn']];
+  if (dmarc.duplicate) return [['dmarc', 'invalid, more than one record, so receivers ignore it', 'warn']];
   const p = dmarc.parsed ?? {};
   const meaning = { reject: 'reject, spoofed mail is blocked', quarantine: 'quarantine, spoofed mail is flagged', none: 'none, monitoring only' };
   const alignment = a => (a === 's' ? 'strict' : 'relaxed');
   return [
     ['dmarc', meaning[dmarc.policy] ?? `${dmarc.policy}, not a valid policy`, dmarc.strong ? 'ok' : 'warn'],
+    dmarc.inheritedFrom ? ['dmarc from', dmarc.inheritedFrom] : null,
     p.subdomainPolicy ? ['dmarc subdomains', p.subdomainPolicy, /^(reject|quarantine)$/.test(p.subdomainPolicy) ? 'ok' : 'warn'] : null,
     p.pct < 100 ? ['dmarc coverage', `${p.pct}%, partial enforcement`, 'warn'] : null,
     ['dmarc alignment', `spf ${alignment(p.aspf)}, dkim ${alignment(p.adkim)}`],
