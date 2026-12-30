@@ -1,6 +1,6 @@
 // Pure-JS PDF metadata inspector and offset-preserving binary scrubber.
 import {
-  copyMeta, createBudget, deflate, encodeUtf8, inflate, latin1,
+  addMeta, copyMeta, createBudget, deflate, encodeUtf8, inflate, latin1,
   MAX_INFLATE, newMeta, parseXmpXml, utf8,
 } from './util.js';
 import { blankJpegMetadata, readImageMeta } from './image.js';
@@ -352,18 +352,93 @@ function scanPdfStructure(text, objects) {
     }
   }
 
-  const revisions = (text.match(/%%EOF/g) || []).length;
-  return { infoRefs, encrypted, signed, revisions };
+  // A file saved for fast web view has a second end mark without a second revision.
+  const linearized = /\/Linearized\b/.test(text.slice(0, 2048)) ? 1 : 0;
+  const revisions = (text.match(/%%EOF/g) || []).length - linearized;
+  // An Info object that is in the file but could not be read, because the object before it is broken.
+  const known = new Set(objects.map(o => o.objNum));
+  const lostInfo = [...infoRefs].some(n => !known.has(n) && new RegExp(`(?:^|\\D)${n}\\s{1,9}\\d{1,9}\\s{1,9}obj\\b`).test(text));
+  return { lostInfo, infoRefs, encrypted, signed, revisions };
 }
 
+// Keys that place a dictionary inside the document, such as a bookmark, which has a /Title too.
+const STRUCTURE_KEYS = new Set(['Parent', 'Prev', 'Next', 'First', 'Last', 'Count', 'Dest', 'A', 'SE', 'S', 'K', 'Kids']);
+
+/** An Info dictionary that no trailer points at any more, left over from an earlier save. */
 function isInfoDictEntries(entries) {
   let infoHits = 0;
   for (const e of entries) {
+    if (STRUCTURE_KEYS.has(e.key)) return false;
     if (e.key === 'Type' || e.key === 'Subtype' || e.key === 'Filter' || e.key === 'Length') return false;
     if (INFO_KEYS.has(e.key) && (e.kind === 'string' || e.kind === 'hex' || e.kind === 'ref')) infoHits++;
   }
   return infoHits >= 1;
 }
+
+// Comments, highlights and stamps. A form field also has a /T, but there it is the field's own name.
+const MARKUP = new Set(['Text', 'FreeText', 'Line', 'Square', 'Circle', 'Polygon', 'PolyLine', 'Highlight', 'Underline', 'Squiggly',
+  'StrikeOut', 'Stamp', 'Caret', 'Ink', 'Popup', 'FileAttachment', 'Sound', 'Redact']);
+const SIGNER_KEYS = ['Name', 'Location', 'Reason', 'ContactInfo', 'M'];
+const LOCAL_FILE = /^(?:file:|[a-z]:[\\/]|\/[a-z]\/|\\\\|\/(?:users|home)\/)/i;
+
+/** Every dictionary in a span of PDF text, nested ones too, as parsed entries. */
+function* eachDict(text, start, end, depth = 0) {
+  const entries = parsePdfDict(text, start, end);
+  yield entries;
+  if (depth > 8) return;
+  for (const e of entries) {
+    if (e.kind === 'dict') yield* eachDict(text, e.valStart, e.valEnd, depth + 1);
+    if (e.kind !== 'array') continue;
+    for (let at = e.valStart + 1; at < e.valEnd; at++) {
+      if (text[at] === '(') { at = skipPdfString(text, at, e.valEnd) - 1; continue; }
+      if (text[at] !== '<' || text[at + 1] !== '<') continue;
+      const close = findDictEnd(text, at, e.valEnd);
+      if (close < 0) break;
+      yield* eachDict(text, at, close, depth + 1);
+      at = close - 1;
+    }
+  }
+}
+
+/**
+ * Names and private data outside the Info dictionary: comment authors, signers, attached files, editor data.
+ * remove holds the spans to blank, and kept names what cannot be cleaned.
+ */
+function personalEntries(text, start, end, objNum) {
+  const found = { tags: [], remove: [], kept: [] };
+  for (const entries of eachDict(text, start, end)) {
+    const get = key => entries.find(e => e.key === key);
+    const isText = e => e && (e.kind === 'string' || e.kind === 'hex');
+    const note = (key, e) => { const val = decodePdfString(e.raw); if (val) found.tags.push([key, val]); };
+    if (get('Subtype')?.kind === 'name' && MARKUP.has(get('Subtype').raw.slice(1))) {
+      if (isText(get('T'))) note('CommentAuthors', get('T'));
+      for (const key of ['T', 'CreationDate', 'M']) if (get(key)) found.remove.push([get(key).entryStart, get(key).valEnd]);
+    }
+    if (get('ByteRange') && get('Contents')?.kind === 'hex') {
+      if (isText(get('Name'))) note('Signer', get('Name'));
+      for (const key of SIGNER_KEYS) if (get(key)) found.remove.push([get(key).entryStart, get(key).valEnd]);
+      found.signature = get('Contents');
+    }
+    if (get('EF')) found.kept.push(`attached file in object ${objNum}`);
+    for (const key of ['F', 'UF']) {
+      if (isText(get(key)) && LOCAL_FILE.test(decodePdfString(get(key).raw))) {
+        note('SavedPath', get(key));
+        if (!get('EF')) found.kept.push(`linked file in object ${objNum}`);
+      }
+    }
+    if (get('PieceInfo')) {
+      const apps = [...get('PieceInfo').raw.matchAll(/\/([^\s/<>()[\]{}%]+)/g)].map(m => decodePdfName(m[1])).filter(n => n !== 'LastModified' && n !== 'Private');
+      found.tags.push(['EditorData', apps[0] || 'present']);
+      found.kept.push(`editor data in object ${objNum}`);
+    }
+    if (get('DSS')) found.kept.push('certificates of the signature');
+  }
+  found.kept = [...new Set(found.kept)];
+  return found;
+}
+
+/** Object numbers that some dictionary names as its /Metadata, whatever type they give themselves. */
+const metadataTargets = text => new Set([...text.matchAll(/\/Metadata\s+(\d+)\s+\d+\s+R\b/g)].map(m => Number(m[1])));
 
 /** Reverse PNG row predictors (PDF /Predictor 10-15). */
 function unpredictPng(buf, columns, colors = 1, bpc = 8) {
@@ -503,10 +578,10 @@ async function pictureStream(bytes, obj, dictText, budget) {
 export async function readPdfMeta(bytes, exifr = null) {
   const text = latin1(bytes);
   const objects = scanObjects(text);
-  const { infoRefs, encrypted, signed, revisions } = scanPdfStructure(text, objects);
+  const { infoRefs, encrypted, signed, revisions, lostInfo } = scanPdfStructure(text, objects);
   const meta = newMeta();
   const warnings = [];
-  let failed = false;
+  let failed = lostInfo;
   const budget = createBudget();
 
   if (encrypted) {
@@ -537,6 +612,14 @@ export async function readPdfMeta(bytes, exifr = null) {
   };
 
   let unreadableStreams = false;
+  const embedded = embeddedReport();
+  const xmpTargets = metadataTargets(text);
+  const isXmp = (o, dictText) => /\/Type\s*\/Metadata\b/.test(dictText) || xmpTargets.has(o.objNum);
+  const readPersonal = (src, start, end, objNum) => {
+    const found = personalEntries(src, start, end, objNum);
+    for (const [key, value] of found.tags) addMeta(meta, key, value);
+    for (const name of found.kept) embedded.unread(name);
+  };
 
   // 1. Direct Info objects and Metadata/ObjStm streams.
   for (const o of objects) {
@@ -544,9 +627,11 @@ export async function readPdfMeta(bytes, exifr = null) {
     const dictText = text.slice(o.dictStart, o.dictEnd);
     if (infoRefs.has(o.objNum)) {
       extractInfoFromDict(text, o.dictStart, o.dictEnd);
+    } else {
+      readPersonal(text, o.dictStart, o.dictEnd, o.objNum);
     }
     // Metadata XMP streams (uncompressed or FlateDecode).
-    if (/\/Type\s*\/Metadata\b/.test(dictText) && o.streamStart >= 0 && o.streamEnd > o.streamStart) {
+    if (isXmp(o, dictText) && o.streamStart >= 0 && o.streamEnd > o.streamStart) {
       let xml = null;
       if (/\/Filter\b/.test(dictText)) {
         try {
@@ -579,6 +664,8 @@ export async function readPdfMeta(bytes, exifr = null) {
                   const entries = parsePdfDict(stmText, trimStart, dEnd);
                   if (infoRefs.has(item.objNum) || isInfoDictEntries(entries)) {
                     extractInfoFromDict(stmText, trimStart, dEnd);
+                  } else {
+                    readPersonal(stmText, trimStart, dEnd, item.objNum);
                   }
                 }
               }
@@ -592,7 +679,6 @@ export async function readPdfMeta(bytes, exifr = null) {
   }
 
   // Photos are often stored as the original JPEG, with the camera's own tags.
-  const embedded = embeddedReport();
   const pictureBudget = createBudget(MAX_PICTURE_TOTAL);
   for (const o of objects) {
     if (o.dictStart < 0) continue;
@@ -666,14 +752,16 @@ function writeLengthInPlace(out, absStart, absEnd, newLen) {
 export async function stripPdfFile(bytes) {
   const text = latin1(bytes);
   const objects = scanObjects(text);
-  const { infoRefs, encrypted, signed } = scanPdfStructure(text, objects);
+  const { infoRefs, encrypted, signed, lostInfo } = scanPdfStructure(text, objects);
   if (encrypted) throw new Error('encrypted pdfs cannot be stripped here');
+  if (lostInfo) throw new Error('this pdf is damaged, so its metadata could not be removed');
 
   const out = bytes.slice();
   const kept = []; // pictures that still hold whatever they held
   const pictureBudget = createBudget(MAX_PICTURE_TOTAL);
   const indirectStringsToBlank = new Set();
   const budget = createBudget();
+  const xmpTargets = metadataTargets(text);
 
   // 1. Blank all direct /Info dictionaries (across all revisions) and collect indirect string refs.
   for (const o of objects) {
@@ -692,6 +780,13 @@ export async function stripPdfFile(bytes) {
       out.fill(0x20, o.dictStart + 2, o.dictEnd - 2);
       continue;
     }
+
+    // Names outside the Info dictionary: comment authors and signers.
+    const personal = personalEntries(text, o.dictStart, o.dictEnd, o.objNum);
+    for (const [from, to] of personal.remove) out.fill(0x20, from, to);
+    // The signature no longer matches anyway, and it holds the signer's certificate.
+    if (personal.signature) out.fill(0x30, personal.signature.valStart + 1, personal.signature.valEnd - 1);
+    kept.push(...personal.kept);
 
     // Clean photos stored as JPEG, in place.
     try {
@@ -727,7 +822,7 @@ export async function stripPdfFile(bytes) {
     }
 
     // Scrub /Type /Metadata streams (uncompressed or FlateDecode).
-    if (/\/Type\s*\/Metadata\b/.test(dictText) && o.streamStart >= 0 && o.streamEnd > o.streamStart) {
+    if ((/\/Type\s*\/Metadata\b/.test(dictText) || xmpTargets.has(o.objNum)) && o.streamStart >= 0 && o.streamEnd > o.streamStart) {
       if (/\/Filter\b/.test(dictText)) {
         if (!/\/Filter\s*(?:\/FlateDecode|\[\s*\/FlateDecode\s*\])/.test(dictText)) {
           throw new Error('compressed metadata stream uses an unsupported filter');
@@ -758,6 +853,7 @@ export async function stripPdfFile(bytes) {
         const { text: stmText, items } = parseObjStm(dec.data, Number(firstMatch[1]));
         const modified = dec.data.slice();
         let touched = false;
+        let names = 0; // names blanked in here that are not document properties
         for (const item of items) {
           const trimStart = item.start + (stmText.slice(item.start, item.end).match(/^\s*/)?.[0].length ?? 0);
           if (stmText[trimStart] === '<' && stmText[trimStart + 1] === '<') {
@@ -767,11 +863,16 @@ export async function stripPdfFile(bytes) {
               if (infoRefs.has(item.objNum) || isInfoDictEntries(stmEntries)) {
                 modified.fill(0x20, trimStart + 2, dEnd - 2);
                 touched = true;
+              } else {
+                const inside = personalEntries(stmText, trimStart, dEnd, item.objNum);
+                for (const [from, to] of inside.remove) modified.fill(0x20, from, to);
+                names += inside.remove.length;
+                kept.push(...inside.kept);
               }
             }
           }
         }
-        if (touched) {
+        if (touched || names) {
           const payload = dec.predictor >= 10
             ? repredictPngUp(modified, dec.columns, dec.colors, dec.bpc)
             : modified;
@@ -782,8 +883,10 @@ export async function stripPdfFile(bytes) {
             out.fill(0x20, o.streamStart, o.streamEnd);
             out.set(recomp, o.streamStart);
             writeLengthInPlace(out, o.dictStart + lenInfo.numStart, o.dictStart + lenInfo.numEnd, recomp.length);
-          } else {
+          } else if (touched) {
             throw new Error('compressed object stream grew after scrubbing');
+          } else {
+            kept.push(`comment names in object ${o.objNum}`);
           }
         }
       }

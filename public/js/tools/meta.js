@@ -65,7 +65,7 @@ const AUTHOR = [
   'ownername', 'rights', 'xpauthor', 'lastmodifiedby', 'initialcreator', 'company',
   'manager', 'printedby', 'commentauthors', 'trackedchangeauthors', 'reviewers',
   'originator', 'composer', 'albumartist', 'contributor', 'engineer', 'technician',
-  'unixowner',
+  'unixowner', 'refreshedby', 'reservedby', 'signer',
 ];
 const DEVICE = ['make', 'model', 'lensmake', 'lensmodel', 'hostcomputer', 'creatoros'];
 const SOFTWARE = [
@@ -120,6 +120,8 @@ rule('medium', 'may contain personal notes or titles', 'usercomment', 'comment',
   'captionabstract', 'keywords', 'subject', 'title', 'xpcomment', 'xptitle', 'xpsubject', 'xpkeywords',
   'archivecomment', 'entrycomments', 'project');
 rule('medium', 'software or operating system fingerprint', ...SOFTWARE);
+rule('medium', 'data this tool removes but cannot read in full', 'othersegments', 'otherchunks', 'othertags', 'applicationdata', 'trailingdata', 'userdata', 'illustratordata', 'sharepointproperties', 'mailmerge', 'storerecord', 'editordata');
+rule('medium', 'names the camera or app that made it', 'tracknames');
 rule('medium', 'embedded printer configuration or device info', 'printersettings');
 rule('medium', 'source or publisher of the file', 'source', 'publisher', 'artisturl', 'url');
 rule('medium', 'when the file was edited, digitized, or printed', 'createdate', 'datetimedigitized', 'modifydate', 'datetime',

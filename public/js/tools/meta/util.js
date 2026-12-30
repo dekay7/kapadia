@@ -25,6 +25,13 @@ export function setMeta(meta, key, value) {
   meta[key] = value;
 }
 
+/** Add values to a comma-separated tag, each one once. */
+export function addMeta(meta, key, values) {
+  const all = new Set(Object.hasOwn(meta, key) ? String(meta[key]).split(', ') : []);
+  for (const value of [values].flat()) if (value) all.add(value);
+  if (all.size) meta[key] = [...all].join(', ');
+}
+
 export function appendMeta(meta, key, value, sep = ', ') {
   if (!key || value === null || value === undefined || value === '') return;
   if (Object.hasOwn(meta, key) && meta[key] !== '') {
@@ -216,8 +223,55 @@ function findTagClose(text, start) {
   return -1;
 }
 
+const ATTR_NAME = /[^\s=>"'/]+/y;
+const ATTR_VALUE = /\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
+
+/**
+ * Rewrite attributes in every tag. change(tag, attr, value) gets lower-cased names and returns the new value,
+ * null to drop the attribute, or undefined to leave it. Text, comments and CDATA are not touched. O(N).
+ */
+export function mapXmlTags(text, change) {
+  const parts = [];
+  let copied = 0;
+  for (let pos = 0; ;) {
+    const lt = text.indexOf('<', pos);
+    if (lt < 0) break;
+    const skip = [['<!--', '-->'], ['<?', '?>'], ['<![CDATA[', ']]>'], ['</', '>'], ['<!', '>']].find(([open]) => text.startsWith(open, lt));
+    if (skip) {
+      const end = text.indexOf(skip[1], lt + skip[0].length);
+      if (end < 0) break;
+      pos = end + skip[1].length;
+      continue;
+    }
+    const gt = findTagClose(text, lt);
+    if (gt < 0) break;
+    pos = gt + 1;
+    const space = text.slice(lt, gt).search(/\s/);
+    if (space < 0) continue;
+    const tag = text.slice(lt + 1, lt + space).toLowerCase();
+    for (let at = lt + space; at < gt;) {
+      const start = at;
+      while (at < gt && /\s/.test(text[at])) at++;
+      ATTR_NAME.lastIndex = at;
+      const attr = ATTR_NAME.exec(text)?.[0];
+      if (!attr) { at++; continue; }
+      ATTR_VALUE.lastIndex = at + attr.length;
+      const m = ATTR_VALUE.exec(text);
+      if (!m) { at += attr.length; continue; }
+      at = ATTR_VALUE.lastIndex;
+      const value = change(tag, attr.toLowerCase(), m[1] ?? m[2]);
+      if (value === undefined) continue;
+      parts.push(text.slice(copied, start));
+      if (value !== null) parts.push(`${text.slice(start, at).match(/^\s*/)[0]}${attr}="${value.replace(/"/g, '&quot;')}"`);
+      copied = at;
+    }
+  }
+  parts.push(text.slice(copied));
+  return parts.join('');
+}
+
 /** Remove <!-- ... --> comments in O(N) time without regex backtracking. */
-export function stripXmlComments(text) {
+export function stripXmlComments(text, gap = '') {
   if (!text.includes('<!--')) return text;
   const parts = [];
   let pos = 0;
@@ -227,6 +281,7 @@ export function stripXmlComments(text) {
     parts.push(text.slice(pos, start));
     const end = text.indexOf('-->', start + 4);
     if (end < 0) break;
+    parts.push(gap);
     pos = end + 3;
   }
   return parts.join('');
@@ -307,6 +362,12 @@ export function extractXmlBlocks(text, matchName) {
         scan = ce + 3;
         continue;
       }
+      if (text.startsWith('<![CDATA[', nextLt)) {
+        const ce = text.indexOf(']]>', nextLt + 9);
+        if (ce < 0) break;
+        scan = ce + 3;
+        continue;
+      }
       const nextGt = findTagClose(text, nextLt);
       if (nextGt < 0) break;
       if (lowerText.startsWith(closeNeedle, nextLt)) {
@@ -356,6 +417,12 @@ export function stripXmlBlocks(text, matchName) {
       pos = end + 2;
       continue;
     }
+    if (text.startsWith('<![CDATA[', lt)) {
+      const end = text.indexOf(']]>', lt + 9);
+      if (end < 0) break;
+      pos = end + 3;
+      continue;
+    }
     const gt = findTagClose(text, lt);
     if (gt < 0) break;
     if (text[lt + 1] === '/' || text[lt + 1] === '!') { pos = gt + 1; continue; }
@@ -386,6 +453,12 @@ export function stripXmlBlocks(text, matchName) {
       if (nextLt < 0) break;
       if (lower.startsWith('<!--', nextLt)) {
         const ce = lower.indexOf('-->', nextLt + 4);
+        if (ce < 0) break;
+        scan = ce + 3;
+        continue;
+      }
+      if (text.startsWith('<![CDATA[', nextLt)) {
+        const ce = text.indexOf(']]>', nextLt + 9);
         if (ce < 0) break;
         scan = ce + 3;
         continue;
@@ -694,7 +767,10 @@ export function detectType(b) {
   if (u32le(b, 0) === 0x04034b50 || u32le(b, 0) === 0x06054b50) return detectZipSubtype(b);
   if (ascii(b, 0, 4) === 'fLaC') return 'audio/flac';
   if (ascii(b, 0, 4) === 'OggS') return 'audio/ogg';
-  if (ascii(b, 0, 3) === 'ID3' && b.length >= 10 && b[3] <= 4 && b[4] === 0) return 'audio/mpeg';
+  if (ascii(b, 0, 3) === 'ID3' && b.length >= 10 && b[3] <= 4 && b[4] === 0) {
+    const after = 10 + ((b[6] & 0x7f) << 21 | (b[7] & 0x7f) << 14 | (b[8] & 0x7f) << 7 | (b[9] & 0x7f)) + ((b[5] & 0x10) ? 10 : 0);
+    return ascii(b, after, after + 4) === 'fLaC' ? 'audio/flac' : 'audio/mpeg';
+  }
   if (isMpegFrame(b, 0)) return 'audio/mpeg';
   if (isSvg(b)) return 'image/svg+xml';
   return null;

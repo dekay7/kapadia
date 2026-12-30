@@ -1,7 +1,7 @@
 // Pure-JS audio & video metadata inspector and lossless stripper: MP3, FLAC, WAV, AVI, OGG, MP4/MOV/M4A.
 import {
-  appendMeta, ascii, concat, copyMeta, encodeUtf8, latin1, newMeta, oggCrc32,
-  parseIso6709, parseXmpXml, u16be, u32be, u32le, u64be, utf8, w32be, w32le, w64be,
+  appendMeta, ascii, concat, copyMeta, encodeUtf8, indexOfBytes, latin1, newMeta, oggCrc32,
+  parseIso6709, parseXmpXml, u16be, u32be, u32le, u64be, utf8, w32le,
 } from './util.js';
 
 // ── MP3 (ID3v2, ID3v1, APEv2) ───────────────────────────────────────────────
@@ -52,7 +52,11 @@ function splitId3Null(encoding, buf) {
   return idx >= 0 ? [buf.subarray(0, idx), buf.subarray(idx + 1)] : [buf, new Uint8Array(0)];
 }
 
-function readId3v2At(bytes, offset, meta) {
+/** Whether a frame, padding or the end of the tag starts here. */
+const frameAt = (b, at, end) => at === end || (at < end && (b[at] === 0 || /^[A-Z0-9]{4}$/.test(ascii(b, at, at + 4))));
+
+/** Reads one tag into meta and returns where it ends. problems grows when part of it could not be read. */
+function readId3v2At(bytes, offset, meta, problems = []) {
   if (offset + 10 > bytes.length || ascii(bytes, offset, offset + 3) !== 'ID3') return offset;
   const ver = bytes[offset + 3];
   const flags = bytes[offset + 5];
@@ -68,6 +72,7 @@ function readId3v2At(bytes, offset, meta) {
   }
 
   let picCount = 0;
+  const others = new Set(); // frames that are not shown, such as POPM, which can hold an email address
   while (pos < tagEnd) {
     if (bytes[pos] === 0) break; // Padding
     let id, size, headerLen;
@@ -79,10 +84,14 @@ function readId3v2At(bytes, offset, meta) {
     } else {
       if (pos + 10 > tagEnd) break;
       id = ascii(bytes, pos, pos + 4);
-      size = ver === 4 ? syncsafe(bytes, pos + 4) : u32be(bytes, pos + 4);
+      size = u32be(bytes, pos + 4);
       headerLen = 10;
+      // Some programs write 2.4 sizes the 2.3 way, so take the reading that lands on another frame.
+      if (ver === 4 && (size > 0x7f7f7f7f || frameAt(bytes, pos + 10 + syncsafe(bytes, pos + 4), tagEnd) || !frameAt(bytes, pos + 10 + size, tagEnd))) {
+        size = syncsafe(bytes, pos + 4);
+      }
     }
-    if (!/^[A-Z0-9]{3,4}$/.test(id) || size <= 0 || pos + headerLen + size > tagEnd) break;
+    if (!/^[A-Z0-9]{3,4}$/.test(id) || pos + headerLen + size > tagEnd) { problems.push('damaged tag'); break; }
     const body = bytes.subarray(pos + headerLen, pos + headerLen + size);
     pos += headerLen + size;
 
@@ -115,56 +124,110 @@ function readId3v2At(bytes, offset, meta) {
     } else if (id.startsWith('T') && body.length > 1) {
       const val = decodeId3Text(body[0], body.subarray(1));
       if (val) meta[id] = val;
+    } else if (id === 'PRIV' && latin1(body, 0, 4) === 'XMP\0') {
+      copyMeta(meta, parseXmpXml(utf8(body, 4)));
+    } else if (size) {
+      others.add(id);
     }
   }
+  if (others.size) appendMeta(meta, 'OtherTags', [...others].join(', '));
   if (picCount) meta.CoverArt = `${picCount} embedded image${picCount > 1 ? 's' : ''}`;
   return tagEnd + ((flags & 0x10) ? 10 : 0);
 }
 
+/** Where the ID3v2 tags at the front end. */
+function skipId3v2(bytes) {
+  let at = 0;
+  while (at + 10 <= bytes.length && ascii(bytes, at, at + 3) === 'ID3') {
+    at += 10 + syncsafe(bytes, at + 6) + ((bytes[at + 5] & 0x10) ? 10 : 0);
+    if (at > bytes.length) throw new Error('the id3 tag is cut short');
+  }
+  return at;
+}
+
+/** The tags after the sound, last one first, as { kind, start, end }. They can be stacked in any order. */
+function trailingTags(bytes, from) {
+  const tags = [];
+  let end = bytes.length;
+  const has = (text, before) => end - before >= from && ascii(bytes, end - before, end - before + text.length) === text;
+  for (;;) {
+    let kind = '';
+    let size = 0;
+    if (has('TAG', 128)) {
+      [kind, size] = ['id3v1', 128];
+      if (has('TAG+', 355)) size = 355;
+    } else if (has('APETAGEX', 32)) {
+      kind = 'ape';
+      size = u32le(bytes, end - 20) + ((u32le(bytes, end - 12) & 0x80000000) ? 32 : 0);
+    } else if (has('LYRICS200', 9)) {
+      kind = 'lyrics';
+      size = Number(ascii(bytes, end - 15, end - 9)) + 15;
+      if (ascii(bytes, end - size, end - size + 11) !== 'LYRICSBEGIN') size = 0;
+    } else if (has('LYRICSEND', 9)) {
+      kind = 'lyrics';
+      const start = latin1(bytes, Math.max(from, end - 5120), end).lastIndexOf('LYRICSBEGIN');
+      if (start >= 0) size = Math.min(end - from, 5120) - start;
+    } else if (has('3DI', 10)) {
+      kind = 'id3v2';
+      size = syncsafe(bytes, end - 4) + 20;
+    }
+    if (!(size > 0) || end - size < from) {
+      if (kind) throw new Error('a tag at the end is damaged');
+      return tags;
+    }
+    tags.push({ kind, start: end - size, end });
+    end -= size;
+  }
+}
+
+function readApeTag(bytes, { start, end }, meta) {
+  let at = end - u32le(bytes, end - 20);
+  for (let n = u32le(bytes, end - 16); n > 0 && at + 8 < end - 32; n--) {
+    const size = u32le(bytes, at);
+    const text = (u32le(bytes, at + 4) & 6) === 0;
+    const nul = bytes.indexOf(0, at + 8);
+    if (nul < 0 || at < start || nul + 1 + size > end - 32) throw new Error('the ape tag is damaged');
+    const key = ascii(bytes, at + 8, nul);
+    if (key && size && !Object.hasOwn(meta, key)) meta[key] = text ? utf8(bytes, nul + 1, nul + 1 + size).replace(/\0/g, ', ').trim() : `${size} bytes`;
+    at = nul + 1 + size;
+  }
+}
+
 function readMp3Meta(bytes) {
   const meta = newMeta();
+  const problems = [];
   let pos = 0;
   while (pos + 10 <= bytes.length && ascii(bytes, pos, pos + 3) === 'ID3') {
-    const next = readId3v2At(bytes, pos, meta);
+    const next = readId3v2At(bytes, pos, meta, problems);
     if (next <= pos) break;
     pos = next;
   }
-  // Trailing ID3v1 (last 128 bytes).
-  if (bytes.length >= 128 && ascii(bytes, bytes.length - 128, bytes.length - 125) === 'TAG') {
-    const b = bytes.subarray(bytes.length - 128);
-    const str = (s, e) => latin1(b, s, e).replace(/\0+$/g, '').trim();
-    if (!meta.Title && str(3, 33)) meta.Title = str(3, 33);
-    if (!meta.Artist && str(33, 63)) meta.Artist = str(33, 63);
-    if (!meta.Album && str(63, 93)) meta.Album = str(63, 93);
-    if (!meta.Year && str(93, 97)) meta.Year = str(93, 97);
-    const cmt = str(97, b[125] === 0 ? 125 : 127);
-    if (!meta.Comment && cmt) meta.Comment = cmt;
+  try {
+    for (const tag of trailingTags(bytes, skipId3v2(bytes))) {
+      if (tag.kind === 'ape') readApeTag(bytes, tag, meta);
+      else if (tag.kind === 'lyrics') meta.Lyrics = 'present';
+      else if (tag.kind === 'id3v2') readId3v2At(bytes, tag.start, meta, problems);
+      else {
+        const b = bytes.subarray(tag.end - 128, tag.end);
+        const str = (s, e) => latin1(b, s, e).replace(/\0+$/g, '').trim();
+        if (!meta.Title && str(3, 33)) meta.Title = str(3, 33);
+        if (!meta.Artist && str(33, 63)) meta.Artist = str(33, 63);
+        if (!meta.Album && str(63, 93)) meta.Album = str(63, 93);
+        if (!meta.Year && str(93, 97)) meta.Year = str(93, 97);
+        const cmt = str(97, b[125] === 0 ? 125 : 127);
+        if (!meta.Comment && cmt) meta.Comment = cmt;
+      }
+    }
+  } catch (err) {
+    problems.push(err);
   }
-  // Trailing APEv2 tag (either at EOF or right before ID3v1).
-  const endBeforeId3v1 = bytes.length >= 128 && ascii(bytes, bytes.length - 128, bytes.length - 125) === 'TAG'
-    ? bytes.length - 128 : bytes.length;
-  if (endBeforeId3v1 >= 32 && ascii(bytes, endBeforeId3v1 - 32, endBeforeId3v1 - 24) === 'APETAGEX') {
-    meta.APETag = 'present';
-  }
-  return { meta, failed: false, encrypted: false, warnings: [] };
+  return { meta, failed: problems.length > 0, encrypted: false, warnings: [] };
 }
 
 export function stripMp3Lossless(bytes) {
-  let start = 0;
-  while (start + 10 <= bytes.length && ascii(bytes, start, start + 3) === 'ID3') {
-    const flags = bytes[start + 5];
-    const next = start + 10 + syncsafe(bytes, start + 6) + ((flags & 0x10) ? 10 : 0);
-    if (next <= start || next > bytes.length) break;
-    start = next;
-  }
-  let end = bytes.length;
-  if (end - start >= 128 && ascii(bytes, end - 128, end - 125) === 'TAG') end -= 128;
-  if (end - start >= 32 && ascii(bytes, end - 32, end - 24) === 'APETAGEX') {
-    const apeSize = u32le(bytes, end - 20);
-    const apeFlags = u32le(bytes, end - 12);
-    const total = apeSize + ((apeFlags & 0x80000000) ? 32 : 0);
-    if (total > 0 && end - total >= start) end -= total;
-  }
+  const start = skipId3v2(bytes);
+  const end = trailingTags(bytes, start).at(-1)?.start ?? bytes.length;
+  if (end - start < 4) throw new Error('no sound was found in this mp3');
   return { bytes: bytes.slice(start, end), type: 'audio/mpeg', note: 'lossless' };
 }
 
@@ -206,9 +269,11 @@ function parseVorbisComment(buf, offset, meta) {
 }
 
 function readFlacMeta(bytes) {
-  const meta = newMeta();
+  // Some programs put ID3 tags around a FLAC file.
+  const { meta, failed } = readMp3Meta(bytes);
+  if (failed) return { meta, failed, encrypted: false, warnings: [] };
   let picCount = 0;
-  let pos = 4;
+  let pos = skipId3v2(bytes) + 4;
   while (pos + 4 <= bytes.length) {
     const hdr = bytes[pos];
     const last = (hdr & 0x80) !== 0;
@@ -225,11 +290,13 @@ function readFlacMeta(bytes) {
   return { meta, failed: false, encrypted: false, warnings: [] };
 }
 
-export function stripFlacLossless(bytes) {
+export function stripFlacLossless(source) {
+  const start = skipId3v2(source);
+  const bytes = source.subarray(start, trailingTags(source, start).at(-1)?.start ?? source.length);
   if (ascii(bytes, 0, 4) !== 'fLaC') throw new Error('not a valid flac file');
   const keptBlocks = [];
   let pos = 4;
-  let audioStart = 4;
+  let audioStart = 0;
   while (pos + 4 <= bytes.length) {
     const hdr = bytes[pos];
     const last = (hdr & 0x80) !== 0;
@@ -242,7 +309,7 @@ export function stripFlacLossless(bytes) {
     pos = end;
     if (last) { audioStart = pos; break; }
   }
-  if (!keptBlocks.length) throw new Error('flac is missing STREAMINFO');
+  if (!keptBlocks.length || !audioStart) throw new Error('flac is missing STREAMINFO');
   for (let i = 0; i < keptBlocks.length; i++) {
     keptBlocks[i][0] = (keptBlocks[i][0] & 0x7f) | (i === keptBlocks.length - 1 ? 0x80 : 0);
   }
@@ -268,6 +335,7 @@ function parseOggPages(bytes) {
     pages.push({ start: pos, end, headerType, serial, seq, segCount, dataStart, bodyLen });
     pos = end;
   }
+  pages.damaged = pos < bytes.length;
   return pages;
 }
 
@@ -297,20 +365,23 @@ function collectOggPackets(bytes, pages, serial, startIdx, targetCount) {
   return { packets, lastIdx, complete: curParts.length === 0 };
 }
 
+/** Page numbers where a stream begins. A file can hold several, side by side or one after another. */
+const oggStreams = pages => pages.flatMap((pg, i) => (pg.headerType & 0x02 ? [i] : []));
+
 function readOggMeta(bytes) {
   const meta = newMeta();
   const pages = parseOggPages(bytes);
-  if (pages.length < 2) return { meta, failed: false, encrypted: false, warnings: [] };
-  const firstSerial = pages[0].serial;
-  const { packets } = collectOggPackets(bytes, pages, firstSerial, 1, 1);
-  const pkt = packets[0];
-  if (!pkt) return { meta, failed: false, encrypted: false, warnings: [] };
-  if (pkt.length >= 8 && ascii(pkt, 0, 8) === 'OpusTags') {
-    parseVorbisComment(pkt, 8, meta);
-  } else if (pkt.length >= 7 && pkt[0] === 3 && ascii(pkt, 1, 7) === 'vorbis') {
-    parseVorbisComment(pkt, 7, meta);
+  const starts = oggStreams(pages);
+  let failed = pages.damaged || !starts.length;
+  for (const at of starts) {
+    const [pkt] = collectOggPackets(bytes, pages, pages[at].serial, at + 1, 1).packets;
+    const found = newMeta();
+    if (pkt && ascii(pkt, 0, 8) === 'OpusTags') parseVorbisComment(pkt, 8, found);
+    else if (pkt && pkt[0] === 3 && ascii(pkt, 1, 7) === 'vorbis') parseVorbisComment(pkt, 7, found);
+    else failed = true; // another codec, whose tags are not read here
+    for (const key of Object.keys(found)) appendMeta(meta, key, found[key], ' | ');
   }
-  return { meta, failed: false, encrypted: false, warnings: [] };
+  return { meta, failed, encrypted: false, warnings: [] };
 }
 
 /** Pack one or more header packets into valid Ogg page(s) (granule=0 on completing pages, -1 on spans). */
@@ -354,6 +425,9 @@ function buildOggHeaderPages(templateHeader, startSeq, packets) {
 export function stripOggLossless(bytes) {
   const pages = parseOggPages(bytes);
   if (pages.length < 2) throw new Error('invalid ogg stream');
+  if (pages.damaged) throw new Error('this ogg file is damaged or cut short');
+  // Each stream has tags of its own, and only the first one's would be removed.
+  if (oggStreams(pages).length !== 1) throw new Error('ogg files with more than one stream are not supported');
   const firstSerial = pages[0].serial;
   const firstHdrIdx = pages.findIndex((pg, idx) => idx > 0 && pg.serial === firstSerial);
   if (firstHdrIdx < 0) throw new Error('invalid ogg stream');
@@ -419,66 +493,117 @@ const RIFF_INFO_KEYS = {
   IPRD: 'Album', ISRC: 'Source', ITCH: 'Technician', ISBJ: 'Subject', IKEY: 'Keywords',
 };
 
+// What a player needs. Everything else in the file is a tag, a note, or something only its maker reads.
+const WAV_KEEP = new Set(['fmt ', 'fact', 'data', 'cue ', 'smpl', 'inst', 'slnt', 'LIST wavl']);
+const AVI_KEEP = new Set(['LIST hdrl', 'avih', 'LIST strl', 'strh', 'strf', 'indx', 'vprp', 'LIST odml', 'dmlh', 'LIST movi', 'idx1']);
+const AVI_LISTS = new Set(['LIST hdrl', 'LIST strl', 'LIST odml']);
+
+/** Chunks in [start, end) as { id, at, data, end }. id is "LIST INFO" for a list of that kind. Throws when one is cut short. */
+function* riffChunks(bytes, start, end) {
+  for (let at = start; at + 8 <= end;) {
+    const declared = u32le(bytes, at + 4);
+    const size = declared === 0xffffffff ? end - at - 8 : declared; // written by a program that could not go back
+    if (at + 8 + size > end) throw new Error('riff chunk is cut short');
+    let id = ascii(bytes, at, at + 4);
+    if (id === 'LIST' && size >= 4) id += ` ${ascii(bytes, at + 8, at + 12)}`;
+    const next = Math.min(at + 8 + size + (size % 2), end);
+    yield { id, at, data: bytes.subarray(at + 8, at + 8 + size), end: next };
+    at = next;
+  }
+}
+
+/** The RIFF blocks of a file. Long AVI files have several. */
+function riffForms(bytes) {
+  const forms = [];
+  for (let at = 0; at + 12 <= bytes.length && ascii(bytes, at, at + 4) === 'RIFF';) {
+    const size = u32le(bytes, at + 4);
+    // Recorders that were cut off leave the size at 0.
+    const end = size >= 4 && at + 8 + size <= bytes.length ? at + 8 + size : bytes.length;
+    forms.push({ start: at + 12, end });
+    at = end + (end % 2);
+  }
+  return forms;
+}
+
 function readRiffMeta(bytes) {
   const meta = newMeta();
-  for (let at = 12; at + 8 <= bytes.length;) {
-    const id = ascii(bytes, at, at + 4);
-    const size = u32le(bytes, at + 4);
-    if (at + 8 + size > bytes.length) break;
-    const data = bytes.subarray(at + 8, at + 8 + size);
-    if (id === 'LIST' && size >= 4 && ascii(data, 0, 4) === 'INFO') {
-      for (let p = 4; p + 8 <= data.length;) {
-        const subId = ascii(data, p, p + 4);
-        const subSize = u32le(data, p + 4);
-        if (p + 8 + subSize > data.length) break;
-        const val = utf8(data, p + 8, p + 8 + subSize).replace(/\0+$/g, '').trim();
-        if (val) meta[Object.hasOwn(RIFF_INFO_KEYS, subId) ? RIFF_INFO_KEYS[subId] : subId] = val;
-        p += 8 + subSize + (subSize % 2);
+  const problems = [];
+  const others = new Set();
+  const isAvi = ascii(bytes, 8, 12) === 'AVI ';
+  const keep = isAvi ? AVI_KEEP : WAV_KEEP;
+  const read = (start, end) => {
+    for (const { id, at, data, end: next } of riffChunks(bytes, start, end)) {
+      if (id === 'LIST INFO') {
+        for (const sub of riffChunks(data, 4, data.length)) {
+          const val = utf8(sub.data).replace(/\0+$/g, '').trim();
+          if (val) meta[Object.hasOwn(RIFF_INFO_KEYS, sub.id) ? RIFF_INFO_KEYS[sub.id] : sub.id] = val;
+        }
+      } else if (id === 'bext' && data.length >= 348) {
+        const s = (a, b) => latin1(data, a, b).replace(/\0+$/g, '').trim();
+        if (s(0, 256)) meta.Description = s(0, 256);
+        if (s(256, 288)) meta.Originator = s(256, 288);
+        if (s(288, 320)) meta.OriginatorReference = s(288, 320);
+        if (s(320, 330)) meta.OriginationDate = `${s(320, 330)} ${s(330, 338)}`.trim();
+      } else if (id === 'iXML') {
+        copyMeta(meta, parseXmpXml(utf8(data)));
+        const proj = utf8(data).match(/<PROJECT>([^<]+)<\/PROJECT>/i);
+        if (proj?.[1]?.trim()) meta.Project = proj[1].trim();
+      } else if (id === '_PMX') {
+        copyMeta(meta, parseXmpXml(utf8(data)));
+      } else if ((id === 'id3 ' || id === 'ID3 ') && ascii(data, 0, 3) === 'ID3') {
+        readId3v2At(data, 0, meta, problems);
+      } else if (id === 'IDIT') {
+        meta.CreationDate = latin1(data).replace(/[\0\s]+$/g, '');
+      } else if (isAvi && AVI_LISTS.has(id)) {
+        read(at + 12, next);
+      } else if (!keep.has(id) && data.some(b => b !== 0)) {
+        others.add(id.trim());
       }
-    } else if (id === 'bext' && size >= 348) {
-      const s = (a, b) => latin1(data, a, b).replace(/\0+$/g, '').trim();
-      if (s(0, 256)) meta.Description = s(0, 256);
-      if (s(256, 288)) meta.Originator = s(256, 288);
-      if (s(288, 320)) meta.OriginatorReference = s(288, 320);
-      if (s(320, 330)) meta.OriginationDate = `${s(320, 330)} ${s(330, 338)}`.trim();
-    } else if (id === 'iXML') {
-      copyMeta(meta, parseXmpXml(utf8(data)));
-      const proj = utf8(data).match(/<PROJECT>([^<]+)<\/PROJECT>/i);
-      if (proj?.[1]?.trim()) meta.Project = proj[1].trim();
-    } else if (id === '_PMX') {
-      copyMeta(meta, parseXmpXml(utf8(data)));
-    } else if ((id === 'id3 ' || id === 'ID3 ') && ascii(data, 0, 3) === 'ID3') {
-      readId3v2At(data, 0, meta);
     }
-    at += 8 + size + (size % 2);
+  };
+  try {
+    for (const { start, end } of riffForms(bytes)) read(start, end);
+  } catch (err) {
+    problems.push(err);
   }
-  return { meta, failed: false, encrypted: false, warnings: [] };
+  others.delete('JUNK'); // filler, which a clean copy zeroes
+  if (others.size) meta.OtherChunks = [...others].join(', ');
+  return { meta, failed: problems.length > 0, encrypted: false, warnings: [] };
 }
 
 export function stripRiffLossless(bytes, type) {
-  const form = ascii(bytes, 8, 12);
+  if (type === 'video/x-msvideo') return stripAviInPlace(bytes, type);
   const chunks = [];
-  for (let at = 12; at + 8 <= bytes.length;) {
-    const id = ascii(bytes, at, at + 4);
-    const size = u32le(bytes, at + 4);
-    const padded = size + (size % 2);
-    if (at + 8 + size > bytes.length) throw new Error('riff chunk is cut short');
-    const isInfoList = id === 'LIST' && size >= 4 && ascii(bytes, at + 8, at + 12) === 'INFO';
-    const isMeta = isInfoList || ['bext', 'iXML', '_PMX', 'id3 ', 'ID3 ', 'DISP'].includes(id);
-    if (!isMeta) {
-      const end = Math.min(at + 8 + padded, bytes.length);
-      const chunk = bytes.subarray(at, end);
-      chunks.push(chunk);
-      if (chunk.length < 8 + padded) chunks.push(new Uint8Array([0]));
-    }
-    at += 8 + padded;
+  const [{ start, end }] = riffForms(bytes);
+  for (const chunk of riffChunks(bytes, start, end)) {
+    if (!WAV_KEEP.has(chunk.id)) continue;
+    chunks.push(bytes.subarray(chunk.at, chunk.end));
+    if ((chunk.end - chunk.at) % 2) chunks.push(new Uint8Array(1));
   }
   const body = concat(chunks);
+  if (!body.length) throw new Error('no sound was found in this wav');
   const header = new Uint8Array(12);
   header.set(encodeUtf8('RIFF'), 0);
   w32le(header, 4, 4 + body.length);
-  header.set(encodeUtf8(form), 8);
+  header.set(encodeUtf8('WAVE'), 8);
   return { bytes: concat([header, body]), type, note: 'lossless' };
+}
+
+/** AVI indexes hold positions in the file, so tags are turned into empty filler instead of being cut out. */
+function stripAviInPlace(bytes, type) {
+  const out = bytes.slice();
+  const forms = riffForms(bytes);
+  const clean = (start, end) => {
+    for (const { id, at, end: next } of riffChunks(bytes, start, end)) {
+      if (AVI_LISTS.has(id)) clean(at + 12, next);
+      else if (!AVI_KEEP.has(id)) {
+        out.set(encodeUtf8('JUNK'), at);
+        out.fill(0, at + 8, next);
+      }
+    }
+  };
+  for (const { start, end } of forms) clean(start, end);
+  return { bytes: out.slice(0, forms.at(-1).end), type, note: 'lossless' };
 }
 
 // ── MP4 / MOV / M4A (ISO BMFF) ──────────────────────────────────────────────
@@ -655,6 +780,19 @@ function readUdtaBox(b, start, end, meta) {
         if (child.type === '\xa9xyz') applyLocation(meta, text);
         else meta[MP4_ATOM_KEYS[child.type]] = text;
       }
+    } else if (child.type === 'loci') {
+      // 3GPP location: version, language, place name, role, then longitude and latitude in 16.16.
+      const nul = b.indexOf(0, child.dataStart + 6);
+      if (nul > 0 && nul + 10 <= child.end) {
+        const degrees = at => (u32be(b, at) | 0) / 65536;
+        meta.latitude = degrees(nul + 6);
+        meta.longitude = degrees(nul + 2);
+        const place = utf8(b, child.dataStart + 6, nul).trim();
+        if (place) meta.Location = place;
+      }
+    } else if (child.size > child.headerLen) {
+      const kind = child.type.replace(/[^\x20-\x7e]/g, '').trim();
+      if (kind) appendMeta(meta, 'UserData', kind);
     }
   }
 }
@@ -672,11 +810,12 @@ function readIsoMeta(bytes) {
     if (c && !meta.CreationDate) meta.CreationDate = c;
     if (m && !meta.ModifyDate) meta.ModifyDate = m;
   };
+  let failed = false;
   const walk = (start, end, depth) => {
     if (depth > 6) return;
     for (let pos = start; pos < end;) {
       const box = readBoxHeader(bytes, pos, end);
-      if (!box) break;
+      if (!box) { if (depth || isPlayerBox(bytes, pos)) failed = true; break; }
       pos = box.end;
       if (box.type === 'moov' || box.type === 'trak' || box.type === 'mdia') {
         walk(box.dataStart, box.end, depth + 1);
@@ -688,18 +827,25 @@ function readIsoMeta(bytes) {
         readMetaBox(bytes, box.dataStart, box.end, meta);
       } else if (box.type === 'uuid' && box.size >= 24 && hexBytes(bytes, box.dataStart, box.dataStart + 16) === XMP_UUID) {
         copyMeta(meta, parseXmpXml(utf8(bytes, box.dataStart + 16, box.end)));
+      } else if (isMakerBox(bytes, box, depth)) {
+        appendMeta(meta, 'UserData', box.type === 'uuid' ? 'uuid box' : box.type.trim());
       }
     }
   };
   walk(0, bytes.length, 0);
+  if (!childBox(bytes, 0, bytes.length, 'moov')) failed = true;
   const warnings = [];
   const tracks = movieTracks(bytes);
-  const data = tracks.filter(t => DATA_HANDLERS.has(t.handler)).length;
+  const names = new Set(tracks.flatMap(t => trackNames(bytes, t.box)).map(n => latin1(bytes, n.from, n.to).replace(/[^\x20-\x7e]/g, '').trim()));
+  for (const name of names) if (!name || /^(?:apple |core )?(?:media )?(?:video|sound|audio) ?(?:media )?(?:handler)?$/i.test(name)) names.delete(name);
+  if (names.size) meta.TrackNames = [...names].join(', ');
+  const data = tracks.filter(t => isDataTrack(t)).length;
   if (data) meta.SensorTrack = `${data} data track${data > 1 ? 's' : ''}, may log location throughout the recording`;
+  else if (dashcamBlocks(bytes).length) meta.SensorTrack = 'dashcam gps log';
   if (tracks.some(t => TEXT_HANDLERS.has(t.handler))) {
     warnings.push('has a subtitle track. some drones write their location there, and it is not removed');
   }
-  return { meta, failed: false, encrypted: false, warnings };
+  return { meta, failed, encrypted: false, warnings };
 }
 
 /** First child box of a type inside [start, end), or null. */
@@ -720,9 +866,11 @@ const handlerOf = (b, trak) => {
   return hdlr && hdlr.size >= hdlr.headerLen + 12 ? ascii(b, hdlr.dataStart + 8, hdlr.dataStart + 12) : '';
 };
 
-// Sensor recordings. Action cameras, drones and phones log GPS here many times a second.
-const DATA_HANDLERS = new Set(['meta', 'camm']);
-const TEXT_HANDLERS = new Set(['text', 'sbtl', 'subt']); // some drones write GPS as subtitles
+// Any other kind of track is a sensor recording. Action cameras, drones and phones log GPS there many times a second.
+const PLAYER_HANDLERS = new Set(['', 'vide', 'soun', 'tmcd', 'text', 'sbtl', 'subt', 'clcp', 'hint', 'auxv', 'pict', 'odsm', 'sdsm',
+  'subp', 'musi', 'MPEG', 'sprt']);
+const isDataTrack = track => !PLAYER_HANDLERS.has(track.handler);
+const TEXT_HANDLERS = new Set(['text', 'sbtl', 'subt', 'subp']); // some drones write GPS as subtitles
 
 /** Tracks of a movie as { box, handler }. */
 function movieTracks(b) {
@@ -735,6 +883,48 @@ function movieTracks(b) {
     if (box.type === 'trak') tracks.push({ box, handler: handlerOf(b, box) });
   }
   return tracks;
+}
+
+// What players read at the top of the file and in moov. The rest is left by the camera or editor.
+const TOP_BOXES = new Set(['ftyp', 'styp', 'moov', 'mdat', 'moof', 'mfra', 'sidx', 'ssix', 'wide', 'pdin']);
+const MOOV_BOXES = new Set(['mvhd', 'trak', 'mvex', 'iods', 'pssh', 'clip', 'ctab', 'cmov', 'rmra', 'prfl']);
+const FILLER = new Set(['free', 'skip']);
+const SPHERICAL_UUID = 'ffcc8263f8554a938814587a02521fdd'; // tells players that a video is 360 degrees
+
+const isPlayerBox = (b, pos) => TOP_BOXES.has(ascii(b, pos + 4, pos + 8));
+
+/** Whether a box holds something other than what a player needs. depth 0 is the top of the file, 1 is inside moov. */
+function isMakerBox(b, box, depth) {
+  if (FILLER.has(box.type)) return false;
+  if (box.type === 'uuid') return box.size < box.headerLen + 16 || hexBytes(b, box.dataStart, box.dataStart + 16) !== SPHERICAL_UUID;
+  if (depth === 0) return !TOP_BOXES.has(box.type);
+  return box.type === 'udta' || box.type === 'meta' || (depth === 1 && !MOOV_BOXES.has(box.type));
+}
+
+/** Where a track holds free text, such as "GoPro AVC encoder": its handler name and the encoder name. */
+function trackNames(b, trak) {
+  const spans = [];
+  const hdlr = boxPath(b, trak, 'mdia', 'hdlr');
+  if (hdlr && hdlr.dataStart + 24 < hdlr.end) spans.push({ from: hdlr.dataStart + 24, to: hdlr.end });
+  const stsd = handlerOf(b, trak) === 'vide' && boxPath(b, trak, 'mdia', 'minf', 'stbl', 'stsd');
+  for (let pos = stsd ? stsd.dataStart + 8 : 0; stsd && pos < stsd.end;) {
+    const entry = readBoxHeader(b, pos, stsd.end);
+    if (!entry) break;
+    if (entry.size >= 86) spans.push({ from: pos + 50, to: pos + 82 });
+    pos = entry.end;
+  }
+  return spans;
+}
+
+/** GPS logs that dashcams write between the frames, as [from, to] pairs. */
+function dashcamBlocks(b) {
+  const mark = encodeUtf8('freeGPS ');
+  const blocks = [];
+  for (let at = indexOfBytes(b, mark, 4); at >= 0; at = indexOfBytes(b, mark, at + 8)) {
+    const size = u32be(b, at - 4);
+    if (size >= 16 && size <= 1 << 20 && at - 4 + size <= b.length) blocks.push([at + 4, at - 4 + size]);
+  }
+  return blocks;
 }
 
 /** Where a track's samples sit in the file, as [from, to] pairs. Throws if its tables do not add up. */
@@ -770,115 +960,62 @@ function sampleRanges(b, trak) {
   return ranges;
 }
 
-/** Rebuild an ISO BMFF container box, dropping metadata boxes and zeroing header timestamps. */
 const ISO_CONTAINERS = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl', 'edts', 'dinf']);
 
-function rebuildIsoContainer(bytes, type, start, end, depth) {
-  const children = [];
-  for (let pos = start; pos < end;) {
-    const box = readBoxHeader(bytes, pos, end);
-    if (!box) break;
-    pos = box.end;
-    if (box.type === 'udta' || box.type === 'meta') continue;
-    if (box.type === 'trak' && DATA_HANDLERS.has(handlerOf(bytes, box))) continue;
-    if (box.type === 'uuid' && box.size >= 24 && hexBytes(bytes, box.dataStart, box.dataStart + 16) === XMP_UUID) continue;
-
-    if (ISO_CONTAINERS.has(box.type) && depth < 6) {
-      children.push(rebuildIsoContainer(bytes, box.type, box.dataStart, box.end, depth + 1));
-    } else if (box.type === 'mvhd' || box.type === 'tkhd' || box.type === 'mdhd') {
-      const copy = bytes.slice(box.start, box.end);
-      const ver = copy[box.headerLen];
-      if (ver === 1 && copy.length >= box.headerLen + 20) {
-        copy.fill(0, box.headerLen + 4, box.headerLen + 20);
-      } else if (ver === 0 && copy.length >= box.headerLen + 12) {
-        copy.fill(0, box.headerLen + 4, box.headerLen + 12);
-      }
-      children.push(copy);
-    } else {
-      children.push(bytes.subarray(box.start, box.end));
-    }
-  }
-  const body = concat(children);
-  const header = new Uint8Array(8);
-  w32be(header, 0, 8 + body.length);
-  header.set(encodeUtf8(type), 4);
-  return concat([header, body]);
+/** Turn a box into empty filler of the same size. */
+function blankBox(out, box) {
+  out.set(encodeUtf8('free'), box.start + 4);
+  out.fill(0, box.dataStart, box.end);
 }
 
-/** Update stco (32-bit) and co64 (64-bit) chunk offset tables inside a rebuilt moov buffer. */
-function patchChunkOffsets(moov, shiftFor) {
-  const walk = (start, end, depth) => {
-    if (depth > 6) return;
-    for (let pos = start; pos < end;) {
-      const box = readBoxHeader(moov, pos, end);
-      if (!box) break;
-      pos = box.end;
-      if (ISO_CONTAINERS.has(box.type)) {
-        walk(box.dataStart, box.end, depth + 1);
-      } else if (box.type === 'stco' && box.size >= 16) {
-        const count = u32be(moov, box.dataStart + 4);
-        for (let i = 0; i < count; i++) {
-          const at = box.dataStart + 8 + i * 4;
-          if (at + 4 > box.end) break;
-          w32be(moov, at, shiftFor(u32be(moov, at)));
-        }
-      } else if (box.type === 'co64' && box.size >= 16) {
-        const count = u32be(moov, box.dataStart + 4);
-        for (let i = 0; i < count; i++) {
-          const at = box.dataStart + 8 + i * 8;
-          if (at + 8 > box.end) break;
-          w64be(moov, at, shiftFor(u64be(moov, at)));
-        }
-      }
+/**
+ * Clean the boxes in [start, end) without moving a byte. Sample tables, fragments and indexes all hold
+ * positions in the file, so cutting something out could break the video.
+ */
+function cleanIsoBoxes(out, start, end, depth) {
+  for (let pos = start; pos < end;) {
+    const box = readBoxHeader(out, pos, end);
+    if (!box) {
+      if (depth === 0) return pos;
+      if (end - pos < 8) return end;
+      throw new Error('this video is damaged, so it cannot be cleaned');
     }
-  };
-  walk(8, moov.length, 1);
+    pos = box.end;
+    if (FILLER.has(box.type) || isMakerBox(out, box, depth)) {
+      blankBox(out, box);
+    } else if (box.type === 'trak' && isDataTrack({ handler: handlerOf(out, box) })) {
+      blankBox(out, box);
+    } else if (ISO_CONTAINERS.has(box.type) && depth < 7) {
+      if (box.type === 'trak') for (const { from, to } of trackNames(out, box)) out.fill(0, from, to);
+      cleanIsoBoxes(out, box.dataStart, box.end, depth + 1);
+    } else if (box.type === 'mvhd' || box.type === 'tkhd' || box.type === 'mdhd') {
+      const times = out[box.dataStart] === 1 ? 16 : 8;
+      out.fill(0, Math.min(box.dataStart + 4, box.end), Math.min(box.dataStart + 4 + times, box.end));
+    }
+  }
+  return end;
 }
 
 export function stripIsoLossless(source, type) {
-  let bytes = source;
+  if (!childBox(source, 0, source.length, 'moov')) throw new Error('missing moov box in media file');
   const tracks = movieTracks(source);
-  const sensors = tracks.filter(t => DATA_HANDLERS.has(t.handler));
-  if (sensors.length) {
-    // Dropping the track only hides its samples from players, so the samples go too.
-    if (childBox(source, 0, source.length, 'moof')) throw new Error('this fragmented video has a data track that cannot be removed here');
-    bytes = source.slice();
-    for (const { box } of sensors) for (const [from, to] of sampleRanges(source, box)) bytes.fill(0, from, to);
+  const sensors = tracks.filter(isDataTrack);
+  // Dropping the track only hides its samples from players, so the samples go too.
+  if (sensors.length && childBox(source, 0, source.length, 'moof')) {
+    throw new Error('this fragmented video has a data track that cannot be removed here');
   }
-  const topBoxes = [];
-  for (let pos = 0; pos < bytes.length;) {
-    const box = readBoxHeader(bytes, pos, bytes.length);
-    if (!box) break;
-    pos = box.end;
-    if (box.type === 'meta' || box.type === 'udta') continue;
-    if (box.type === 'uuid' && box.size >= 24 && hexBytes(bytes, box.dataStart, box.dataStart + 16) === XMP_UUID) continue;
-    const data = box.type === 'moov'
-      ? rebuildIsoContainer(bytes, 'moov', box.dataStart, box.end, 1)
-      : bytes.subarray(box.start, box.end);
-    topBoxes.push({ type: box.type, oldStart: box.start, oldEnd: box.end, data });
-  }
-  if (!topBoxes.some(b => b.type === 'moov')) throw new Error('missing moov box in media file');
-
-  let cursor = 0;
-  for (const tb of topBoxes) {
-    tb.newStart = cursor;
-    cursor += tb.data.length;
-  }
-
-  const shiftFor = oldOffset => {
-    for (const tb of topBoxes) {
-      if (oldOffset >= tb.oldStart && oldOffset < tb.oldEnd) return oldOffset + (tb.newStart - tb.oldStart);
-    }
-    return oldOffset;
-  };
-
-  for (const tb of topBoxes) {
-    if (tb.type === 'moov') patchChunkOffsets(tb.data, shiftFor);
-  }
+  const out = source.slice();
+  for (const { box } of sensors) for (const [from, to] of sampleRanges(source, box)) out.fill(0, from, to);
+  const dashcam = dashcamBlocks(source);
+  for (const [from, to] of dashcam) out.fill(0, from, to);
+  const end = cleanIsoBoxes(out, 0, out.length, 0);
+  if (end < out.length && isPlayerBox(source, end)) throw new Error('this video is cut short, so it cannot be cleaned');
   const caveats = [];
   if (sensors.length) caveats.push('sensor track removed');
+  if (dashcam.length) caveats.push('dashcam gps log removed');
   if (tracks.some(t => TEXT_HANDLERS.has(t.handler))) caveats.push('subtitles kept');
-  return { bytes: concat(topBoxes.map(tb => tb.data)), type, note: caveats.length ? `lossless (${caveats.join(', ')})` : 'lossless' };
+  // Whatever follows the last box, such as a camera's own log, is not part of the video.
+  return { bytes: out.slice(0, end), type, note: caveats.length ? `lossless (${caveats.join(', ')})` : 'lossless' };
 }
 
 // ── Unified media dispatch ──────────────────────────────────────────────────

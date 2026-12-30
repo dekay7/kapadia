@@ -7,12 +7,12 @@ import { readMediaMeta, stripMediaFile } from './media.js';
 import { copyMeta, detectType, newMeta } from './util.js';
 
 const MEDIA_FILE = /\.(?:jpe?g|jpe|jfif|png|gif|webp|svg|tiff?|heic|heif|avif|mp4|m4v|mov|m4a|mp3|wav|avi|flac|ogg)$/i;
-const OTHER_FILE = /(?:\/embeddings\/|\.(?:pdf|docx|xlsx|pptx|odt|ods|odp)$)/i;
+const OTHER_FILE = /(?:\/embeddings\/|^Versions\/|^Object \d+$|vbaProject\.bin$|\.(?:pdf|docx|xlsx|pptx|odt|ods|odp)$)/i;
 
 /** 'media' can be cleaned here, 'other' (attached documents, OLE objects) cannot, null is part of the document. */
 export function embeddedKind(name) {
   if (MEDIA_FILE.test(name)) return 'media';
-  return OTHER_FILE.test(name) ? 'other' : null;
+  return OTHER_FILE.test(name) && !name.endsWith('/') ? 'other' : null;
 }
 
 const STRIP_IMAGE = {

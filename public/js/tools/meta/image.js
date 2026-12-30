@@ -2,7 +2,7 @@
 import {
   ascii, concat, copyMeta, createBudget, decodeXmlEntities, encodeUtf8,
   extractXmlBlocks, extractXmlComments, inflate, latin1, MAX_INFLATE,
-  newMeta, parseXmpXml, stripXmlBlocks, stripXmlComments, stripXmlTags,
+  detectType, mapXmlTags, newMeta, parseXmpXml, stripXmlBlocks, stripXmlComments, stripXmlTags,
   u16be, u16le, u32be, u32le, utf8, w32le,
 } from './util.js';
 
@@ -40,36 +40,63 @@ async function readXmp(data, exifr) {
   return parsed;
 }
 
-/** Pull JPEG COM (0xFE) comments and detect non-normal EXIF orientation. */
+/** Skip compressed picture data from i up to the next real marker, or to end. */
+function skipJpegScan(b, i, end) {
+  while (i < end && !(b[i] === 0xff && b[i + 1] !== 0x00 && !(b[i + 1] >= 0xd0 && b[i + 1] <= 0xd7) && b[i + 1] !== 0xff)) i++;
+  return i;
+}
+
+/** What the EXIF reader leaves out: comments, plain XMP, other camera segments, and data after the picture. */
 function readJpegExtra(bytes) {
   const meta = newMeta();
   const comments = [];
+  const others = new Set();
+  let sawPicture = false;
   for (let i = 2; i + 1 < bytes.length;) {
     if (bytes[i] !== 0xff) break;
     while (i < bytes.length && bytes[i] === 0xff) i++;
     if (i >= bytes.length) break;
     const marker = bytes[i++];
-    if (marker === 0xd9 || marker === 0xda) break; // EOI or SOS
+    if (marker === 0xd9) { // EOI: phones put a short video or a second photo after it
+      const extra = bytes.subarray(i);
+      if (extra.some(b => b !== 0)) meta.TrailingData = `${extra.length} bytes after the picture`;
+      break;
+    }
     if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
     if (i + 2 > bytes.length) break;
     const len = u16be(bytes, i);
     if (len < 2 || i + len > bytes.length) break;
+    if (marker === 0xda) {
+      sawPicture = true;
+      i = skipJpegScan(bytes, i + len, bytes.length);
+      continue;
+    }
     if (marker === 0xfe) {
       const text = utf8(bytes, i + 2, i + len).replace(/\0/g, '').trim();
       if (text) comments.push(text);
     } else if (marker === 0xe1 && ascii(bytes, i + 2, i + 31) === 'http://ns.adobe.com/xap/1.0/\0') {
       copyMeta(meta, parseXmpXml(utf8(bytes, i + 31, i + len)));
+    } else if (isJpegMetadata(marker, bytes.subarray(i, i + len)) && bytes.subarray(i + 2, i + len).some(b => b !== 0 && b !== 0x20) && !JPEG_READ.has(ascii(bytes, i + 2, i + 6))) {
+      const name = latin1(bytes, i + 2, i + len).match(/^[\x20-\x7e]{2,30}/)?.[0].trim();
+      others.add(`APP${marker - 0xe0}${name ? ` (${name})` : ''}`);
     }
     i += len;
   }
   if (comments.length) meta.Comment = comments.join(' | ');
-  return meta;
+  if (others.size) meta.OtherSegments = [...others].join(', ');
+  return { meta, errors: sawPicture ? [] : ['the picture data was not found'] };
 }
+
+// Segments that are read elsewhere: EXIF, and IPTC inside "Photoshop 3.0".
+const JPEG_READ = new Set(['Exif', 'Phot']);
 
 /** Whether a JPEG segment is metadata. body starts at the two length bytes. */
 function isJpegMetadata(marker, body) {
   // EXIF/XMP (APP1), IPTC/Photoshop/Meta (APP3-APP13, APP15), comments (COM).
   if (marker === 0xfe || marker === 0xe1 || (marker >= 0xe3 && marker <= 0xed) || marker === 0xef) return true;
+  // APP0 and APP14 also carry previews and camera notes. Only the JFIF and Adobe headers affect the picture.
+  if (marker === 0xe0) return ascii(body, 2, 7) !== 'JFIF\0';
+  if (marker === 0xee) return ascii(body, 2, 7) !== 'Adobe';
   // Keep APP2 only for ICC color profiles; MPF/FlashPix/embedded previews go.
   return marker === 0xe2 && ascii(body, 2, 14) !== 'ICC_PROFILE\0';
 }
@@ -204,9 +231,10 @@ export function blankJpegMetadata(out, start, end) {
     const len = u16be(out, i);
     if (len < 2 || i + len > end) return false;
     if (isJpegMetadata(marker, out.subarray(i, i + len))) out.fill(0, i + 2, i + len);
+    else if (marker === 0xe0 && len > 16) out.fill(0, i + 16, i + len); // the small preview
     i += len;
-    if (marker === 0xda) { // Skip entropy-coded data up to the next real marker.
-      while (i < end && !(out[i] === 0xff && out[i + 1] !== 0x00 && !(out[i + 1] >= 0xd0 && out[i + 1] <= 0xd7))) i++;
+    if (marker === 0xda) {
+      i = skipJpegScan(out, i, end);
       if (i >= end) return true; // no EOI, but every segment was seen
     }
   }
@@ -217,6 +245,7 @@ export function blankJpegMetadata(out, start, end) {
 async function readPngChunks(bytes, exifr) {
   const meta = newMeta();
   const errors = [];
+  const others = new Set();
   const budget = createBudget();
   for (let at = 8; at + 12 <= bytes.length;) {
     const len = u32be(bytes, at);
@@ -273,13 +302,21 @@ async function readPngChunks(bytes, exifr) {
         if (Array.isArray(parsed.errors)) errors.push(...parsed.errors);
         const { errors: _bad, ...tags } = parsed;
         copyMeta(meta, tags);
+      } else if (kind === 'eXIf') {
+        others.add('EXIF');
+      } else if (!PNG_KEEP_CHUNKS.has(kind) && !PNG_HARMLESS.has(kind)) {
+        others.add(kind.replace(/[^\x20-\x7e]/g, '?'));
       }
     } catch (err) {
       errors.push(err);
     }
     at = dataEnd + 4;
-    if (kind === 'IEND') break;
+    if (kind === 'IEND') {
+      if (bytes.subarray(at).some(b => b !== 0)) meta.TrailingData = `${bytes.length - at} bytes after the picture`;
+      break;
+    }
   }
+  if (others.size) meta.OtherChunks = [...others].join(', ');
   return { meta, errors };
 }
 
@@ -287,6 +324,8 @@ const PNG_KEEP_CHUNKS = new Set([
   'IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'sBIT', 'bKGD', 'pHYs',
   'acTL', 'fcTL', 'fdAT', // APNG animation chunks
 ]);
+
+const PNG_HARMLESS = new Set(['hIST', 'sPLT', 'cICP', 'mDCV', 'cLLI', 'sTER', 'oFFs']);
 
 /** Losslessly strip PNG metadata chunks (tEXt, zTXt, iTXt, eXIf, tIME, private chunks). */
 export function stripPngLossless(bytes) {
@@ -308,14 +347,21 @@ export function stripPngLossless(bytes) {
   return concat(out);
 }
 
+const WEBP_KEEP = new Set(['VP8 ', 'VP8L', 'VP8X', 'ALPH', 'ANIM', 'ANMF', 'ICCP']);
+
+/** Where the picture ends, by its own count. */
+const webpEnd = b => Math.min(b.length, 8 + u32le(b, 4) + (u32le(b, 4) % 2));
+
 /** Pull EXIF and XMP chunks out of WebP RIFF container. */
 async function readWebp(bytes, exifr) {
   const meta = newMeta();
   const errors = [];
-  for (let at = 12; at + 8 <= bytes.length;) {
+  const others = new Set();
+  const fileEnd = webpEnd(bytes);
+  for (let at = 12; at + 8 <= fileEnd;) {
     const id = ascii(bytes, at, at + 4);
     const size = u32le(bytes, at + 4);
-    if (at + 8 + size > bytes.length) { errors.push('the file is cut short'); break; }
+    if (at + 8 + size > fileEnd) { errors.push('the file is cut short'); break; }
     let data = bytes.subarray(at + 8, at + 8 + size);
     try {
       if (id === 'EXIF' && exifr?.parse) {
@@ -326,27 +372,32 @@ async function readWebp(bytes, exifr) {
         copyMeta(meta, tags);
       } else if (id === 'XMP ') {
         copyMeta(meta, await readXmp(data, exifr));
+      } else if (!WEBP_KEEP.has(id)) {
+        others.add(id.replace(/[^\x20-\x7e]/g, '?'));
       }
     } catch (err) {
       errors.push(err);
     }
     at += 8 + size + (size % 2);
   }
+  if (others.size) meta.OtherChunks = [...others].join(', ');
+  if (bytes.subarray(fileEnd).some(b => b !== 0)) meta.TrailingData = `${bytes.length - fileEnd} bytes after the picture`;
   return { meta, errors };
 }
 
-/** Losslessly strip EXIF and XMP chunks from a WebP RIFF container. */
+/** Losslessly strip everything but the picture from a WebP RIFF container. */
 export function stripWebpLossless(bytes) {
   if (bytes.length < 12 || ascii(bytes, 0, 4) !== 'RIFF' || ascii(bytes, 8, 12) !== 'WEBP') {
     throw new Error('not a valid webp');
   }
   const chunks = [];
-  for (let at = 12; at + 8 <= bytes.length;) {
+  const fileEnd = webpEnd(bytes);
+  for (let at = 12; at + 8 <= fileEnd;) {
     const id = ascii(bytes, at, at + 4);
     const size = u32le(bytes, at + 4);
     const padded = size + (size % 2);
-    if (at + 8 + size > bytes.length) throw new Error('webp chunk is cut short');
-    if (id !== 'EXIF' && id !== 'XMP ') {
+    if (at + 8 + size > fileEnd) throw new Error('webp chunk is cut short');
+    if (WEBP_KEEP.has(id)) {
       const end = Math.min(at + 8 + padded, bytes.length);
       const copy = bytes.slice(at, end);
       if (id === 'VP8X' && copy.length >= 12) {
@@ -359,6 +410,7 @@ export function stripWebpLossless(bytes) {
     at += 8 + padded;
   }
   const body = concat(chunks);
+  if (!body.length) throw new Error('no picture was found in this webp');
   const header = new Uint8Array(12);
   header.set(encodeUtf8('RIFF'), 0);
   w32le(header, 4, 4 + body.length);
@@ -379,17 +431,25 @@ function readGifSubBlocks(b, pos) {
   throw new Error('gif block terminator missing');
 }
 
+// Loop counts and the color profile. Editors store IPTC, Photoshop data and more in blocks of their own.
+const GIF_KEEP_APPS = new Set(['NETSCAPE2.0', 'ANIMEXTS1.0', 'ICCRGBG1012']);
+
 /** Inspect GIF comments and XMP Application Extensions. */
 async function readGif(bytes, exifr) {
   const meta = newMeta();
   const comments = [];
+  const others = new Set();
+  const errors = [];
   if (bytes.length < 13) return { meta, errors: ['gif header is cut short'] };
   const packed = bytes[10];
   let pos = 13 + ((packed & 0x80) ? 3 * (1 << ((packed & 0x07) + 1)) : 0);
 
   while (pos < bytes.length) {
     const intro = bytes[pos++];
-    if (intro === 0x3b) break; // Trailer
+    if (intro === 0x3b) { // Trailer
+      if (bytes.subarray(pos).some(b => b !== 0)) meta.TrailingData = `${bytes.length - pos} bytes after the picture`;
+      break;
+    }
     if (intro === 0x2c) { // Image Descriptor
       if (pos + 9 > bytes.length) break;
       const lct = bytes[pos + 8];
@@ -421,17 +481,20 @@ async function readGif(bytes, exifr) {
             pos = readGifSubBlocks(bytes, pos).next;
           }
         } else {
+          if (!GIF_KEEP_APPS.has(appId)) others.add(appId.replace(/[^\x20-\x7e]/g, '?'));
           pos = readGifSubBlocks(bytes, pos).next;
         }
       } else {
         pos = readGifSubBlocks(bytes, pos).next;
       }
     } else {
+      errors.push('unexpected gif block');
       break;
     }
   }
   if (comments.length) meta.Comment = comments.join(' | ');
-  return { meta, errors: [] };
+  if (others.size) meta.ApplicationData = [...others].join(', ');
+  return { meta, errors };
 }
 
 /** Losslessly strip GIF comments and XMP extensions while keeping frames & animation. */
@@ -467,7 +530,7 @@ export function stripGifLossless(bytes) {
           pos = trailerEnd >= 0 ? pos + trailerEnd + 3 : readGifSubBlocks(bytes, pos).next;
         } else {
           pos = readGifSubBlocks(bytes, pos).next;
-          out.push(bytes.subarray(start, pos));
+          if (GIF_KEEP_APPS.has(appId)) out.push(bytes.subarray(start, pos));
         }
       } else {
         pos = readGifSubBlocks(bytes, pos).next;
@@ -497,9 +560,12 @@ function stripXpacketPi(text) {
   return parts.join('');
 }
 
-const DATA_IMAGE = /data:image\/(?:jpe?g|png|webp|gif)\s*;\s*base64\s*,([A-Za-z0-9+/=\s]+)/gi;
+// Inkscape writes line breaks in the data as &#10;, and some tools percent-encode it.
+const DATA_IMAGE = /data:image\/[\w.+-]+(?:\s*;\s*[\w-]+=[^;,"'\s]*)*\s*;\s*base64\s*,((?:[A-Za-z0-9+/=\s]|&#x?[0-9a-f]+;|%[0-9a-f]{2})+)/gi;
 
-const fromBase64 = text => Uint8Array.from(atob(text.replace(/\s+/g, '')), c => c.charCodeAt(0));
+const fromBase64 = text => Uint8Array.from(atob(decodeXmlEntities(text)
+  .replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+  .replace(/\s+/g, '')), c => c.charCodeAt(0));
 
 function toBase64(bytes) {
   let bin = '';
@@ -507,14 +573,22 @@ function toBase64(bytes) {
   return btoa(bin);
 }
 
+const STRIP_INSIDE_SVG = {
+  'image/jpeg': bytes => stripJpegLossless(bytes, JPEG_KEEP_ORIENTATION),
+  'image/png': stripPngLossless,
+  'image/webp': stripWebpLossless,
+  'image/gif': stripGifLossless,
+  'image/svg+xml': bytes => stripSvgLossless(bytes),
+};
+
 /** Clean every picture stored inside the SVG as a data: URL. Throws rather than keep one that cannot be read. */
 function stripDataImages(text) {
-  return text.replace(DATA_IMAGE, (_url, data) => {
+  return text.replace(DATA_IMAGE, (url, data) => {
     const bytes = fromBase64(data);
-    if (bytes[0] === 0xff) return `data:image/jpeg;base64,${toBase64(stripJpegLossless(bytes, JPEG_KEEP_ORIENTATION))}`;
-    if (bytes[0] === 0x89) return `data:image/png;base64,${toBase64(stripPngLossless(bytes))}`;
-    if (ascii(bytes, 0, 4) === 'RIFF') return `data:image/webp;base64,${toBase64(stripWebpLossless(bytes))}`;
-    return `data:image/gif;base64,${toBase64(stripGifLossless(bytes))}`;
+    const type = detectType(bytes);
+    if (!type) return url; // bitmaps and icons, which have no place for metadata
+    if (!Object.hasOwn(STRIP_INSIDE_SVG, type)) throw new Error(`the svg holds a ${type.split('/')[1]} picture that cannot be cleaned here`);
+    return `data:${type};base64,${toBase64(STRIP_INSIDE_SVG[type](bytes))}`;
   });
 }
 
@@ -525,8 +599,9 @@ async function readDataImages(text, exifr) {
   for (const [, data] of text.matchAll(DATA_IMAGE)) {
     try {
       const bytes = fromBase64(data);
-      const type = bytes[0] === 0xff ? 'image/jpeg' : bytes[0] === 0x89 ? 'image/png'
-        : ascii(bytes, 0, 4) === 'RIFF' ? 'image/webp' : 'image/gif';
+      const type = detectType(bytes);
+      if (!type) continue;
+      if (!type.startsWith('image/')) throw new Error('not a picture');
       const found = await readImageMeta(bytes, type, exifr);
       if (found.failed) errors.push('embedded picture');
       for (const key of Object.keys(found.meta)) {
@@ -568,34 +643,48 @@ function readSvg(bytes) {
   const comments = extractXmlComments(text);
   if (comments.length) meta.Comment = comments.join(' | ');
 
-  const attrs = [
-    ['inkscape:export-filename', 'ExportFilename'],
-    ['sodipodi:docname', 'DocName'],
-    ['inkscape:version', 'Software'],
-    ['data-name', 'DocumentName'],
-  ];
-  for (const [attr, key] of attrs) {
-    const re = new RegExp(`\\b${attr}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i');
-    const m = text.match(re);
-    const val = decodeXmlEntities(m?.[1] ?? m?.[2] ?? '').trim();
-    if (val && !Object.hasOwn(meta, key)) meta[key] = val;
-  }
+  const names = { 'inkscape:export-filename': 'ExportFilename', 'sodipodi:docname': 'DocName', 'inkscape:version': 'Software', 'data-name': 'DocumentName' };
+  const paths = new Set();
+  mapXmlTags(text, (_tag, attr, raw) => {
+    const value = decodeXmlEntities(raw).trim();
+    if (isLocalLink(attr, value)) paths.add(value);
+    else if (value && Object.hasOwn(names, attr) && !Object.hasOwn(meta, names[attr])) meta[names[attr]] = value;
+  });
+  if (paths.size) meta.SavedPath = [...paths].join(', ');
+  const ai = illustratorPrefix(text);
+  if (ai && new RegExp(`<${ai}:\\w`, 'i').test(text)) meta.IllustratorData = 'present';
   return { meta, errors: [] };
 }
+
+// A link to a file on the author's own disk, with the folders it sits in.
+const LOCAL_LINK = /^(?:file:|[a-z]:[\\/]|\\\\)/i;
+const isLocalLink = (attr, value) => (attr === 'href' || attr === 'xlink:href') && LOCAL_LINK.test(value);
+
+// What drawing programs add to a tag for themselves.
+const EDITOR_ATTR = /^(?:(?:inkscape|sodipodi|sketch):|data-name$)/;
+
+/** The prefix of Illustrator's private elements, which can hold the whole original drawing. */
+const illustratorPrefix = text => text.match(/xmlns:([\w-]+)\s*=\s*["'](?:&ns_ai;|https?:\/\/ns\.adobe\.com\/AdobeIllustrator\/[^"']*)["']/i)?.[1].toLowerCase();
 
 /** Strip SVG metadata blocks (including namespaced & top-level XMP/RDF), xpacket PIs, comments, and editor attributes. */
 export function stripSvgLossless(bytes) {
   let text = utf8(bytes);
   text = stripXmlComments(text);
   text = stripXpacketPi(text);
+  const ai = illustratorPrefix(text);
   text = stripXmlBlocks(text, (full, local) => (
+    (ai && full.startsWith(`${ai}:`)) ||
     local === 'metadata' || local === 'xmpmeta' || local === 'rdf' ||
     local === 'desc' || local === 'title' || full === 'sodipodi:namedview'
   ));
-  text = text
-    .replace(/\s+(?:inkscape|sodipodi|sketch):[a-zA-Z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')
-    .replace(/\s+data-name\s*=\s*(?:"[^"]*"|'[^']*')/gi, '');
-  return encodeUtf8(stripDataImages(text));
+  text = mapXmlTags(text, (_tag, attr, value) => {
+    if (EDITOR_ATTR.test(attr)) return null;
+    return isLocalLink(attr, value) ? value.split(/[\\/]/).pop() : undefined;
+  });
+  const clean = encodeUtf8(stripDataImages(text));
+  // A broken file can hide a block from the steps above. Never call that clean.
+  if (Object.keys(readSvg(clean).meta).length) throw new Error('this svg is damaged, so its metadata could not be removed');
+  return clean;
 }
 
 /** Inspect metadata for any supported image format. */
@@ -634,7 +723,11 @@ export async function readImageMeta(bytes, type, exifr) {
         const { errors: _bad, ...tags } = fromExifr;
         copyMeta(meta, tags);
       }
-      if (type === 'image/jpeg') copyMeta(meta, readJpegExtra(bytes));
+      if (type === 'image/jpeg') {
+        const extra = readJpegExtra(bytes);
+        copyMeta(meta, extra.meta);
+        errs.push(...extra.errors);
+      }
       // exifr skips the XMP packet in HEIC and AVIF containers.
       if (type === 'image/heic' || type === 'image/avif') {
         const text = latin1(bytes);
