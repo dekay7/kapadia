@@ -501,10 +501,8 @@ function start() {
       ['network', r.finished ? info.asOrganization || info.asn : null],
       ['location', r.finished ? [info.city, info.country].filter(Boolean).join(', ') : null],
     ]);
-    if (details.childNodes.length) {
-      nodes.push(active
-        ? el('details', '', el('summary', '', 'connection details'), details)
-        : details);
+    if (active && details.childNodes.length) {
+      nodes.push(el('details', '', el('summary', '', 'connection details'), details));
     }
     $('out').replaceChildren(...nodes);
   }
@@ -581,7 +579,6 @@ function start() {
   };
   button.addEventListener('click', () => { if (!stop()) test(); });
   addEventListener('kapadia:cancel', e => { if (stop()) e.preventDefault(); });
-  loadInfo();
 }
 
 if (typeof document !== 'undefined') start();
