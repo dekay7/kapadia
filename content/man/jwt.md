@@ -10,7 +10,7 @@ Opens up a JSON Web Token (a common web login token) so you can read the data in
 
 Paste a token into the box (or click **try example**). The tool displays the token's header, its readable payload data, and whether it is still valid or expired.
 
-Note: this tool only reads the token - it cannot check whether the token's cryptographic signature is authentic.
+Note: this tool only reads the token. It cannot check whether the token's cryptographic signature is authentic.
 
 ## Privacy
 

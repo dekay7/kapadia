@@ -10,7 +10,7 @@ Breaks down a terminal command into plain English and flags common warning signs
 
 Paste a command you found online (or click **load example**) and click **check command**. The tool lists what the command would do step by step and highlights risky patterns like downloading and running scripts from the internet or asking for administrator access.
 
-No tool can guarantee a command is safe - always make sure you trust the source.
+No tool can guarantee a command is safe, so always make sure you trust the source.
 
 ## Privacy
 

@@ -4,7 +4,7 @@ desc: see what your browser reveals
 order: 3
 ---
 
-Shows the basic details every website can see when you visit it - like your public IP address, browser type, screen size, language, and timezone.
+Shows the basic details every website can see when you visit it, such as your public IP address, browser type, screen size, language, and timezone.
 
 ## How it works
 

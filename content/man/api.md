@@ -5,7 +5,7 @@ order: 21
 was: api-reference
 ---
 
-The server-backed tools on kapadia.org can also be called directly from scripts or AI assistants as simple JSON endpoints - no account or API key needed.
+The server-backed tools on kapadia.org can also be called directly from scripts or AI assistants as simple JSON endpoints, with no account or API key needed.
 
 ## Quick start
 
