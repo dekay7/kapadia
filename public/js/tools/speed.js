@@ -451,6 +451,9 @@ function start() {
     if (pillUp) pillUp.dataset.state = state('upload', Boolean(r.finished && r.upload != null));
   }
 
+  // Stays in the page across redraws so it keeps its open state, focus and clicks.
+  const more = el('details', '', el('summary', '', 'connection details'), el('dl', 'kv'));
+
   function draw() {
     drawn = performance.now();
     updateGauge();
@@ -501,10 +504,12 @@ function start() {
       ['network', r.finished ? info.asOrganization || info.asn : null],
       ['location', r.finished ? [info.city, info.country].filter(Boolean).join(', ') : null],
     ]);
-    if (active && details.childNodes.length) {
-      nodes.push(el('details', '', el('summary', '', 'connection details'), details));
-    }
-    $('out').replaceChildren(...nodes);
+    const out = $('out');
+    if (!active || !details.childNodes.length) return out.replaceChildren(...nodes);
+    more.lastChild.replaceWith(details);
+    if (more.parentNode !== out) return out.replaceChildren(...nodes, more);
+    while (more.previousSibling) more.previousSibling.remove();
+    more.before(...nodes);
   }
 
   async function loadInfo() {

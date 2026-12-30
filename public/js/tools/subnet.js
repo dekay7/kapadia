@@ -86,11 +86,23 @@ function cidrBar(bits) {
   );
 }
 
+// Reused across redraws so it stays open or closed as the reader left it.
+let more;
+
 function show() {
   try {
     const r = subnet($('cidr').value);
     const bits = Number(r.network.split('/')[1]);
     syncSlider(bits);
+    more ??= el('details', '');
+    more.replaceChildren(
+      el('summary', '', 'more technical details'),
+      kv([
+        ['broadcast address', r.broadcast === 'none' ? 'none' : copyValue(r.broadcast)],
+        ['wildcard mask', copyValue(r.wildcard)],
+        ['binary mask', copyValue(r.binary)],
+      ]),
+    );
     $('out').replaceChildren(
       cidrBar(bits),
       metricGrid([
@@ -99,14 +111,7 @@ function show() {
         { label: 'usable addresses', value: r.usable.toLocaleString(), sub: `${r.total.toLocaleString()} total` },
         { label: 'subnet mask', value: r.mask, copy: r.mask },
       ]),
-      el('details', '',
-        el('summary', '', 'more technical details'),
-        kv([
-          ['broadcast address', r.broadcast === 'none' ? 'none' : copyValue(r.broadcast)],
-          ['wildcard mask', copyValue(r.wildcard)],
-          ['binary mask', copyValue(r.binary)],
-        ]),
-      ),
+      more,
     );
     $('status').textContent = '';
   } catch (err) {
