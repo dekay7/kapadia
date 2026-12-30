@@ -2,7 +2,7 @@
 
 export const $ = id => document.getElementById(id);
 
-/** el('p', 'dim', 'text', childNode, ...) — null and undefined children are skipped. */
+/** el('p', 'dim', 'text', childNode, ...) - null and undefined children are skipped. */
 export function el(tag, cls, ...kids) {
   const node = document.createElement(tag);
   if (cls) node.className = cls;

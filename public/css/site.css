@@ -1460,6 +1460,11 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
   background: rgba(255, 255, 255, 0.18);
   color: var(--accent-fg);
 }
+@media (prefers-color-scheme: dark) {
+  .peer-btn[aria-pressed="true"] .peer-icon {
+    background: rgba(0, 0, 0, 0.16);
+  }
+}
 .peer-meta {
   display: flex;
   flex-direction: column;
