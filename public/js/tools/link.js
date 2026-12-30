@@ -70,7 +70,7 @@ function hopContent(hop, last) {
   const next = last && (hop.location || hop.metaRefresh);
   return [
     el('div', 'copy-val', hop.url),
-    marks.length ? el('div', 'plain-hint', ...marks.flatMap(([text, cls], i) => [i ? ' · ' : null, el('span', cls, text)])) : null,
+    marks.length ? el('div', 'plain-hint', ...marks.flatMap(([text, cls], i) => [i ? ', ' : null, el('span', cls, text)])) : null,
     hop.error ? el('div', 'err', hop.error) : null,
     next ? el('div', 'warn', `points on to ${next} (not followed)`) : null,
   ];

@@ -422,7 +422,7 @@ function initPage() {
           ` ${pct}%`,
         );
         const elapsedSec = Math.max(0.05, (performance.now() - startedAt) / 1000);
-        detailEl.textContent = `${formatBytes(done)} / ${formatBytes(total)} · ${formatRate(done / elapsedSec)}`;
+        detailEl.textContent = `${formatBytes(done)} / ${formatBytes(total)} at ${formatRate(done / elapsedSec)}`;
       },
       setDetail(text, cls = 'dim') {
         detailEl.className = cls;

@@ -421,22 +421,22 @@ function start() {
     if (activePhase === 'ping') {
       frac = r.pingProgress ?? 0.08;
       num = r.ping == null ? '...' : r.ping.toFixed(0);
-      label = 'ms · ping';
+      label = 'ms ping';
       cls = 'gauge-arc phase-ping';
     } else if (activePhase === 'download') {
       frac = r.download > 0 ? Math.min(1, Math.log10(1 + r.download) / 3) : (r.downProgress ?? 0.05);
       num = r.download == null ? '...' : (r.download >= 100 ? r.download.toFixed(0) : r.download.toFixed(1));
-      label = 'Mbps · download';
+      label = 'Mbps download';
       cls = 'gauge-arc phase-download';
     } else if (activePhase === 'upload') {
       frac = r.upload > 0 ? Math.min(1, Math.log10(1 + r.upload) / 3) : (r.upProgress ?? 0.05);
       num = r.upload == null ? '...' : (r.upload >= 100 ? r.upload.toFixed(0) : r.upload.toFixed(1));
-      label = 'Mbps · upload';
+      label = 'Mbps upload';
       cls = 'gauge-arc phase-upload';
     } else if (r.finished && r.download != null) {
       frac = Math.min(1, Math.log10(1 + r.download) / 3);
       num = r.download >= 100 ? r.download.toFixed(0) : r.download.toFixed(1);
-      label = 'Mbps · download';
+      label = 'Mbps download';
       cls = 'gauge-arc phase-done';
     }
 

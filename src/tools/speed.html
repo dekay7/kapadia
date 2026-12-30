@@ -17,9 +17,21 @@ note: connects directly to speed.cloudflare.com, which sees your ip. nothing is 
     </div>
   </div>
   <div class="phase-pills" aria-hidden="true">
-    <span class="phase-pill" id="phase-ping" data-state="idle"><span class="live-dot"></span>ping</span>
-    <span class="phase-pill" id="phase-download" data-state="idle"><span class="live-dot"></span>download</span>
-    <span class="phase-pill" id="phase-upload" data-state="idle"><span class="live-dot"></span>upload</span>
+    <span class="phase-pill" id="phase-ping" data-state="idle">
+      <svg class="phase-icon icon-ping" viewBox="0 0 24 24"><path d="M7 16 3 12l4-4"/><path d="M3 12h18"/><path d="m17 8 4 4-4 4"/></svg>
+      <svg class="phase-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+      <span>ping</span>
+    </span>
+    <span class="phase-pill" id="phase-download" data-state="idle">
+      <svg class="phase-icon icon-down" viewBox="0 0 24 24"><path d="M12 4v14"/><path d="m6 12 6 6 6-6"/></svg>
+      <svg class="phase-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+      <span>download</span>
+    </span>
+    <span class="phase-pill" id="phase-upload" data-state="idle">
+      <svg class="phase-icon icon-up" viewBox="0 0 24 24"><path d="M12 20V6"/><path d="m6 12 6-6 6 6"/></svg>
+      <svg class="phase-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+      <span>upload</span>
+    </span>
   </div>
   <button type="button" id="run">start speed test</button>
   <p id="status" role="status"></p>
