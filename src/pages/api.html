@@ -1,33 +1,24 @@
 ---
-title: API cheatsheet
-desc: json api endpoints, methods, and examples
+title: API reference
+desc: every endpoint, parameter and response
 ---
-<p>Every endpoint is <code>GET</code> under <code>https://kapadia.org</code> and returns uncached JSON. Errors return a non-2xx status with <code>{"error": "..."}</code>. Limits are per IP per minute (<code>429</code> when exceeded). Browser CORS allows only <code>https://kapadia.org</code>; CLI and server requests work from anywhere.</p>
+<p>Every endpoint is a <code>GET</code> request under <code>https://kapadia.org</code> and returns uncached JSON. No account or API key is needed.</p>
 
-<h2>Endpoints</h2>
-<div class="scroll" tabindex="0">
-<table>
-  <thead>
-    <tr><th>Method</th><th>Endpoint</th><th>Parameters</th><th>Limit</th><th>Returns</th></tr>
-  </thead>
-  <tbody>
-<!-- API_TABLE -->
-  </tbody>
-</table>
-</div>
+<!-- API_CONTENTS -->
 
-<h2>Quick examples (click to copy)</h2>
-<p><button type="button" class="copy" data-copy="curl https://kapadia.org/api/info">curl https://kapadia.org/api/info</button></p>
-<p><button type="button" class="copy" data-copy="curl &quot;https://kapadia.org/api/dns?domain=example.com&quot;">curl "https://kapadia.org/api/dns?domain=example.com"</button></p>
-<p><button type="button" class="copy" data-copy="curl &quot;https://kapadia.org/api/link?url=https%3A%2F%2Fexample.com&quot;">curl "https://kapadia.org/api/link?url=https%3A%2F%2Fexample.com"</button></p>
-<p><button type="button" class="copy" data-copy="curl &quot;https://kapadia.org/api/chain?url=https%3A%2F%2Fexample.com&quot;">curl "https://kapadia.org/api/chain?url=https%3A%2F%2Fexample.com"</button></p>
-<p><button type="button" class="copy" data-copy="curl &quot;https://kapadia.org/api/scan?target=example.com&quot;">curl "https://kapadia.org/api/scan?target=example.com"</button></p>
-<p><button type="button" class="copy" data-copy="curl &quot;https://kapadia.org/api/scan?target=self&quot;">curl "https://kapadia.org/api/scan?target=self"</button></p>
-<p><button type="button" class="copy" data-copy="curl &quot;https://kapadia.org/api/osint?mode=username&amp;target=octocat&quot;">curl "https://kapadia.org/api/osint?mode=username&amp;target=octocat"</button></p>
-<p><button type="button" class="copy" data-copy="curl https://kapadia.org/api/leak">curl https://kapadia.org/api/leak</button></p>
+<h2>Errors and limits</h2>
+<p>An error returns a non-2xx status and a body such as <code>{"error": "domain does not exist"}</code>. Limits are per IP address per minute. Going over returns <code>429</code>, so wait a minute before retrying.</p>
+<p>Scripts, servers and command line tools can call from anywhere. Web pages can only call these endpoints from <code>https://kapadia.org</code> because of browser CORS rules.</p>
+
+<!-- API_REFERENCE -->
+
+<h2 id="mcp">MCP server</h2>
+<p>AI assistants can use the same endpoints as tools at <code>https://kapadia.org/mcp</code> (Streamable HTTP, JSON-RPC 2.0, no authentication, 30 requests per minute). A request body can be up to 16 KB. A batch can hold 5 messages, with 1 tool call. Each tool also counts against its endpoint limit.</p>
+<p><button type="button" class="copy" data-copy="curl https://kapadia.org/mcp -H &quot;Content-Type: application/json&quot; -d '{&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;id&quot;:1,&quot;method&quot;:&quot;tools/list&quot;}'">curl https://kapadia.org/mcp -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'</button></p>
+
+<h2>Plain text IP</h2>
+<p>For just your address, with no JSON:</p>
 <p><button type="button" class="copy" data-copy="curl kapadia.org">curl kapadia.org</button></p>
 
-<p class="note">For a plain-English overview, see the <a href="/docs/api/">API docs</a>, or fetch <a href="/openapi.json">/openapi.json</a> for the full schema.</p>
-
-<h2>For AI agents</h2>
-<p>Machine-readable entry points: <a href="/llms.txt">/llms.txt</a> (compact index), <a href="/llms-full.txt">/llms-full.txt</a> (all docs), <a href="/openapi.json">/openapi.json</a> (OpenAPI 3.1 schema), and remote MCP server at <code>https://kapadia.org/mcp</code>. Send <code>Accept: text/markdown</code> to any page or doc for token-efficient Markdown.</p>
+<h2>Machine-readable files</h2>
+<p><a href="/openapi.json">/openapi.json</a> (OpenAPI 3.1 schema), <a href="/llms.txt">/llms.txt</a> (short index) and <a href="/llms-full.txt">/llms-full.txt</a> (all docs). Send <code>Accept: text/markdown</code> to any page or doc to get Markdown.</p>

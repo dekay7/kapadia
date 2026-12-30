@@ -19,7 +19,7 @@ export const meta = {
   params: [
     { name: 'domain', description: 'Domain name to query, e.g. example.com', required: true },
   ],
-  responses: { 400: 'Invalid domain', 429: 'Rate limit exceeded', 502: 'Upstream DNS lookup failed' },
+  responses: { 400: 'Invalid domain', 404: 'Domain does not exist', 429: 'Rate limit exceeded', 502: 'Upstream DNS lookup failed' },
 };
 
 /** Accepts a pasted URL. Returns the bare domain, or null if it is not one. */

@@ -9,6 +9,7 @@ import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } f
 import { basename, dirname, extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { API_ENDPOINTS } from '../functions/lib/api-registry.js';
+import { API_REFERENCE } from './api-reference.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SITE = 'https://kapadia.org';
@@ -272,19 +273,49 @@ write('docs/index.html', page({
 ${ls(manuals.map(m => [`/docs/${m.name}/`, m.title, m.desc, m.was || `tool-${m.name}`]))}`,
 }));
 
-const apiTableRows = [
-  ...API_ENDPOINTS.map(({ meta }) => {
-    const params = meta.params.length ? meta.params.map(p => `<code>${esc(p.name)}</code>`).join(', ') : 'none';
-    return `    <tr><td>GET</td><td><code>${esc(meta.path)}</code></td><td>${params}</td><td>${esc(meta.rateLimit)}</td><td>${esc(meta.returns)}</td></tr>`;
-  }),
-  '    <tr><td>GET</td><td><code>/</code> (CLI)</td><td>none</td><td>none</td><td>plain-text IP for curl, wget, HTTPie</td></tr>',
-].join('\n');
+const anchor = path => path.slice('/api/'.length);
+const rows = (head, list) => `<div class="scroll" tabindex="0">
+<table>
+  <thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead>
+  <tbody>
+${list.map(cells => `    <tr>${cells.map(c => `<td>${c}</td>`).join('')}</tr>`).join('\n')}
+  </tbody>
+</table>
+</div>`;
+const apiSections = API_ENDPOINTS.map(({ meta }) => {
+  const doc = API_REFERENCE[meta.path];
+  if (!doc) throw new Error(`scripts/api-reference.js: missing ${meta.path}`);
+  const params = meta.params.length
+    ? rows(['Parameter', 'Required', 'Description'], meta.params.map(p => [`<code>${esc(p.name)}</code>`, p.required ? 'yes' : 'no',
+      esc(p.description) + (p.enum ? `. One of ${p.enum.map(v => `<code>${esc(v)}</code>`).join(', ')}` : '')]))
+    : '<p>No parameters.</p>';
+  const examples = doc.examples.map(query => {
+    const command = `curl "${SITE}${meta.path}${query}"`;
+    return `<p><button type="button" class="copy" data-copy="${esc(command)}">${esc(command)}</button></p>`;
+  }).join('\n');
+  return `<h2 id="${anchor(meta.path)}">${esc(doc.title)}</h2>
+<p><code>GET ${esc(meta.path)}</code> (${esc(meta.rateLimit)}, MCP tool <code>${esc(meta.mcpName)}</code>)</p>
+<p>${esc(doc.about)}</p>
+${params}
+<h3>Example request</h3>
+${examples}
+<h3>Example response (shortened)</h3>
+<pre tabindex="0"><code>${esc(JSON.stringify(doc.sample, null, 2))}</code></pre>
+<h3>Response fields</h3>
+${rows(['Field', 'Meaning'], doc.fields.map(([name, text]) => [`<code>${esc(name)}</code>`, esc(text)]))}
+<h3>Errors</h3>
+${rows(['Status', 'Meaning'], doc.errors.map(([code, text]) => [`<code>${code}</code>`, esc(text)]))}`;
+}).join('\n');
+const apiContents = `<ul>
+${API_ENDPOINTS.map(({ meta }) => `  <li><a href="#${anchor(meta.path)}">${esc(API_REFERENCE[meta.path].title)}</a> <code>${esc(meta.path)}</code></li>`).join('\n')}
+  <li><a href="#mcp">MCP server</a> <code>/mcp</code></li>
+</ul>`;
 
 for (const p of pages) {
   const is404 = p.name === '404';
   const title = lower(p.title);
   const desc = lower(p.desc);
-  const body = p.body.replace('<!-- API_TABLE -->', apiTableRows);
+  const body = p.body.replace('<!-- API_CONTENTS -->', apiContents).replace('<!-- API_REFERENCE -->', () => apiSections);
   write(is404 ? '404.html' : `${p.name}/index.html`, page({
     url: `/${p.name}/`, title, desc, noindex: is404,
     body: is404

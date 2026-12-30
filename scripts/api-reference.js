@@ -1,0 +1,151 @@
+// Hand-written half of /api/. Paths, parameters and limits come from
+// functions/lib/api-registry.js. Sample replies are trimmed real replies with
+// visitor details replaced by documentation addresses.
+
+export const API_REFERENCE = {
+  '/api/info': {
+    title: 'IP and location',
+    about: 'Returns the address you are calling from, its approximate location and its network.',
+    examples: [''],
+    sample: {
+      ipv4: '203.0.113.7', ipv6: null, country: 'US', countryName: null, city: 'Chicago', region: 'Illinois',
+      regionCode: 'IL', postalCode: '60601', timezone: 'America/Chicago', latitude: 41.8781, longitude: -87.6298,
+      asn: 64500, asOrganization: 'Example ISP', colo: 'ORD',
+    },
+    fields: [
+      ['ipv4, ipv6', 'your public addresses. either can be null'],
+      ['country, countryName, city, region, regionCode, postalCode', 'approximate location. any can be null'],
+      ['timezone, latitude, longitude', 'approximate time zone and coordinates'],
+      ['asn, asOrganization', 'number and name of your network'],
+      ['colo', 'the Cloudflare data centre that answered'],
+    ],
+    errors: [[429, 'too many requests']],
+  },
+  '/api/dns': {
+    title: 'DNS records',
+    about: 'Looks up the common record types for a domain. A pasted URL is reduced to its domain.',
+    examples: ['?domain=example.com'],
+    sample: {
+      A: [{ name: 'example.com', ttl: 49, data: '172.66.147.243' }],
+      AAAA: [{ name: 'example.com', ttl: 283, data: '2606:4700:10::6814:179a' }],
+      MX: [{ name: 'example.com', ttl: 300, data: '0 .' }],
+      TXT: [{ name: 'example.com', ttl: 300, data: '"v=spf1 -all"' }],
+      CNAME: [],
+      NS: [{ name: 'example.com', ttl: 75641, data: 'hera.ns.cloudflare.com.' }],
+      SOA: [],
+    },
+    fields: [
+      ['A, AAAA, MX, TXT, CNAME, NS, SOA', 'lists of records, each with name, ttl (seconds) and data'],
+      ['failed', 'only present when some lookups failed. an empty list for these types does not mean there is no record'],
+    ],
+    errors: [[400, 'missing or invalid domain'], [404, 'domain does not exist'], [429, 'too many requests'], [502, 'DNS lookup failed']],
+  },
+  '/api/link': {
+    title: 'Link inspector',
+    about: 'Follows a URL through up to 10 redirects and grades how risky it looks. The final hostname, never the full URL, may be checked with VirusTotal.',
+    examples: ['?url=https%3A%2F%2Fexample.com'],
+    sample: {
+      input: 'https://example.com', hops: [{ url: 'https://example.com/', status: 200 }],
+      finalUrl: 'https://example.com/', finalHostname: 'example.com', hasDowngrade: false, domainChanges: 0,
+      domain: { registrar: 'RESERVED-Internet Assigned Numbers Authority', registered: '1995-08-14T04:00:00Z', expires: '2027-08-13T04:00:00Z' },
+      dns: { a: ['104.20.23.154'], aaaa: ['2606:4700:10::ac42:93f3'] },
+      verified: true, score: 100, grade: 'A', verdict: 'Looks safe',
+      signals: [{ level: 'ok', reason: 'Not flagged by any of 92 security vendors (VirusTotal)', deduction: 0 }],
+    },
+    fields: [
+      ['hops', 'each step, with url and status. redirects add location and domainChanged. a step can also carry error, unreachable, downgrade or metaRefresh'],
+      ['finalUrl, finalHostname, finalBaseDomain, finalTld', 'where the link ends up'],
+      ['inputScheme, inputIsIP, hasPunycode, isShortener, suspiciousTld', 'warning signs in the address itself'],
+      ['hasDowngrade, domainChanges, hasMetaRefresh, hasJsRedirect', 'warning signs in the redirects'],
+      ['domain, rdapError, dns', 'registration details and addresses. domain and dns are null for raw IP addresses'],
+      ['intel', 'VirusTotal result, when available'],
+      ['verified', 'false when the destination could not be checked. score and grade are then null'],
+      ['score, grade, verdict', 'score from 0 to 100, grade A, B, C, D or F, and a short summary'],
+      ['signals', 'reasons for the score, each with level, reason and deduction'],
+    ],
+    errors: [[400, 'missing, invalid or private URL'], [429, 'too many requests']],
+  },
+  '/api/chain': {
+    title: 'Supply chain audit',
+    about: 'Checks the third-party scripts and stylesheets a page loads. At most 20 files, and 4 per origin.',
+    examples: ['?url=https%3A%2F%2Fgetbootstrap.com'],
+    sample: {
+      url: 'https://getbootstrap.com', fetched_url: 'https://getbootstrap.com', truncated: false,
+      resource_count: 2, unprotected_count: 2, unverified_count: 0, skipped_count: 0,
+      has_auth_form: false, has_payment_form: false, overall_score: 20, overall_risk: 'medium',
+      resources: [{
+        src: 'https://cdn.carbonads.com/carbon.js', sri_present: false, sri_match: null,
+        consensus_match: true, npm_match: null, risk: 'medium', risk_score: 10, error: null,
+      }],
+      timestamp: '2026-12-30T19:00:50.663Z',
+    },
+    fields: [
+      ['fetched_url', 'the page that was read, after redirects'],
+      ['truncated, skipped_count', 'whether part of the page or some files were left out'],
+      ['resource_count, unprotected_count, unverified_count', 'files checked, files without an integrity hash, and files that could not be checked'],
+      ['has_auth_form, has_payment_form', 'sensitive forms on the page, which raise the overall score'],
+      ['overall_score, overall_risk', 'higher is riskier. risk is low, medium, high, critical or unknown'],
+      ['resources', 'one entry per file, with its hashes, integrity and npm checks, risk, and any error'],
+    ],
+    errors: [[400, 'missing, invalid or private URL'], [429, 'too many requests'], [502, 'the page could not be fetched']],
+  },
+  '/api/osint': {
+    title: 'Username and email lookup',
+    about: 'Searches public sources for a username, or checks the mail setup behind an email address.',
+    examples: ['?mode=username&target=octocat', '?mode=email&target=hello%40github.com'],
+    sample: {
+      mode: 'email', target: 'hello@github.com', timestamp: '2026-12-30T19:00:52.130Z',
+      data: {
+        email: 'hello@github.com', localPart: 'hello', domain: 'github.com',
+        mx: [{ priority: 0, exchange: 'github-com.mail.protection.outlook.com', ttl: 300 }],
+        mailProvider: 'Microsoft 365 / Outlook', isDisposable: false, isFreeProvider: false,
+        acceptsMail: true, hasMailRecords: true, domainHasWebsite: true,
+      },
+    },
+    fields: [
+      ['mode, target, timestamp', 'what was looked up and when'],
+      ['data.platforms', 'username mode: github, gitlab, hackernews, dockerhub and npm, each with found, data, profileUrl and sometimes error or note. when error is present, found: false does not mean the account is missing'],
+      ['data.mx, data.mailProvider', 'email mode: mail servers and the likely provider'],
+      ['data.isDisposable, data.isFreeProvider', 'email mode: throwaway or free consumer domain'],
+      ['data.acceptsMail, data.hasMailRecords, data.domainHasWebsite', 'email mode: what the domain is set up for'],
+    ],
+    errors: [[400, 'missing or invalid mode or target'], [429, 'too many requests'], [500, 'the check failed'], [502, 'DNS lookup failed']],
+  },
+  '/api/leak': {
+    title: 'Connection details',
+    about: 'Shows what your client reveals. Cookies and authorization headers are never returned.',
+    examples: [''],
+    sample: {
+      httpProtocol: 'HTTP/2', tlsCipher: 'AEAD-AES256-GCM-SHA384', tlsVersion: 'TLSv1.3', clientTcpRtt: 18,
+      headers: { accept: '*/*', 'user-agent': 'curl/8.5.0' }, ip: '203.0.113.7', colo: 'ORD',
+    },
+    fields: [
+      ['httpProtocol, tlsVersion, tlsCipher', 'how you connected'],
+      ['clientTcpRtt', 'round trip time in milliseconds'],
+      ['headers', 'the request headers received'],
+      ['ip, colo', 'your address and the data centre that answered'],
+    ],
+    errors: [[429, 'too many requests']],
+  },
+  '/api/scan': {
+    title: 'Security scan',
+    about: 'Grades the public security setup of a domain or IP address. It reads public data and does not probe ports. Use self to scan your own address. The target may be sent to Shodan, VirusTotal and other lookup services.',
+    examples: ['?target=example.com', '?target=1.1.1.1', '?target=self'],
+    sample: {
+      kind: 'domain', target: 'example.com', verified: true, score: 52, grade: 'D', verdict: 'notable security gaps',
+      findings: [{ level: 'medium', text: 'HTTP does not redirect to HTTPS', detail: 'http returned 200', deduction: 10 }],
+      exposure: { hosts: [{ ip: '104.20.23.154', ok: true, found: true, ports: [80, 443], vulns: [], tags: ['cdn'] }], ipv6Only: false },
+      dns: { dnssec: true, spf: { present: true, strong: true, record: 'v=spf1 -all' }, dmarc: { present: true, policy: 'reject' } },
+    },
+    fields: [
+      ['kind, target', 'domain or ip, and what was scanned. IP results add self'],
+      ['verified, score, grade, verdict', 'score from 0 to 100 (higher is better) and grade A, B, C, D or F. null when nothing could be checked'],
+      ['findings', 'each with level, text, and sometimes detail and deduction'],
+      ['exposure', 'open ports and known vulnerabilities from Shodan InternetDB'],
+      ['intel', 'results from threat intelligence services, when available'],
+      ['web, dns, rdap, certs', 'domains only: headers, DNS and mail records, registration and certificates'],
+      ['network', 'IP addresses only: location, owner and reverse DNS'],
+    ],
+    errors: [[400, 'missing, invalid or private target'], [404, 'domain does not exist'], [429, 'too many requests']],
+  },
+};

@@ -6,7 +6,7 @@ Small security and network tools that run in your browser or at Cloudflare's edg
 
 ## Tools
 
-Speed test, file drop, phone webcam for OBS, link inspector, email header analyzer, Command Quarantine, supply chain auditor, DNS lookup, encoder, metadata inspector, hash generator, JWT decoder, browser fingerprint, OSINT lookup, subnet calculator, and security scan. Each lives at `/<name>/` with a manual at `/docs/<name>/`. The JSON API cheatsheet is at `/api/` (full reference at `/docs/api/`).
+Speed test, file drop, phone webcam for OBS, link inspector, email header analyzer, Command Quarantine, supply chain auditor, DNS lookup, encoder, metadata inspector, hash generator, JWT decoder, browser fingerprint, OSINT lookup, subnet calculator, and security scan. Each lives at `/<name>/` with a manual at `/docs/<name>/`. The JSON API reference is at `/api/`. Add an entry to `scripts/api-reference.js` for every new endpoint.
 
 Terminal shortcuts work across the site: `Tab` autocomplete, `↑`/`↓` history, `Esc`/`Ctrl+C` to stop a running test or clear the prompt, `Ctrl+L` to clear output, `Ctrl+A`/`E`/`U` to edit the prompt line, `/` to focus the prompt, and `Ctrl+Enter` to submit a tool form.
 
