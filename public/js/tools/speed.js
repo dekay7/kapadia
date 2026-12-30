@@ -6,6 +6,10 @@ const SLOW_PINGS = 10; // fewer pings on high-latency links so ping stays quick
 const WARMUP = 3; // the first pings include connection setup
 const STREAMS = 4;
 const PHASE_MS = 10000;
+const MIN_PHASE_MS = 4500; // minimum throughput duration before early stop can trigger
+const CONVERGE_STEP_MS = 500; // interval between stability checks
+const CONVERGE_WINDOW = 4; // consecutive stable readings (~2s) needed to finish early
+const CONVERGE_TOLERANCE = 0.04; // max relative spread ((max - min) / mean) for early stop
 const GRACE_MS = 10000; // extra wait on very slow links until at least one upload completes
 const DOWN_BYTES = 100 * 1024 * 1024; // refused without a Referer header, so Referrer-Policy must send the origin
 const MIN_CHUNK = 32 * 1024;
@@ -92,6 +96,26 @@ export function uploadRate(completed, warmupRatio = 0.25, maxWarmupMs = 2000) {
   return rateOver(first, last);
 }
 
+/**
+ * True once the last `window` throughput readings are all positive and stay
+ * within `tolerance` relative spread ((max - min) / mean), letting stable
+ * links stop early while variable or slow links keep the full phase window.
+ */
+export function hasConverged(rates, window = CONVERGE_WINDOW, tolerance = CONVERGE_TOLERANCE) {
+  if (rates.length < window) return false;
+  const recent = rates.slice(-window);
+  let min = Infinity;
+  let max = 0;
+  let sum = 0;
+  for (const r of recent) {
+    if (!(r > 0)) return false;
+    if (r < min) min = r;
+    if (r > max) max = r;
+    sum += r;
+  }
+  return (max - min) / (sum / window) <= tolerance;
+}
+
 /** Adapt upload chunk size: ramp quickly on fast links, only shrink if genuinely slow (>2.5s). */
 export function nextChunkSize(current, tookMs) {
   if (tookMs < TARGET_CHUNK_MS) {
@@ -164,8 +188,11 @@ export async function measureDownload(signal, update, duration = PHASE_MS) {
   const { phase, done } = child(signal, duration);
   const start = performance.now();
   const samples = [];
+  const rateHistory = [];
   let bytes = 0;
   let lastSample = 0;
+  let lastCheck = 0;
+  let lastCheckedBytes = 0;
   let failure = null;
   const pct = () => Math.min(1, (performance.now() - start) / duration);
   const tick = setInterval(() => update({ downProgress: pct() }), 100);
@@ -175,6 +202,12 @@ export async function measureDownload(signal, update, duration = PHASE_MS) {
     if (t > 0 && (t - lastSample >= 50 || samples.length === 0)) {
       lastSample = t;
       samples.push({ t, bytes });
+    }
+    if (t >= 3000 && t - lastCheck >= CONVERGE_STEP_MS && bytes > lastCheckedBytes) {
+      lastCheck = t;
+      lastCheckedBytes = bytes;
+      rateHistory.push(steadyRate(samples));
+      if (t >= MIN_PHASE_MS && hasConverged(rateHistory)) phase.abort();
     }
   };
 
@@ -216,6 +249,9 @@ export async function measureUpload(signal, update, duration = PHASE_MS) {
   const { phase, done } = child(signal, 0);
   const phaseStart = performance.now();
   const completed = [];
+  const rateHistory = [];
+  let lastCheck = 0;
+  let lastCheckedCount = 0;
   let failure = null;
   let expired = false;
   const pct = () => Math.min(1, (performance.now() - phaseStart) / duration);
@@ -247,9 +283,22 @@ export async function measureUpload(signal, update, duration = PHASE_MS) {
         });
         await res.arrayBuffer();
         const reqEnd = performance.now();
-        completed.push({ start: reqStart - phaseStart, end: reqEnd - phaseStart, bytes: size });
-        update({ upload: uploadRate(completed), upProgress: pct() });
+        const elapsed = reqEnd - phaseStart;
+        completed.push({ start: reqStart - phaseStart, end: elapsed, bytes: size });
+        const rate = uploadRate(completed);
+        update({ upload: rate, upProgress: pct() });
         if (expired) { phase.abort(); break; }
+        if (
+          elapsed >= 3000 &&
+          elapsed - lastCheck >= CONVERGE_STEP_MS &&
+          completed.length >= STREAMS &&
+          completed.length > lastCheckedCount
+        ) {
+          lastCheck = elapsed;
+          lastCheckedCount = completed.length;
+          rateHistory.push(rate);
+          if (elapsed >= MIN_PHASE_MS && hasConverged(rateHistory)) { phase.abort(); break; }
+        }
         size = nextChunkSize(size, reqEnd - reqStart);
       } catch (err) {
         if (phase.signal.aborted) break;
