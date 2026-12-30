@@ -6,7 +6,7 @@ Small security and network tools that run in your browser or at Cloudflare's edg
 
 ## Tools
 
-Speed test, file drop, phone webcam for OBS, link inspector, email header analyzer, Command Quarantine, supply chain auditor, DNS lookup, encoder, metadata inspector, hash generator, JWT decoder, browser fingerprint, OSINT lookup, subnet calculator, and security scan. Each lives at `/<name>/` with a manual at `/man/<name>/`. The JSON API cheatsheet is at `/api/` (full reference at `/man/api/`).
+Speed test, file drop, phone webcam for OBS, link inspector, email header analyzer, Command Quarantine, supply chain auditor, DNS lookup, encoder, metadata inspector, hash generator, JWT decoder, browser fingerprint, OSINT lookup, subnet calculator, and security scan. Each lives at `/<name>/` with a manual at `/docs/<name>/`. The JSON API cheatsheet is at `/api/` (full reference at `/docs/api/`).
 
 Terminal shortcuts work across the site: `Tab` autocomplete, `↑`/`↓` history, `Esc`/`Ctrl+C` to stop a running test or clear the prompt, `Ctrl+L` to clear output, `Ctrl+A`/`E`/`U` to edit the prompt line, `/` to focus the prompt, and `Ctrl+Enter` to submit a tool form.
 
@@ -14,7 +14,7 @@ Terminal shortcuts work across the site: `Tab` autocomplete, `↑`/`↓` history
 
 - **Remote MCP server:** `https://kapadia.org/mcp` (stateless Streamable HTTP, JSON-RPC 2.0, no auth; exposes `my_ip`, `dns_lookup`, `inspect_link`, `audit_chain`, `osint_lookup`, `connection_info`, `security_scan`).
 - **Discovery:** `/llms.txt` (compact index), `/llms-full.txt` (all manuals), `/openapi.json` (OpenAPI 3.1), `/.well-known/mcp.json`.
-- **Markdown negotiation:** send `Accept: text/markdown` to `/`, `/api/`, `/man/`, `/man/<name>/`, or any `/<tool>/` page (or fetch `/man/<name>.md` directly).
+- **Markdown negotiation:** send `Accept: text/markdown` to `/`, `/api/`, `/docs/`, `/docs/<name>/`, or any `/<tool>/` page (or fetch `/docs/<name>.md` directly).
 
 ## Structure
 

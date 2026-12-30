@@ -25,8 +25,8 @@ CONVERGE_WINDOW=4
 CONVERGE_TOLERANCE=0.04
 GRACE_MS=10000
 DL_STEADY_BYTES=26214400  # 25 MB per steady download request on a warm connection
-DL_STEADY_COUNT=40        # up to ~400 MB per stream (~1.6 GB across 4 streams)
-UL_STEADY_COUNT=36        # up to ~288 MB per stream (~1.15 GB across 4 streams)
+DL_STEADY_COUNT=40        # up to ~1 GB per stream (~6 GB across 6 streams)
+UL_STEADY_COUNT=36        # up to ~288 MB per stream (~1.7 GB across 6 streams)
 
 NO_COLOR_FLAG=0
 
@@ -474,11 +474,15 @@ calc_rate() {
         if (warm > 2000) warm = 2000
         if (last - (first + warm) >= 500) from = first + warm
       }
+      steady_span = last - from
       total_mbps = 0
       for (k in wlast) {
         wf = (wfirst[k] > from) ? wfirst[k] : from
         wt = wlast[k]
-        if (wt - wf < 200) continue
+        wspan = wt - wf
+        if (wspan <= 0) continue
+        denom = (steady_span >= 1000 && wspan < steady_span * 0.5) ? steady_span : wspan
+        if (denom < 200) continue
         wbytes = 0
         for (i = 1; i <= n; i++) {
           if (w[i] != k) continue
@@ -488,7 +492,7 @@ calc_rate() {
           hi = (e[i] < wt) ? e[i] : wt
           if (hi > lo) wbytes += b[i] * ((hi - lo) / dur)
         }
-        if (wbytes > 0) total_mbps += (wbytes * 8) / (wt - wf) / 1000
+        if (wbytes > 0) total_mbps += (wbytes * 8) / denom / 1000
       }
       if (total_mbps > 0) printf "%.4f\n", total_mbps
     }
@@ -516,7 +520,7 @@ has_converged() {
 # ── Startup header & background /api/info ─────────────────────────────────────
 [ "$IS_TTY" -eq 1 ] && printf '\033[?25l'
 printf "${C_AMBER}kapadia.org/speed${RST} ${C_DIM}\$${RST}\n"
-printf "${C_DIM}# connects directly to speed.cloudflare.com, which sees your ip. nothing is logged by me.${RST}\n\n"
+printf "${C_DIM}# connects directly to speed.cloudflare.com, which sees your IP. nothing is logged by me.${RST}\n\n"
 
 (
   curl -fsS --max-time 3 "$INFO_URL" > "$tmpdir/info.json" 2>/dev/null || true
@@ -669,7 +673,7 @@ PING_VAL="$1"; JITTER_VAL="$2"; LOSS_VAL="$3"; PING_PROG='1'
 draw
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Phase 2: Download (4 parallel adaptive streams for 10 seconds, steady-state)
+# Phase 2: Download (6 parallel adaptive streams for 10 seconds, steady-state)
 # ─────────────────────────────────────────────────────────────────────────────
 STATUS='testing download...'
 draw
@@ -686,7 +690,7 @@ dl_worker() {
   cpid=''
   trap '[ -n "$cpid" ] && kill "$cpid" 2>/dev/null || true; exit 0' TERM INT
 
-  # Staged ramp (256 KB -> 1 MB -> 4 MB -> 10 MB x N) over one warm curl connection.
+  # Staged ramp (256 KB -> 1 MB -> 4 MB -> 25 MB x N) over one warm curl connection.
   {
     n=0
     for sz in 262144 1048576 4194304; do
@@ -813,7 +817,7 @@ DOWN_PROG='1'
 draw
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Phase 3: Upload (4 parallel adaptive streams for 10 seconds, steady-state)
+# Phase 3: Upload (6 parallel adaptive streams for 10 seconds, steady-state)
 # ─────────────────────────────────────────────────────────────────────────────
 STATUS='testing upload...'
 draw

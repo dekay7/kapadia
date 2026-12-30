@@ -9,7 +9,7 @@ import { decode, pretty, times } from '../public/js/tools/jwt.js';
 import * as link from '../public/js/tools/link.js';
 import { detect, sortPlatforms } from '../public/js/tools/osint.js';
 import { dkimRow } from '../public/js/tools/scan.js';
-import { barParts, nextChunkSize, pingStats, rateClass, rateTag, serverTimeMs, steadyRate, uploadRate } from '../public/js/tools/speed.js';
+import { barParts, hasConverged, measureDownload, measureUpload, nextChunkSize, pingStats, rateClass, rateTag, serverTimeMs, steadyRate, uploadRate } from '../public/js/tools/speed.js';
 import { subnet } from '../public/js/tools/subnet.js';
 
 test('subnet: ordinary, /0, /31, /32 and masks', () => {
@@ -278,6 +278,38 @@ test('speed: steady-state download and upload math handle fast and slow links', 
   assert.deepEqual([rateClass('loss', 0), rateClass('loss', 1), rateClass('loss', 5)], ['good', 'mid', 'bad']);
   assert.deepEqual([rateTag('download', 800), rateTag('download', 200), rateTag('download', 50), rateTag('download', 5)], ['BLAZING', 'FAST', 'FAIR', 'SLOW']);
   assert.deepEqual([rateTag('ping', 8), rateTag('ping', 25), rateTag('ping', 60), rateTag('ping', 150)], ['BLAZING', 'FAST', 'FAIR', 'SLOW']);
+});
+
+test('speed: hasConverged checks sample count, positive rates, and spread', () => {
+  assert.equal(hasConverged([]), false);
+  assert.equal(hasConverged([100, 100, 100]), false);
+  assert.equal(hasConverged([100, 100, 0, 100]), false);
+  assert.equal(hasConverged([100, -5, 100, 100]), false);
+  assert.equal(hasConverged([100, 100, 100, 106]), false);
+  assert.equal(hasConverged([100, 101, 99, 100]), true);
+  assert.equal(hasConverged([50, 100, 101, 99, 100]), true);
+});
+
+test('speed: measureDownload and measureUpload fail fast on HTTP errors', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(null, { status: 403 });
+  try {
+    const downStart = performance.now();
+    await assert.rejects(
+      () => measureDownload(new AbortController().signal, () => {}),
+      err => err.status === 403,
+    );
+    assert.ok(performance.now() - downStart < 1000, 'measureDownload should fail fast without retrying for 10s');
+
+    const upStart = performance.now();
+    await assert.rejects(
+      () => measureUpload(new AbortController().signal, () => {}),
+      err => err.status === 403,
+    );
+    assert.ok(performance.now() - upStart < 1000, 'measureUpload should fail fast without retrying for 10s');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('encode: numeric entities 128 to 159 read the way browsers read them', () => {

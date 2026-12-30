@@ -4,7 +4,7 @@ const HOST = 'https://speed.cloudflare.com';
 const PINGS = 20;
 const SLOW_PINGS = 10; // fewer pings on high-latency links so ping stays quick
 const WARMUP = 3; // the first pings include connection setup
-const STREAMS = 4;
+const STREAMS = 6;
 const PHASE_MS = 10000;
 const MIN_PHASE_MS = 4500; // minimum throughput duration before early stop can trigger
 const CONVERGE_STEP_MS = 500; // interval between stability checks
@@ -227,6 +227,7 @@ export async function measureDownload(signal, update, duration = PHASE_MS) {
       } catch (err) {
         if (phase.signal.aborted) break;
         failure = err;
+        if (err.status) { phase.abort(); break; }
         await pause(300);
       }
     }
@@ -235,6 +236,7 @@ export async function measureDownload(signal, update, duration = PHASE_MS) {
   try {
     await Promise.all(Array.from({ length: STREAMS }, (_, i) => worker(i)));
     signal.throwIfAborted();
+    if (failure?.status) throw failure;
     if (!bytes) throw failure || new Error('no data received');
     samples.push({ t: performance.now() - start, bytes });
     update({ download: steadyRate(samples), downProgress: 1 });
@@ -303,6 +305,7 @@ export async function measureUpload(signal, update, duration = PHASE_MS) {
       } catch (err) {
         if (phase.signal.aborted) break;
         failure = err;
+        if (err.status) { phase.abort(); break; }
         await pause(500);
       }
     }
@@ -311,6 +314,7 @@ export async function measureUpload(signal, update, duration = PHASE_MS) {
   try {
     await Promise.all(Array.from({ length: STREAMS }, (_, i) => worker(i)));
     signal.throwIfAborted();
+    if (failure?.status) throw failure;
     if (!completed.length) throw failure || new Error('no upload finished in time');
     update({ upload: uploadRate(completed), upProgress: 1 });
   } finally {
@@ -400,7 +404,6 @@ function start() {
   function draw() {
     drawn = performance.now();
     const r = result;
-    const conn = r.finished ? navigator.connection : null;
     const active = Boolean(run || r.finished || r.pingProgress != null);
     const rated = (kind, value, text, bold) => {
       if (text == null) return null;
@@ -420,8 +423,6 @@ function start() {
       ['encryption (tls)', ms(r.tls)],
       ['network', r.finished ? info.asOrganization || info.asn : null],
       ['location', r.finished ? [info.city, info.country].filter(Boolean).join(', ') : null],
-      ['connection type', conn?.effectiveType],
-      ['browser estimate', conn?.downlink == null ? null : `${conn.downlink} Mbps`],
     ]));
   }
 
