@@ -1733,3 +1733,20 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
   .code pre { padding-right: 1rem; }
   .code .copy-btn { position: static; margin-top: 0.4rem; }
 }
+
+/* File drop: the connector always runs from this device to the others */
+.radar-field { flex-wrap: nowrap; gap: 0; }
+.radar-link { align-self: center; }
+.radar-peers { flex-direction: column; align-items: stretch; min-width: 0; }
+.radar-peers .peer-meta { min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 40rem) {
+  .radar-field { flex-direction: column; }
+  .radar-link {
+    width: 0;
+    height: 1.75rem;
+    border-top: 0;
+    border-left: 2px dashed var(--line-strong);
+  }
+  .self-card, .radar-peers { width: min(100%, 18rem); }
+}
