@@ -24,11 +24,9 @@ CONVERGE_STEP_MS=500
 CONVERGE_WINDOW=4
 CONVERGE_TOLERANCE=0.04
 GRACE_MS=10000
-MIN_DL=262144       # 256 KB
-MAX_DL=26214400     # 25 MB
-MIN_UL=32768        # 32 KB
-MAX_UL=26214400     # 25 MB
-TARGET_CHUNK_MS=600
+DL_STEADY_BYTES=10485760  # 10 MB per steady download request on a warm connection
+DL_STEADY_COUNT=40        # up to ~400 MB per stream (~1.6 GB across 4 streams)
+UL_STEADY_COUNT=36        # up to ~288 MB per stream (~1.15 GB across 4 streams)
 
 NO_COLOR_FLAG=0
 
@@ -514,29 +512,6 @@ has_converged() {
   ' "$1" 2>/dev/null
 }
 
-next_chunk() {
-  awk -v cur="$1" -v took="$2" -v lo="$3" -v hi="$4" -v target="$TARGET_CHUNK_MS" 'BEGIN {
-    if (took < target) {
-      t = (took < 1) ? 1 : took
-      scale = target / t
-      if (scale < 2) scale = 2
-      if (scale > 4) scale = 4
-      nxt = cur * scale
-      if (nxt > hi) nxt = hi
-    } else if (took > 2500) {
-      nxt = cur / 2
-      if (nxt < lo) nxt = lo
-    } else {
-      nxt = cur
-    }
-    blocks = int((nxt + 16384) / 32768)
-    if (blocks < 1) blocks = 1
-    out = blocks * 32768
-    if (out > hi) out = hi
-    printf "%.0f", out
-  }'
-}
-
 # ── Startup header & background /api/info ─────────────────────────────────────
 [ "$IS_TTY" -eq 1 ] && printf '\033[?25l'
 printf "${C_AMBER}kapadia.org/speed${RST} ${C_DIM}\$${RST}\n"
@@ -682,49 +657,70 @@ dl_start=$(now_ms)
 
 dl_worker() {
   wid="$1"
-  size="$MIN_DL"
-  n=0
+  cfg="$tmpdir/dl_cfg_${wid}"
+  fifo="$tmpdir/dl_fifo_${wid}"
+  max_s=$(((PHASE_MS + GRACE_MS) / 1000))
   cpid=''
   trap '[ -n "$cpid" ] && kill "$cpid" 2>/dev/null || true; exit 0' TERM INT
-  while [ ! -f "$tmpdir/stop_dl" ]; do
-    t0=$(now_ms)
-    rem_ms=$((dl_start + PHASE_MS + GRACE_MS - t0))
-    [ "$rem_ms" -le 200 ] && break
-    rem_s=$(awk -v m="$rem_ms" 'BEGIN { s = m / 1000; if (s < 1) s = 1; printf "%.1f", s }')
-    res_f="$tmpdir/dl_res_${wid}"
 
-    curl -fsS -e "$REFERER" --max-time "$rem_s" -o /dev/null \
-      -w "%{http_code} %{size_download} %{time_pretransfer} %{time_starttransfer}" \
-      "${HOST}/__down?bytes=${size}&w=${wid}&r=${n}" > "$res_f" 2>/dev/null &
-    cpid=$!
-    wait "$cpid"
-    rc=$?
-    cpid=''
-    t1=$(now_ms)
-    out=$(cat "$res_f" 2>/dev/null || true)
+  # Staged ramp (256 KB -> 1 MB -> 4 MB -> 10 MB x N) over one warm curl connection.
+  {
+    n=0
+    for sz in 262144 1048576 4194304; do
+      [ "$n" -gt 0 ] && printf 'next\n'
+      printf 'url = "%s/__down?bytes=%s&w=%s&r=%d"\n' "$HOST" "$sz" "$wid" "$n"
+      printf 'referer = "%s"\n' "$REFERER"
+      printf 'max-time = %d\n' "$max_s"
+      printf 'output = "/dev/null"\n'
+      printf 'write-out = "%%{http_code} %%{size_download} %%{time_pretransfer} %%{time_starttransfer} %%{time_total}\\n"\n'
+      n=$((n + 1))
+    done
+    c=0
+    while [ "$c" -lt "$DL_STEADY_COUNT" ]; do
+      printf 'next\n'
+      printf 'url = "%s/__down?bytes=%s&w=%s&r=%d"\n' "$HOST" "$DL_STEADY_BYTES" "$wid" "$n"
+      printf 'referer = "%s"\n' "$REFERER"
+      printf 'max-time = %d\n' "$max_s"
+      printf 'output = "/dev/null"\n'
+      printf 'write-out = "%%{http_code} %%{size_download} %%{time_pretransfer} %%{time_starttransfer} %%{time_total}\\n"\n'
+      n=$((n + 1))
+      c=$((c + 1))
+    done
+  } > "$cfg"
 
-    if [ "$rc" -eq 0 ] || [ "$rc" -eq 28 ]; then
-      # shellcheck disable=SC2086
-      set -- $out
-      bytes="${2:-0}"; t_pre="${3:-0}"; t_ttfb="${4:-0}"
-      if [ "${bytes:-0}" -gt 0 ] 2>/dev/null; then
-        printf '%d %d %s\n' "$((t0 - dl_start))" "$((t1 - dl_start))" "$bytes" >> "$dl_log"
-        if [ ! -f "$tmpdir/ttfb" ]; then
-          awk -v a="$t_pre" -v b="$t_ttfb" 'BEGIN { if (b+0 > a+0 && a+0 > 0) printf "%.3f\n", (b - a) * 1000 }' > "$tmpdir/ttfb"
-        fi
-        took=$((t1 - t0))
-        [ "$took" -lt 1 ] && took=1
-        size=$(next_chunk "$size" "$took" "$MIN_DL" "$MAX_DL")
-      fi
-      [ "$rc" -eq 28 ] && break
-    elif [ "$rc" -eq 22 ]; then
-      printf '%s\n' "${out%% *}" > "$tmpdir/dl.err"
-      break
-    else
-      sleep 0.3
-    fi
-    n=$((n + 1))
-  done
+  mkfifo "$fifo"
+  curl -fsS -K "$cfg" > "$fifo" 2>/dev/null &
+  cpid=$!
+
+  while IFS=' ' read -r code bytes t_pre t_ttfb t_tot; do
+    [ -f "$tmpdir/stop_dl" ] && break
+    case "$code" in
+      2*)
+        if [ "${bytes:-0}" -gt 0 ] 2>/dev/null; then
+          t1=$(now_ms)
+          end_rel=$((t1 - dl_start))
+          awk -v end="$end_rel" -v pre="$t_pre" -v tot="$t_tot" -v b="$bytes" 'BEGIN {
+            xfer = (tot - pre) * 1000
+            if (xfer < 1) xfer = 1
+            s = end - xfer
+            if (s < 0) s = 0
+            e = (end > s) ? end : s + 1
+            printf "%.0f %.0f %s\n", s, e, b
+          }' >> "$dl_log"
+          if [ ! -f "$tmpdir/ttfb" ]; then
+            awk -v a="$t_pre" -v b="$t_ttfb" 'BEGIN { if (b+0 > a+0 && a+0 > 0) printf "%.3f\n", (b - a) * 1000 }' > "$tmpdir/ttfb"
+          fi
+        fi ;;
+      ''|000) ;;
+      *)
+        printf '%s\n' "$code" > "$tmpdir/dl.err"
+        break ;;
+    esac
+  done < "$fifo"
+
+  kill "$cpid" 2>/dev/null || true
+  wait "$cpid" 2>/dev/null || true
+  cpid=''
 }
 
 PIDS=''
@@ -793,54 +789,87 @@ draw
 
 ul_log="$tmpdir/ul.log"
 : > "$ul_log"
+
+# Pre-build reusable zero-filled payloads once (avoids per-chunk dd pipes).
+dd if=/dev/zero of="$tmpdir/ul_64k"  bs=32768 count=2   2>/dev/null
+dd if=/dev/zero of="$tmpdir/ul_256k" bs=32768 count=8   2>/dev/null
+dd if=/dev/zero of="$tmpdir/ul_1m"   bs=32768 count=32  2>/dev/null
+dd if=/dev/zero of="$tmpdir/ul_4m"   bs=32768 count=128 2>/dev/null
+dd if=/dev/zero of="$tmpdir/ul_8m"   bs=32768 count=256 2>/dev/null
+
 ul_start=$(now_ms)
 
 ul_worker() {
   wid="$1"
-  size="$MIN_UL"
-  n=0
+  cfg="$tmpdir/ul_cfg_${wid}"
+  fifo="$tmpdir/ul_fifo_${wid}"
+  max_s=$(((PHASE_MS + GRACE_MS) / 1000))
   cpid=''
   trap '[ -n "$cpid" ] && kill "$cpid" 2>/dev/null || true; exit 0' TERM INT
-  while [ ! -f "$tmpdir/stop_ul" ]; do
-    t0=$(now_ms)
-    rem_ms=$((ul_start + PHASE_MS + GRACE_MS - t0))
-    [ "$rem_ms" -le 200 ] && break
-    rem_s=$(awk -v m="$rem_ms" 'BEGIN { s = m / 1000; if (s < 1) s = 1; printf "%.1f", s }')
-    blocks=$((size / 32768))
-    [ "$blocks" -lt 1 ] && blocks=1
-    bytes=$((blocks * 32768))
-    res_f="$tmpdir/ul_res_${wid}"
 
-    dd if=/dev/zero bs=32768 count="$blocks" 2>/dev/null \
-      | curl -fsS -e "$REFERER" --max-time "$rem_s" -X POST \
-          --data-binary @- \
-          -H "Content-Type: application/octet-stream" \
-          -H "Content-Length: $bytes" \
-          -o /dev/null \
-          -w "%{http_code}" \
-          "${HOST}/__up?w=${wid}&r=${n}" > "$res_f" 2>/dev/null &
-    cpid=$!
-    wait "$cpid"
-    rc=$?
-    cpid=''
-    t1=$(now_ms)
-    out=$(cat "$res_f" 2>/dev/null || true)
+  # Staged ramp (64 KB -> 256 KB -> 1 MB -> 4 MB -> 8 MB x N) over one warm curl connection.
+  {
+    n=0
+    for f in ul_64k ul_256k ul_1m ul_4m; do
+      [ "$n" -gt 0 ] && printf 'next\n'
+      printf 'url = "%s/__up?w=%s&r=%d"\n' "$HOST" "$wid" "$n"
+      printf 'request = "POST"\n'
+      printf 'referer = "%s"\n' "$REFERER"
+      printf 'header = "Content-Type: application/octet-stream"\n'
+      printf 'header = "Expect:"\n'
+      printf 'data-binary = "@%s/%s"\n' "$tmpdir" "$f"
+      printf 'max-time = %d\n' "$max_s"
+      printf 'output = "/dev/null"\n'
+      printf 'write-out = "%%{http_code} %%{size_upload} %%{time_pretransfer} %%{time_total}\\n"\n'
+      n=$((n + 1))
+    done
+    c=0
+    while [ "$c" -lt "$UL_STEADY_COUNT" ]; do
+      printf 'next\n'
+      printf 'url = "%s/__up?w=%s&r=%d"\n' "$HOST" "$wid" "$n"
+      printf 'request = "POST"\n'
+      printf 'referer = "%s"\n' "$REFERER"
+      printf 'header = "Content-Type: application/octet-stream"\n'
+      printf 'header = "Expect:"\n'
+      printf 'data-binary = "@%s/ul_8m"\n' "$tmpdir"
+      printf 'max-time = %d\n' "$max_s"
+      printf 'output = "/dev/null"\n'
+      printf 'write-out = "%%{http_code} %%{size_upload} %%{time_pretransfer} %%{time_total}\\n"\n'
+      n=$((n + 1))
+      c=$((c + 1))
+    done
+  } > "$cfg"
 
-    if [ "$rc" -eq 0 ]; then
-      printf '%d %d %d\n' "$((t0 - ul_start))" "$((t1 - ul_start))" "$bytes" >> "$ul_log"
-      took=$((t1 - t0))
-      [ "$took" -lt 1 ] && took=1
-      size=$(next_chunk "$size" "$took" "$MIN_UL" "$MAX_UL")
-    elif [ "$rc" -eq 22 ]; then
-      printf '%s\n' "$out" > "$tmpdir/ul.err"
-      break
-    elif [ "$rc" -eq 28 ]; then
-      break
-    else
-      sleep 0.5
-    fi
-    n=$((n + 1))
-  done
+  mkfifo "$fifo"
+  curl -fsS -K "$cfg" > "$fifo" 2>/dev/null &
+  cpid=$!
+
+  while IFS=' ' read -r code bytes t_pre t_tot; do
+    [ -f "$tmpdir/stop_ul" ] && break
+    case "$code" in
+      2*)
+        if [ "${bytes:-0}" -gt 0 ] 2>/dev/null; then
+          t1=$(now_ms)
+          end_rel=$((t1 - ul_start))
+          awk -v end="$end_rel" -v pre="$t_pre" -v tot="$t_tot" -v b="$bytes" 'BEGIN {
+            xfer = (tot - pre) * 1000
+            if (xfer < 1) xfer = 1
+            s = end - xfer
+            if (s < 0) s = 0
+            e = (end > s) ? end : s + 1
+            printf "%.0f %.0f %s\n", s, e, b
+          }' >> "$ul_log"
+        fi ;;
+      ''|000) ;;
+      *)
+        printf '%s\n' "$code" > "$tmpdir/ul.err"
+        break ;;
+    esac
+  done < "$fifo"
+
+  kill "$cpid" 2>/dev/null || true
+  wait "$cpid" 2>/dev/null || true
+  cpid=''
 }
 
 PIDS=''
