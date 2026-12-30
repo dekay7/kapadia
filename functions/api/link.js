@@ -421,7 +421,7 @@ function computeScore({
   if (hasDowngrade) deduct(30, 'critical', 'Redirect chain contains an HTTPS → HTTP downgrade');
   if (inputIsIP)    deduct(25, 'high',     'URL uses a raw IP address instead of a domain name');
   if (finalIsIP && !inputIsIP) deduct(20, 'high', 'Domain redirects to a raw IP address');
-  if (punycodeFlag) deduct(15, 'high',     'Domain uses Punycode encoding — possible homograph attack');
+  if (punycodeFlag) deduct(15, 'high',     'Domain uses Punycode encoding, a possible homograph attack');
 
   const redirectCount = hops.filter(h => h.status >= 300 && h.status < 400).length;
   if      (redirectCount >= MAX_HOPS) deduct(15, 'medium', `Redirect limit reached (${redirectCount}+ hops)`);
@@ -453,10 +453,10 @@ function computeScore({
     deduct(10, 'low', `Final URL returned an error (${finalHop.unreachable ? 'unreachable' : finalHop.status})`);
   }
 
-  if (hasMetaRefresh) deduct(10, 'medium', 'Redirect chain includes an HTML meta-refresh — commonly used to evade URL scanners');
-  if (hasJsRedirect)  deduct(5,  'low',    'Final page contains a JavaScript redirect — destination could not be fully resolved');
+  if (hasMetaRefresh) deduct(10, 'medium', 'Redirect chain includes an HTML meta-refresh, commonly used to evade URL scanners');
+  if (hasJsRedirect)  deduct(5,  'low',    'Final page contains a JavaScript redirect, so the destination could not be fully resolved');
 
-  if (isShortener) flag('Input URL uses a known link shortener — final destination may differ');
+  if (isShortener) flag('Input URL uses a known link shortener, so the final destination may differ');
 
   const unverified = unverifiedReason(hops);
   if (unverified) {

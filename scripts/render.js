@@ -97,13 +97,13 @@ function ogImageFor(url, noindex) {
 
 function page({ url, title, desc, body, scripts = [], home = false, noindex = false }) {
   const ogImage = ogImageFor(url, noindex);
-  const ogAlt = home ? 'kapadia.org' : `${title} - kapadia.org`;
+  const ogAlt = home ? 'kapadia.org' : `${title} | kapadia.org`;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>${esc(home ? 'kapadia.org' : `${title} - kapadia.org`)}</title>
+<title>${esc(home ? 'kapadia.org' : `${title} | kapadia.org`)}</title>
 <meta name="description" content="${esc(desc)}">
 ${noindex ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${SITE}${url}">`}
 <meta property="og:type" content="website">

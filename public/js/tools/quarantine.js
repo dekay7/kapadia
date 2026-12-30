@@ -35,7 +35,7 @@ function view(input, result) {
       tone: highestSeverity,
       headline: `highest risk: ${highestSeverity}`,
       detail: `${count(findingCount, 'warning')} across ${count(stageCount, 'step')}.`,
-      meta: 'no tool can guarantee a command is safe - make sure you trust the source.',
+      meta: 'no tool can guarantee a command is safe, so make sure you trust the source.',
     })
     : verdictCard({
       badge: 'INFO',

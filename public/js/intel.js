@@ -35,7 +35,7 @@ export function intelRows(intel) {
         ab.isTor ? 'tor exit' : null,
         ab.isp || null,
       ].filter(Boolean);
-      rows.push(['abuseipdb', parts.join(' - '), cls]);
+      rows.push(['abuseipdb', parts.join(', '), cls]);
     }
   }
 

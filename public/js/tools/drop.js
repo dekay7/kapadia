@@ -1196,8 +1196,8 @@ function initPage() {
       pendingFile = file;
       setStatus(
         mode === 'lan'
-          ? `ready to send ${file.name} (${formatBytes(file.size)}) - select a nearby device`
-          : `ready to send ${file.name} (${formatBytes(file.size)}) - pair with a code to start`,
+          ? `ready to send ${file.name} (${formatBytes(file.size)}). select a nearby device`
+          : `ready to send ${file.name} (${formatBytes(file.size)}). pair with a code to start`,
         'dim',
       );
       return;

@@ -435,7 +435,7 @@ function report(headers) {
     const label = status === 'pass' ? 'PASS' : tone === 'bad' ? 'FAIL' : 'NONE';
     return el('div', 'auth-pill',
       el('div', 'auth-pill-head', el('span', '', name), tag(label, tone)),
-      el('div', 'auth-pill-desc', extra ? `${status} (${extra}) - ${explain}` : `${status} - ${explain}`),
+      el('div', 'auth-pill-desc', extra ? `${status} (${extra}): ${explain}` : `${status}: ${explain}`),
     );
   };
 

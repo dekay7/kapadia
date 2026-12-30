@@ -21,7 +21,7 @@ function summary(data) {
     ? (data.self ? 'your ip address' : 'ip address')
     : 'domain';
   const meta = data.kind === 'domain'
-    ? `${kindLabel}: ${data.target} - grades security setup, not whether it is safe to visit`
+    ? `${kindLabel}: ${data.target}. grades security setup, not whether it is safe to visit`
     : `${kindLabel}: ${data.target}`;
   if (unverified) {
     return verdictCard({
@@ -156,7 +156,7 @@ function webSection(web) {
         web.securityTxt.contacts?.[0],
         web.securityTxt.expires ? `expires ${web.securityTxt.expires}` : null,
         web.securityTxt.expired ? '(expired)' : null,
-      ].filter(Boolean).join(' - ');
+      ].filter(Boolean).join(', ');
       rows.push(['security.txt', detail || 'present', web.securityTxt.expired ? 'warn' : 'ok']);
     } else {
       rows.push(['security.txt', 'not found', 'dim']);
@@ -300,7 +300,7 @@ export function render(data) {
     data.findings?.length ? sec('findings', findings(data.findings.map(f => ({
       level: f.level,
       text: f.text,
-      detail: [f.detail, f.deduction ? `-${f.deduction} points` : null].filter(Boolean).join(' - ') || null,
+      detail: [f.detail, f.deduction ? `-${f.deduction} points` : null].filter(Boolean).join(', ') || null,
     })))) : null,
     data.kind === 'ip' ? networkSection(data.network, data.self) : null,
     intelSection(data.intel),
