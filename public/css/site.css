@@ -1509,8 +1509,11 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
   color: var(--dim);
 }
 .drop-visual input {
-  margin-top: 0.4rem;
-  width: auto;
+  margin: 0.45rem auto 0;
+  width: fit-content;
+  max-width: 100%;
+  text-align: center;
+  text-align-last: center;
 }
 
 /* Phone -> OBS static setup schematic */
