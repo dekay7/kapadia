@@ -930,6 +930,329 @@ button:disabled { opacity: 0.5; cursor: progress; }
 }
 .man .scroll th, .man .scroll td { min-width: 8rem; }
 
+/* ── Tailored utility UI components (usability branch) ────────────────── */
+
+.tool-panel {
+  padding: 1.1rem 1.15rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.tool-panel > * + * { margin-top: 0.9rem; }
+
+.plain-hint {
+  color: var(--dim);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.chip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+.chip-label {
+  font-size: 0.8125rem;
+  color: var(--dim);
+  margin-right: 0.15rem;
+}
+.chip {
+  padding: 0.25rem 0.65rem;
+  font-size: 0.8125rem;
+  font-family: var(--font-mono);
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+.chip:hover:not(:disabled),
+.chip[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Verdict banner for inspection & security utilities */
+.verdict-card {
+  padding: 1rem 1.15rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+}
+.verdict-card.tone-ok, .verdict-card.tone-good { border-left-color: var(--green); }
+.verdict-card.tone-warn, .verdict-card.tone-mid, .verdict-card.tone-medium, .verdict-card.tone-low { border-left-color: var(--orange); }
+.verdict-card.tone-high { border-left-color: var(--vermilion); }
+.verdict-card.tone-bad, .verdict-card.tone-critical, .verdict-card.tone-err { border-left-color: var(--crimson); }
+.verdict-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+.verdict-title {
+  font-size: 1.05rem;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.verdict-detail {
+  margin-top: 0.4rem;
+  color: var(--fg);
+  font-size: 0.925rem;
+}
+.verdict-meta {
+  margin-top: 0.35rem;
+  color: var(--dim);
+  font-size: 0.84rem;
+}
+
+/* Scannable metric stat cards (speed, subnet, leak, chain, osint) */
+.metric-grid {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5rem), 1fr));
+}
+.metric-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.85rem 0.95rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  min-width: 0;
+}
+.metric-card.tone-ok, .metric-card.tone-good { border-color: var(--green); }
+.metric-card.tone-warn, .metric-card.tone-mid, .metric-card.tone-medium { border-color: var(--orange); }
+.metric-card.tone-high { border-color: var(--vermilion); }
+.metric-card.tone-bad, .metric-card.tone-critical, .metric-card.tone-err { border-color: var(--crimson); }
+.metric-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.metric-label {
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--dim);
+}
+.metric-value {
+  font-family: var(--font-mono);
+  font-size: 1.15rem;
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.metric-sub {
+  font-size: 0.8rem;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+/* Native <progress> meter styled to match the site ramp (CSP safe) */
+progress.meter {
+  width: 100%;
+  height: 0.45rem;
+  margin-top: 0.25rem;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--field);
+  accent-color: var(--accent);
+  -webkit-appearance: none;
+  appearance: none;
+}
+progress.meter::-webkit-progress-bar {
+  background: var(--field);
+  border-radius: 999px;
+}
+progress.meter::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 999px;
+}
+progress.meter::-moz-progress-bar {
+  background: var(--accent);
+  border-radius: 999px;
+}
+progress.meter.p-ping::-webkit-progress-value { background: var(--amber); }
+progress.meter.p-ping::-moz-progress-bar { background: var(--amber); }
+progress.meter.p-down::-webkit-progress-value { background: var(--orange); }
+progress.meter.p-down::-moz-progress-bar { background: var(--orange); }
+progress.meter.p-up::-webkit-progress-value { background: var(--crimson); }
+progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
+
+/* Inline one-click copy rows */
+.copy-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+.copy-val {
+  min-width: 0;
+  flex: 1;
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+.inline-copy {
+  flex: none;
+  padding: 0.15rem 0.55rem;
+  font: 500 0.75rem/1.4 var(--font-mono);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--dim);
+  background: var(--bg);
+}
+.inline-copy:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Numbered step cards */
+.step-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.step-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.step-num {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  border: 1px solid var(--line);
+  color: var(--accent);
+  font: 700 0.78rem/1 var(--font-mono);
+  margin-top: 0.05rem;
+}
+.step-body {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Encoder workbench toolbar & pane headers */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+.pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+.pane-head label { margin: 0; }
+.char-count {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--dim);
+}
+
+/* Range slider for subnet prefix */
+.slider-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.slider-row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--accent);
+}
+.slider-val {
+  flex: none;
+  min-width: 2.5rem;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--accent);
+}
+
+/* Auth status strip for email analyzer */
+.auth-strip {
+  display: grid;
+  gap: 0.65rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+}
+.auth-pill {
+  padding: 0.75rem 0.9rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.auth-pill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.auth-pill-desc {
+  margin-top: 0.3rem;
+  font-size: 0.82rem;
+  color: var(--dim);
+}
+
+/* Setup step cards for drop & webcam */
+.setup-grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+}
+.setup-card {
+  padding: 1.05rem 1.15rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.setup-card > * + * { margin-top: 0.75rem; }
+.setup-card h2 {
+  font-size: 0.95rem;
+  font-weight: 650;
+  color: var(--fg);
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--line);
+}
+
+/* Speed test hero action bar */
+.speed-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  padding: 1rem 1.15rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+
 /* ── Small and touch screens ──────────────────────────────────────────── */
 
 @media (max-width: 40rem) {

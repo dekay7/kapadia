@@ -1,4 +1,4 @@
-import { $, api, el, kv, tag } from '../lib.js';
+import { $, api, copyValue, el, kv, metricGrid, sec, tag } from '../lib.js';
 
 const HOST = 'https://speed.cloudflare.com';
 const PINGS = 20;
@@ -410,11 +410,40 @@ function start() {
       const cls = rateClass(kind, value);
       return el('span', '', el('span', `${bold ? 'big ' : ''}${cls}`.trim(), text), ' ', tag(rateTag(kind, value), cls));
     };
-    $('out').replaceChildren(kv([
-      ['ip', info.ipv4 || info.ipv6],
-      active && meter('ping', unit(r.ping, 0, 'ms'), r.pingProgress ?? 0, 'p-ping', rateClass('ping', r.ping), rateTag('ping', r.ping)),
-      active && meter('download', speedText(r.download), r.downProgress ?? 0, 'p-down', rateClass('download', r.download), rateTag('download', r.download)),
-      active && meter('upload', speedText(r.upload), r.upProgress ?? 0, 'p-up', rateClass('upload', r.upload), rateTag('upload', r.upload)),
+    const nodes = [];
+    if (active) {
+      nodes.push(metricGrid([
+        {
+          label: 'ping',
+          value: unit(r.ping, 0, 'ms') ?? 'waiting...',
+          tone: rateClass('ping', r.ping),
+          badge: rateTag('ping', r.ping),
+          progress: r.pingProgress ?? 0,
+          meterClass: 'p-ping',
+          sub: 'response time (lower is better)',
+        },
+        {
+          label: 'download',
+          value: speedText(r.download) ?? 'waiting...',
+          tone: rateClass('download', r.download),
+          badge: rateTag('download', r.download),
+          progress: r.downProgress ?? 0,
+          meterClass: 'p-down',
+          sub: 'how fast pages & videos load',
+        },
+        {
+          label: 'upload',
+          value: speedText(r.upload) ?? 'waiting...',
+          tone: rateClass('upload', r.upload),
+          badge: rateTag('upload', r.upload),
+          progress: r.upProgress ?? 0,
+          meterClass: 'p-up',
+          sub: 'how fast you send files',
+        },
+      ]));
+    }
+    const details = kv([
+      ['ip', copyValue(info.ipv4 || info.ipv6)],
       ['jitter', rated('jitter', r.jitter, unit(r.jitter, 1, 'ms'), true)],
       ['packet loss', rated('loss', r.loss, r.loss == null ? null : `${r.loss.toFixed(1)}%`, false)],
       ['test server', r.edge || (r.finished ? info.colo : null)],
@@ -423,7 +452,11 @@ function start() {
       ['encryption (tls)', ms(r.tls)],
       ['network', r.finished ? info.asOrganization || info.asn : null],
       ['location', r.finished ? [info.city, info.country].filter(Boolean).join(', ') : null],
-    ]));
+    ]);
+    if (details.childNodes.length) {
+      nodes.push(active ? sec('connection details', details) : details);
+    }
+    $('out').replaceChildren(...nodes);
   }
 
   async function loadInfo() {

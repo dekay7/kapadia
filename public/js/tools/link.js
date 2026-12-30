@@ -1,4 +1,4 @@
-import { $, api, el, findings, kv, onArg, onRun, related, sec, tag } from '../lib.js';
+import { $, api, el, findings, kv, onArg, onRun, related, sec, stepList, verdictCard } from '../lib.js';
 import { intelRows } from '../intel.js';
 
 /** What the user typed, as an http(s) URL. A bare host gets https://. */
@@ -39,15 +39,26 @@ function summary(data) {
   const partial = GRADE_TAG[data.grade] === 'PASS' && !(vt?.ok && vt.found && vt.total);
   const cls = partial ? 'warn' : GRADE_CLASS[data.grade] || '';
   const badge = partial ? 'PARTIAL' : GRADE_TAG[data.grade] || '';
-  return el('div', '',
-    unverified
-      ? el('p', 'big warn', tag('WARN', 'warn'), ` ${data.verdict || 'the destination could not be inspected'}`)
-      : el('p', `big ${cls}`, badge ? tag(badge, cls) : null, `${badge ? ' ' : ''}${data.score}/100, grade ${data.grade}: ${data.verdict}`),
-    unverified ? el('p', 'warn', 'not scored: the final destination was not inspected') : null,
-    el('p', 'dim', `${hops} hop${hops === 1 ? '' : 's'}, ${redirects} redirect${redirects === 1 ? '' : 's'}`));
+  const meta = `${hops} hop${hops === 1 ? '' : 's'}, ${redirects} redirect${redirects === 1 ? '' : 's'}`;
+  if (unverified) {
+    return verdictCard({
+      badge: 'WARN',
+      tone: 'warn',
+      headline: data.verdict || 'the destination could not be inspected',
+      detail: 'not scored: the final destination was not inspected.',
+      meta,
+    });
+  }
+  return verdictCard({
+    badge: badge || 'INFO',
+    tone: cls,
+    headline: `${data.score}/100 (grade ${data.grade})`,
+    detail: data.verdict,
+    meta,
+  });
 }
 
-function hopItem(hop, last) {
+function hopContent(hop, last) {
   const marks = [];
   if (hop.status !== null && hop.status !== undefined) marks.push([String(hop.status), hop.status >= 400 ? 'err' : 'dim']);
   if (hop.unreachable) marks.push(['unreachable', 'err']);
@@ -56,11 +67,12 @@ function hopItem(hop, last) {
   if (hop.metaRefresh) marks.push(['meta refresh', 'warn']);
   // Where the last hop points, when that address was never requested.
   const next = last && (hop.location || hop.metaRefresh);
-  return el('li', '',
-    el('div', '', hop.url),
-    marks.length ? el('div', '', ...marks.flatMap(([text, cls], i) => [i ? ', ' : null, el('span', cls, text)])) : null,
+  return [
+    el('div', 'copy-val', hop.url),
+    marks.length ? el('div', 'plain-hint', ...marks.flatMap(([text, cls], i) => [i ? ' · ' : null, el('span', cls, text)])) : null,
     hop.error ? el('div', 'err', hop.error) : null,
-    next ? el('div', 'warn', `points on to ${next} (not followed)`) : null);
+    next ? el('div', 'warn', `points on to ${next} (not followed)`) : null,
+  ];
 }
 
 function domainRows(data) {
@@ -101,8 +113,7 @@ export function render(data) {
       text: s.reason,
       detail: s.deduction > 0 ? `-${s.deduction} points` : null,
     })))) : null,
-    // "man" is what indents a numbered list
-    hops.length ? sec('where this link goes', el('div', 'man', el('ol', '', ...hops.map((h, i) => hopItem(h, i === hops.length - 1))))) : null,
+    hops.length ? sec('where this link goes', stepList(hops.map((h, i) => hopContent(h, i === hops.length - 1)))) : null,
     domain.childNodes.length ? sec('website registration', domain) : null,
     threats.length ? sec('known threats', kv(threats)) : null,
     data.verified ? related(

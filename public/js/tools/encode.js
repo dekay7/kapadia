@@ -67,13 +67,20 @@ export const operations = {
   'html-decode': (text, decodeNamed) => decodeHtml(text, decodeNamed),
 };
 
+function currentOp() {
+  const fmt = document.querySelector('input[name="fmt"]:checked')?.value || 'b64';
+  const dir = document.querySelector('input[name="dir"]:checked')?.value || 'encode';
+  return `${fmt}-${dir}`;
+}
+
 function show() {
-  const op = $('op').value;
+  const op = currentOp();
+  const raw = $('input').value;
   let result = '';
   let message = '';
   let cls = '';
   try {
-    if ($('input').value) result = operations[op]($('input').value);
+    if (raw) result = operations[op](raw);
     if ((op === 'b64-decode' || op === 'hex-decode') && result.includes('\ufffd')) {
       message = 'warning: the bytes are not all valid utf-8 text. unreadable ones are shown as \ufffd';
       cls = 'warn';
@@ -83,13 +90,31 @@ function show() {
     cls = 'err';
   }
   $('output').value = result;
+  $('copy-out').dataset.copy = result;
+  $('in-count').textContent = `${raw.length} char${raw.length === 1 ? '' : 's'}`;
+  $('out-count').textContent = `${result.length} char${result.length === 1 ? '' : 's'}`;
   $('status').className = cls;
   $('status').textContent = message;
 }
 
 if (typeof document !== 'undefined') {
   $('input').addEventListener('input', show);
-  $('op').addEventListener('change', show);
+  for (const r of document.querySelectorAll('input[name="fmt"], input[name="dir"]')) {
+    r.addEventListener('change', show);
+  }
+  $('swap').addEventListener('click', () => {
+    const out = $('output').value;
+    const dir = document.querySelector('input[name="dir"]:checked')?.value === 'encode' ? 'decode' : 'encode';
+    const next = document.querySelector(`input[name="dir"][value="${dir}"]`);
+    if (next) next.checked = true;
+    if (out) $('input').value = out;
+    show();
+  });
+  $('clear').addEventListener('click', () => {
+    $('input').value = '';
+    show();
+    $('input').focus();
+  });
   $('form').addEventListener('submit', e => e.preventDefault());
   onArg(arg => { $('input').value = arg; show(); });
   show();

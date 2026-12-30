@@ -6,18 +6,22 @@ order: 13
 note: runs in your browser. files never leave your device.
 vendor: spark-md5.min.js
 ---
-<form id="form">
-  <label for="text">text to hash</label>
-  <textarea id="text" autocapitalize="none" spellcheck="false"></textarea>
+<form id="form" class="tool-panel">
+  <div>
+    <label for="text">type or paste text</label>
+    <textarea id="text" placeholder="type text to generate fingerprints immediately..." autocapitalize="none" spellcheck="false"></textarea>
+  </div>
   <label class="drop" id="drop">or drop a file here to fingerprint it (up to 2 GB)
     <input type="file">
   </label>
   <div>
-    <label for="expected">compare with an expected hash (optional)</label>
-    <input id="expected" type="text" placeholder="paste a hash to check if it matches" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <label for="expected">verify against an expected hash (optional)</label>
+    <input id="expected" type="text" placeholder="paste a hash from a download page to check if it matches" autocomplete="off" autocapitalize="none" spellcheck="false">
   </div>
-  <button type="button" id="clear">clear</button>
+  <div class="row">
+    <button type="button" id="clear">clear</button>
+  </div>
 </form>
 <p id="status" role="status"></p>
-<p id="match" role="status"></p>
+<div id="match" role="status"></div>
 <div id="out" class="out"></div>

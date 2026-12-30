@@ -15,10 +15,13 @@ note: runs in your browser. nothing is sent unless you run the background check.
     <li>thunderbird: ctrl+u</li>
   </ul>
 </details>
-<form id="form">
+<form id="form" class="tool-panel">
   <label for="source">paste the email headers or full message source</label>
-  <textarea id="source" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
-  <button type="submit">check email</button>
+  <textarea id="source" placeholder="Received: from ...&#10;From: ...&#10;Authentication-Results: ..." autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+  <div class="row">
+    <button type="submit">check email</button>
+    <button type="reset">clear</button>
+  </div>
 </form>
 <p id="status" role="status"></p>
 <div id="out" class="out"></div>

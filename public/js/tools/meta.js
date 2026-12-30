@@ -1,4 +1,4 @@
-import { $, el, kv, sec, findings, link, onFiles, tag } from '../lib.js';
+import { $, el, findings, kv, link, onFiles, sec, verdictCard } from '../lib.js';
 import { copyMeta, FORMATS, detectType, parseIso6709, u32le } from './meta/util.js';
 import { readImageMeta, stripImageFile } from './meta/image.js';
 import { readPdfMeta, stripPdfFile } from './meta/pdf.js';
@@ -254,7 +254,7 @@ function stripper(entry) {
   if (entry.encrypted) {
     return [el('p', 'note', 'encrypted files cannot be stripped here.')];
   }
-  const button = el('button', '', 'remove metadata & download');
+  const button = el('button', 'button', 'download clean copy');
   button.type = 'button';
   const status = el('p', 'note');
   status.setAttribute('role', 'status');
@@ -315,10 +315,13 @@ function report(entry) {
   const fmt = FORMATS[type];
   const infoLine = fmt ? `${fmt.label} (${fmt.category}), ${size(file.size)}` : `${type}, ${size(file.size)}`;
   return sec(file.name,
-    el('p', `big ${lvl}`, badge ? tag(badge, lvl) : null, scored
-      ? ` privacy score ${scored.score}/100, grade ${scored.grade}. ${scored.verdict}`
-      : ' score unknown: the metadata could not be fully read. remove metadata before sharing'),
-    el('p', 'note', infoLine),
+    verdictCard({
+      badge: badge || 'INFO',
+      tone: lvl,
+      headline: scored ? `privacy score ${scored.score}/100 (grade ${scored.grade})` : 'metadata could not be fully read',
+      detail: scored ? scored.verdict : 'remove metadata before sharing this file.',
+      meta: infoLine,
+    }),
     items.length ? findings(items) : null,
     more,
     ...stripper(entry));

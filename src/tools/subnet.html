@@ -5,9 +5,27 @@ group: connection and devices
 order: 4
 note: runs in your browser. nothing is sent.
 ---
-<form id="form">
-  <label for="cidr">ipv4 address and prefix (e.g. 192.168.1.10/24 or 192.168.1.10 255.255.255.0)</label>
-  <input id="cidr" type="text" value="192.168.1.10/24" autocomplete="off" autocapitalize="none" spellcheck="false">
+<form id="form" class="tool-panel">
+  <div>
+    <label for="cidr">ipv4 address and prefix (e.g. 192.168.1.10/24 or 192.168.1.10 255.255.255.0)</label>
+    <input id="cidr" type="text" value="192.168.1.10/24" autocomplete="off" autocapitalize="none" spellcheck="false">
+  </div>
+  <div>
+    <label for="prefix-range">network size (prefix length)</label>
+    <div class="slider-row">
+      <input id="prefix-range" type="range" min="0" max="32" value="24">
+      <span id="prefix-val" class="slider-val">/24</span>
+    </div>
+  </div>
+  <div class="chip-bar" id="presets">
+    <span class="chip-label">common sizes:</span>
+    <button type="button" class="chip" data-prefix="8">/8</button>
+    <button type="button" class="chip" data-prefix="16">/16</button>
+    <button type="button" class="chip" data-prefix="24">/24</button>
+    <button type="button" class="chip" data-prefix="28">/28</button>
+    <button type="button" class="chip" data-prefix="30">/30</button>
+    <button type="button" class="chip" data-prefix="32">/32</button>
+  </div>
 </form>
 <p id="status" role="status"></p>
 <div id="out" class="out" aria-live="polite"></div>

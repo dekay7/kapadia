@@ -1,4 +1,4 @@
-import { $, el, findings, onArg, onRun, sec, tag } from '../lib.js';
+import { $, el, findings, onArg, onRun, sec, stepList, verdictCard } from '../lib.js';
 import { analyzeCommand } from './quarantine-core.js';
 
 const EXAMPLE = 'curl -fsSL https://example.com/install.sh | sh';
@@ -30,11 +30,21 @@ function view(input, result) {
   const { highestSeverity, findingCount, stageCount } = result.summary;
   const sevLabel = { critical: 'RISK', high: 'RISK', medium: 'WARN', low: 'WARN' }[highestSeverity] || 'INFO';
   const summary = findingCount
-    ? el('p', '', tag(sevLabel, highestSeverity), ' highest risk: ', el('span', `big ${highestSeverity}`, highestSeverity),
-      `. ${count(findingCount, 'warning')} across ${count(stageCount, 'step')}. no tool can guarantee a command is safe.`)
-    : el('p', '', tag('INFO'), ' no warnings found. this does not guarantee the command is safe.');
+    ? verdictCard({
+      badge: sevLabel,
+      tone: highestSeverity,
+      headline: `highest risk: ${highestSeverity}`,
+      detail: `${count(findingCount, 'warning')} across ${count(stageCount, 'step')}.`,
+      meta: 'no tool can guarantee a command is safe - make sure you trust the source.',
+    })
+    : verdictCard({
+      badge: 'INFO',
+      tone: 'dim',
+      headline: 'no warnings found',
+      detail: 'nothing obviously risky matched, but this does not guarantee the command is safe.',
+    });
 
-  const stages = result.stages.map(s => el('li', '', el('span', 'dim', STAGE_LABELS[s.kind] || s.kind), ': ', s.label));
+  const stages = result.stages.map(s => [el('span', 'big', STAGE_LABELS[s.kind] || s.kind), el('div', 'plain-hint', s.label)]);
 
   const items = result.findings.map(f => {
     const { start, end } = f.evidence[0];
@@ -61,8 +71,7 @@ function view(input, result) {
   return [
     summary,
     result.truncated ? el('p', 'warn', 'the command is over the limit. only the first part was checked.') : null,
-    // .man gives the list numbers room inside the page.
-    stages.length ? sec('what this command does (step by step)', el('div', 'man', el('ol', '', ...stages))) : null,
+    stages.length ? sec('what this command does (step by step)', stepList(stages)) : null,
     items.length ? sec('warnings', findings(items)) : null,
     el('details', '', el('summary', '', 'what this tool cannot check'), ...result.limitations.map(line => el('p', 'dim', line))),
     copy,

@@ -5,9 +5,13 @@ group: files and text
 order: 15
 note: runs in your browser. nothing is sent. does not check if the signature is valid.
 ---
-<form id="form">
+<form id="form" class="tool-panel">
   <label for="token">paste a json web token (jwt)</label>
-  <textarea id="token" placeholder="eyJhbGciOi..." autocapitalize="none" spellcheck="false"></textarea>
+  <textarea id="token" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." autocapitalize="none" spellcheck="false"></textarea>
+  <div class="row">
+    <button type="button" id="example">try example</button>
+    <button type="button" id="clear">clear</button>
+  </div>
 </form>
 <p id="status" role="status"></p>
 <div id="out" class="out"></div>

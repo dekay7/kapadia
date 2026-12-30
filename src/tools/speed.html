@@ -5,9 +5,14 @@ group: connection and devices
 order: 1
 note: connects directly to speed.cloudflare.com, which sees your ip. nothing is logged by me.
 ---
-<button type="button" id="run">start speed test</button>
-<p id="status" role="status"></p>
+<div class="speed-hero">
+  <button type="button" id="run">start speed test</button>
+  <p id="status" role="status"></p>
+</div>
 <div id="out" class="out"></div>
-<p class="note">or run from a terminal (click to copy):</p>
-<p><button type="button" class="copy" data-copy="curl -sL https://kapadia.org/tools/speed/kapadia-speed.sh | sh">curl -sL https://kapadia.org/tools/speed/kapadia-speed.sh | sh</button></p>
-<p><a href="/tools/speed/kapadia-speed.sh">kapadia-speed.sh</a> <span class="dim">needs curl, awk, and dd</span></p>
+<details>
+  <summary>run from a terminal instead</summary>
+  <p class="plain-hint">click to copy this command (needs curl, awk, and dd):</p>
+  <p><button type="button" class="copy" data-copy="curl -sL https://kapadia.org/tools/speed/kapadia-speed.sh | sh">curl -sL https://kapadia.org/tools/speed/kapadia-speed.sh | sh</button></p>
+  <p><a href="/tools/speed/kapadia-speed.sh">view kapadia-speed.sh</a></p>
+</details>

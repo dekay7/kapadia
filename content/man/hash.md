@@ -3,10 +3,13 @@ title: Hash generator
 desc: hash text or a file
 order: 13
 ---
-Shows MD5, SHA-1, SHA-256, and SHA-512 of the text or file. Text is hashed as UTF-8, with no newline added at the end. Files up to 2 GB, as far as your device's memory allows.
 
-To check a download, paste the publisher's hash into the expected hash field. It is compared with all four, ignoring case.
+Creates unique digital fingerprints (hashes) for any text or file so you can check whether a download is intact and unchanged.
 
-MD5 and SHA-1 are broken for security: someone can make two different files with the same hash. Use them only to catch accidental damage. A matching hash proves little if it came from the same place as the file.
+## How to use it
 
-Everything runs in your browser.
+Type text or drop a file (up to 2 GB) to see its MD5, SHA-1, SHA-256, and SHA-512 fingerprints. To verify a download, paste the expected hash from the website into the comparison box and the tool tells you right away if it matches.
+
+## Privacy
+
+Runs completely in your browser. Text and files never leave your device.

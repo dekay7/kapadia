@@ -3,16 +3,13 @@ title: Subnet calculator
 desc: work out network ranges and masks
 order: 4
 ---
-IPv4 only. Accepts `10.0.0.5/8`, `10.0.0.5 255.0.0.0`, or a bare address, which means `/32`. Numbers with a leading zero are refused, because some programs read them as octal.
 
-| Field | Meaning |
-|---|---|
-| network | first address and prefix |
-| hosts | first and last assignable address |
-| broadcast | last address |
-| usable | total minus network and broadcast |
-| wildcard | the mask inverted, as used in some access lists |
+Finds the address range and size of an IPv4 network from a network address and mask.
 
-`/31` (point to point links) and `/32` (single hosts) have no network or broadcast address, so every address is usable.
+## How to use it
 
-Everything runs in your browser.
+Type an IPv4 address with a prefix length (like `192.168.1.10/24`) or a subnet mask (like `192.168.1.10 255.255.255.0`), or use the slider and quick presets to adjust the size. The range, usable addresses, and mask update immediately.
+
+## Privacy
+
+Runs completely in your browser. Nothing is sent over the network.

@@ -3,12 +3,15 @@ title: JWT decoder
 desc: decode a json web token
 order: 15
 ---
-Shows the header, payload, and signature of a token.
 
-**The signature is not verified.** A token that decodes is not a token you can trust: anyone can write one. Verify it on your server with the right key.
+Opens up a JSON Web Token (a common web login token) so you can read the data inside and see whether it has expired.
 
-- `exp` (expiry), `iat` (issued at), and `nbf` (not before) are shown as UTC dates. Expiry and not-before are checked against your device's clock.
-- An empty signature means the token is unsigned.
-- For an encrypted token (JWE, five parts) only the header can be read.
+## How to use it
 
-The payload of a signed token is only encoded, so anyone holding it can read it. Everything runs in your browser.
+Paste a token into the box (or click **try example**). The tool displays the token's header, its readable payload data, and whether it is still valid or expired.
+
+Note: this tool only reads the token - it cannot check whether the token's cryptographic signature is authentic.
+
+## Privacy
+
+Runs completely in your browser. Your token is never sent anywhere.

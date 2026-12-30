@@ -4,26 +4,26 @@ desc: print your public ip from a terminal
 order: 20
 was: curl-ip
 ---
-```bash
+
+Prints your current public IP address in plain text when requested from a terminal.
+
+## How to use it
+
+Run this command in your terminal:
+
+```sh
 curl kapadia.org
 ```
 
-In PowerShell:
+You can also ask specifically for IPv4 or IPv6:
 
-```powershell
-irm kapadia.org
-```
-
-The reply is your IP address as plain text. It works over HTTP and HTTPS. To choose the address family:
-
-```bash
+```sh
 curl -4 kapadia.org
-```
-
-```bash
 curl -6 kapadia.org
 ```
 
-The plain text reply is sent to `curl`, `wget`, HTTPie, and PowerShell, recognised by their user agent. Anything else gets the web page. The `X-IP-Version` header says `v4` or `v6`.
+Works with `curl`, `wget`, and `http` (HTTPie).
 
-For location and network too, use [`/api/info`](/docs/api/).
+## Privacy
+
+Returns only the IP address your request came from. Nothing is logged or stored.

@@ -72,6 +72,73 @@ export function secret(value, label, { revealed = false, onToggle } = {}) {
 /** Inverted ANSI-style badge: tag('PASS', 'ok'). */
 export const tag = (text, cls = '') => el('span', `tag ${cls}`.trim(), text);
 
+/** Compact one-click copy button wired by shell.js's global [data-copy] handler. */
+export function copyBtn(value, label = 'copy') {
+  const btn = el('button', 'copy-btn inline-copy', label);
+  btn.type = 'button';
+  btn.dataset.copy = String(value ?? '');
+  return btn;
+}
+
+/** A value paired with a compact copy button for easy one-click copying. */
+export function copyValue(value, cls = '') {
+  if (value === null || value === undefined || value === '') return null;
+  const text = String(value);
+  return el('div', 'copy-row', el('span', `copy-val ${cls}`.trim(), text), copyBtn(text));
+}
+
+/** Prominent scannable verdict banner for inspection/security tools. */
+export function verdictCard({ badge, tone = '', headline, detail, meta } = {}) {
+  const card = el('div', `verdict-card ${tone ? `tone-${tone}` : ''}`.trim());
+  const head = el('div', 'verdict-head',
+    badge ? tag(badge, tone) : null,
+    el('span', `verdict-title ${tone}`.trim(), headline),
+  );
+  card.append(head);
+  if (detail) card.append(el('p', 'verdict-detail', detail));
+  if (meta) card.append(el('p', 'verdict-meta', meta));
+  return card;
+}
+
+/** Responsive grid of scannable metric cards. Supports optional native <progress> and copy button. */
+export function metricGrid(items) {
+  const grid = el('div', 'metric-grid');
+  for (const item of items) {
+    if (!item) continue;
+    const tone = item.tone || '';
+    const card = el('div', `metric-card ${tone ? `tone-${tone}` : ''}`.trim());
+    const top = el('div', 'metric-top',
+      el('span', 'metric-label', item.label),
+      item.badge ? tag(item.badge, tone) : null,
+      item.copy ? copyBtn(item.copy) : null,
+    );
+    const val = el('div', `metric-value ${tone}`.trim(), item.value ?? '...');
+    card.append(top, val);
+    if (item.sub) card.append(el('div', 'metric-sub', item.sub));
+    if (typeof item.progress === 'number') {
+      const pct = Math.max(0, Math.min(100, Math.round(item.progress * 100)));
+      const p = document.createElement('progress');
+      p.className = `meter ${item.meterClass || ''}`.trim();
+      p.max = 100;
+      p.value = pct;
+      p.setAttribute('aria-label', `${item.label} progress`);
+      card.append(p);
+    }
+    grid.append(card);
+  }
+  return grid;
+}
+
+/** Numbered step cards for flows, redirect trails, and step-by-step explanations. */
+export function stepList(items) {
+  return el('ol', 'step-list', ...items.filter(Boolean).map((item, i) =>
+    el('li', 'step-item',
+      el('span', 'step-num', String(i + 1)),
+      el('div', 'step-body', ...(Array.isArray(item) ? item : [item])),
+    ),
+  ));
+}
+
 /** Label/value rows. rows: [label, value] or [label, value, className]. Empty values are skipped. */
 export function kv(rows) {
   const dl = el('dl', 'kv');

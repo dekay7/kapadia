@@ -1,4 +1,4 @@
-import { $, el, kv, onArg, onFiles, tag } from '../lib.js';
+import { $, copyValue, el, kv, onArg, onFiles, verdictCard } from '../lib.js';
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024;
 const NAMES = { md5: 'md5', sha1: 'sha-1', sha256: 'sha-256', sha512: 'sha-512' };
@@ -56,9 +56,18 @@ function say(message, cls = 'dim') {
 function match() {
   const [message, cls] = compare($('expected').value, hashes);
   const box = $('match');
-  box.className = cls;
+  box.className = '';
   if (!message) return box.replaceChildren();
-  box.replaceChildren(tag(MATCH_TAGS[cls] || 'INFO', cls), ' ', el('span', 'big', message));
+  box.replaceChildren(verdictCard({
+    badge: MATCH_TAGS[cls] || 'INFO',
+    tone: cls,
+    headline: message,
+    detail: cls === 'ok'
+      ? 'this fingerprint matches your expected hash.'
+      : cls === 'bad'
+        ? 'the file or text does not match the hash you pasted.'
+        : null,
+  }));
 }
 
 function reset() {
@@ -85,7 +94,7 @@ async function run(read, file) {
     $('out').replaceChildren(kv([
       file && ['file', `${file.name} (${formatSize(file.size)})`],
       ...Object.entries(NAMES).map(([key, name]) =>
-        [name, hashes[key] ?? 'unavailable: the md5 library did not load or failed', hashes[key] ? '' : 'err']),
+        [name, hashes[key] ? copyValue(hashes[key]) : 'unavailable: the md5 library did not load or failed', hashes[key] ? '' : 'err']),
     ]));
     say('');
     match();

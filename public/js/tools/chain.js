@@ -1,4 +1,4 @@
-import { $, api, el, kv, onArg, onRun, related, sec, tag } from '../lib.js';
+import { $, api, el, kv, metricGrid, onArg, onRun, related, sec, verdictCard } from '../lib.js';
 
 const MAX_RESOURCES = 20; // the api checks no more than this
 const MAX_PER_ORIGIN = 4;
@@ -107,17 +107,24 @@ export function render(data) {
   const clean = t.risk === 'low' && t.resources > 0 && !t.unverified && !data.truncated && !t.skipped;
 
   return [
-    el('div', '',
-      el('p', `big ${riskClass}`, riskTag ? tag(riskTag, riskClass) : null, `${riskTag ? ' ' : ''}${t.risk} risk, score ${data.overall_score}`),
-      clean ? el('p', 'dim', 'no signs of tampering found') : null,
-      t.unverified ? el('p', 'warn', 'some external files could not be checked') : null),
-    kv([
-      ['website', data.fetched_url],
-      ['external files', t.resources],
-      ['protected (locked)', t.protected],
-      ['unprotected', t.unprotected, t.unprotected ? 'warn' : ''],
-      t.mismatch ? ['hash mismatch', t.mismatch, 'bad'] : null,
-      ['could not check', t.unverified, t.unverified ? 'warn' : ''],
+    verdictCard({
+      badge: riskTag || 'INFO',
+      tone: riskClass,
+      headline: `${t.risk} risk (score ${data.overall_score})`,
+      detail: clean
+        ? 'no signs of tampering found.'
+        : t.unverified
+          ? 'some external files could not be checked.'
+          : null,
+      meta: data.fetched_url,
+    }),
+    metricGrid([
+      { label: 'external files', value: String(t.resources) },
+      { label: 'protected (locked)', value: String(t.protected), tone: t.protected ? 'ok' : '' },
+      { label: 'unprotected', value: String(t.unprotected), tone: t.unprotected ? 'warn' : '' },
+      t.mismatch
+        ? { label: 'hash mismatch', value: String(t.mismatch), tone: 'bad' }
+        : { label: 'could not check', value: String(t.unverified), tone: t.unverified ? 'warn' : '' },
     ]),
     ...notes.map(note => el('p', 'warn', note)),
     data.resources.length

@@ -5,26 +5,25 @@ group: connection and devices
 order: 2
 note: files transfer directly between devices with end-to-end encryption. kapadia.org only matches your devices and never stores or sees your files.
 ---
-<div id="self-bar" class="sec">
+<div id="self-bar" class="tool-panel">
   <h2>this device</h2>
   <p id="self-info" class="dim">connecting...</p>
+  <fieldset class="pick" id="mode-pick">
+    <legend class="sr-only">connection mode</legend>
+    <label><input type="radio" name="drop-mode" value="lan" checked>nearby (same wi-fi)</label>
+    <label><input type="radio" name="drop-mode" value="code">qr or code</label>
+  </fieldset>
 </div>
 
-<fieldset class="pick" id="mode-pick">
-  <legend class="sr-only">connection mode</legend>
-  <label><input type="radio" name="drop-mode" value="lan" checked>nearby (same wi-fi)</label>
-  <label><input type="radio" name="drop-mode" value="code">qr or code</label>
-</fieldset>
-
-<div id="lan-panel" class="sec">
-  <h2>nearby devices</h2>
+<div id="lan-panel" class="setup-card">
+  <h2>1. choose a nearby device</h2>
   <div id="peer-list" class="row"></div>
-  <p id="lan-hint" class="dim">open kapadia.org/drop on another device on the same network.</p>
+  <p id="lan-hint" class="dim">open kapadia.org/drop on another device on the same wi-fi.</p>
 </div>
 
-<div id="code-panel" class="sec" hidden>
-  <h2>pair with qr or code</h2>
-  <p class="dim">direct connections across different networks often fail. for a reliable transfer, use the same wi-fi.</p>
+<div id="code-panel" class="setup-card" hidden>
+  <h2>1. pair with qr or code</h2>
+  <p class="dim">direct connections across different networks often fail. for the fastest transfer, use the same wi-fi.</p>
   <div id="my-code-box" hidden>
     <p class="dim">scan this with the other device's camera:</p>
     <div id="qr" class="qr"></div>
@@ -44,9 +43,12 @@ note: files transfer directly between devices with end-to-end encryption. kapadi
   <div id="code-peer"></div>
 </div>
 
-<label class="drop" id="drop-zone">drop a file here or choose a file to send directly (up to 512 MB).
-  <input type="file" id="file-input">
-</label>
+<div class="setup-card">
+  <h2>2. send a file</h2>
+  <label class="drop" id="drop-zone">drop a file here or choose a file to send directly (up to 512 MB).
+    <input type="file" id="file-input">
+  </label>
+</div>
 
 <p id="status" role="status"></p>
 <div id="out" class="out"></div>

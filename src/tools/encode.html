@@ -5,27 +5,41 @@ group: files and text
 order: 14
 note: runs in your browser. nothing is sent.
 ---
-<form id="form">
-  <label for="op">format</label>
-  <select id="op">
-    <option value="b64-encode">base64 encode (text to base64)</option>
-    <option value="b64-decode">base64 decode (base64 to text)</option>
-    <option value="url-encode">url encode (make text safe for links)</option>
-    <option value="url-decode">url decode (read encoded link text)</option>
-    <option value="hex-encode">hex encode (text to hex bytes)</option>
-    <option value="hex-decode">hex decode (hex bytes to text)</option>
-    <option value="html-encode">html encode (escape &lt;, &gt;, &amp; for web pages)</option>
-    <option value="html-decode">html decode (turn &amp;amp; entities back into text)</option>
-  </select>
+<form id="form" class="tool-panel">
+  <div class="toolbar">
+    <fieldset class="pick" id="fmt-pick">
+      <legend class="sr-only">format</legend>
+      <label><input type="radio" name="fmt" value="b64" checked>base64</label>
+      <label><input type="radio" name="fmt" value="url">url</label>
+      <label><input type="radio" name="fmt" value="hex">hex</label>
+      <label><input type="radio" name="fmt" value="html">html</label>
+    </fieldset>
+    <fieldset class="pick" id="dir-pick">
+      <legend class="sr-only">direction</legend>
+      <label><input type="radio" name="dir" value="encode" checked>encode</label>
+      <label><input type="radio" name="dir" value="decode">decode</label>
+    </fieldset>
+  </div>
   <div class="cols">
     <div>
-      <label for="input">input</label>
-      <textarea id="input" autocapitalize="none" spellcheck="false"></textarea>
+      <div class="pane-head">
+        <label for="input">input</label>
+        <span id="in-count" class="char-count">0 chars</span>
+      </div>
+      <textarea id="input" placeholder="type or paste text here..." autocapitalize="none" spellcheck="false"></textarea>
     </div>
     <div>
-      <label for="output">output</label>
-      <textarea id="output" spellcheck="false" readonly></textarea>
+      <div class="pane-head">
+        <label for="output">output</label>
+        <span id="out-count" class="char-count">0 chars</span>
+      </div>
+      <textarea id="output" placeholder="converted result appears here" spellcheck="false" readonly></textarea>
     </div>
+  </div>
+  <div class="row">
+    <button type="button" id="copy-out" class="copy-btn" data-copy="">copy output</button>
+    <button type="button" id="swap">swap</button>
+    <button type="button" id="clear">clear</button>
   </div>
 </form>
 <p id="status" role="status"></p>

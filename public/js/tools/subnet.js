@@ -1,4 +1,4 @@
-import { $, kv, onArg } from '../lib.js';
+import { $, copyValue, el, kv, metricGrid, onArg } from '../lib.js';
 
 const toText = n => [24, 16, 8, 0].map(shift => (n >>> shift) & 255).join('.');
 
@@ -41,14 +41,44 @@ export function subnet(input) {
   };
 }
 
+function syncSlider(bits) {
+  const slider = $('prefix-range');
+  const label = $('prefix-val');
+  if (slider) slider.value = String(bits);
+  if (label) label.textContent = `/${bits}`;
+  for (const btn of document.querySelectorAll('#presets .chip')) {
+    btn.setAttribute('aria-pressed', String(Number(btn.dataset.prefix) === bits));
+  }
+}
+
+function setPrefix(bits) {
+  const raw = $('cidr').value.trim();
+  const ip = raw.match(/^([\d.]+)/)?.[1] || '192.168.1.10';
+  $('cidr').value = `${ip}/${bits}`;
+  show();
+}
+
 function show() {
   try {
     const r = subnet($('cidr').value);
-    $('out').replaceChildren(kv([
-      ['network', r.network], ['usable range', r.hosts], ['broadcast', r.broadcast],
-      ['usable addresses', r.usable.toLocaleString()], ['total addresses', r.total.toLocaleString()],
-      ['subnet mask', r.mask], ['wildcard mask', r.wildcard], ['binary mask', r.binary],
-    ]));
+    const bits = Number(r.network.split('/')[1]);
+    syncSlider(bits);
+    $('out').replaceChildren(
+      metricGrid([
+        { label: 'network', value: r.network, copy: r.network },
+        { label: 'usable range', value: r.hosts, copy: r.hosts },
+        { label: 'usable addresses', value: r.usable.toLocaleString(), sub: `${r.total.toLocaleString()} total` },
+        { label: 'subnet mask', value: r.mask, copy: r.mask },
+      ]),
+      el('details', '',
+        el('summary', '', 'more technical details'),
+        kv([
+          ['broadcast address', r.broadcast === 'none' ? 'none' : copyValue(r.broadcast)],
+          ['wildcard mask', copyValue(r.wildcard)],
+          ['binary mask', copyValue(r.binary)],
+        ]),
+      ),
+    );
     $('status').textContent = '';
   } catch (err) {
     $('out').replaceChildren();
@@ -59,6 +89,10 @@ function show() {
 
 if (typeof document !== 'undefined') {
   $('cidr').addEventListener('input', show);
+  $('prefix-range').addEventListener('input', e => setPrefix(Number(e.target.value)));
+  for (const btn of document.querySelectorAll('#presets .chip')) {
+    btn.addEventListener('click', () => setPrefix(Number(btn.dataset.prefix)));
+  }
   $('form').addEventListener('submit', e => e.preventDefault());
   onArg(arg => { $('cidr').value = arg; show(); });
   show();

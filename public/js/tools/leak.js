@@ -1,4 +1,4 @@
-import { $, api, el, kv, related, sec } from '../lib.js';
+import { $, api, el, kv, metricGrid, related, sec } from '../lib.js';
 
 // Added by the edge, and either repeated under network or of no interest.
 const SKIP = new Set(['cf-connecting-ip', 'cf-ray', 'cf-visitor', 'x-forwarded-proto', 'x-real-ip']);
@@ -56,15 +56,35 @@ function browserRows() {
 
 async function start() {
   const status = $('status');
+  const tz = known(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const res = `${screen.width}x${screen.height}`;
+  const summaryHost = el('div', '');
+  const paintSummary = (ip = 'checking...', colo = 'checking...') => {
+    summaryHost.replaceChildren(metricGrid([
+      { label: 'your public ip', value: ip, copy: ip && !ip.includes('...') && ip !== 'not reported' ? ip : null },
+      { label: 'nearest server', value: colo },
+      { label: 'screen size', value: res, sub: `window ${innerWidth}x${innerHeight}` },
+      { label: 'timezone', value: tz, sub: navigator.language || null },
+    ]));
+  };
+  paintSummary();
   const browser = sec('your browser & device', kv(browserRows()));
-  $('out').replaceChildren(browser, related(['scan', 'open ports and reputation of your ip address', 'self']));
+  $('out').replaceChildren(summaryHost, browser, related(['scan', 'open ports and reputation of your ip address', 'self']));
   status.className = 'dim';
   status.textContent = 'checking your connection...';
   try {
-    const { network, headers } = serverRows(await api('/api/leak'));
-    browser.before(sec('your connection', kv(network)), sec('request headers sent by your browser', kv(headers)));
+    const data = await api('/api/leak');
+    const { network, headers } = serverRows(data);
+    paintSummary(known(data.ip), known(data.colo));
+    browser.before(
+      sec('your connection', kv(network)),
+      el('details', '',
+        el('summary', '', `request headers sent by your browser (${headers.length})`),
+        kv(headers)),
+    );
     status.textContent = '';
   } catch (err) {
+    paintSummary('unavailable', 'unavailable');
     status.className = 'err';
     status.textContent = `error: could not read connection details from the server: ${err.message}`;
   }

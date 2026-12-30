@@ -1,4 +1,4 @@
-import { $, el, kv, onArg, sec, tag } from '../lib.js';
+import { $, copyBtn, el, kv, onArg, sec, tag, verdictCard } from '../lib.js';
 
 const MAX_INDENT_DEPTH = 32;
 
@@ -83,10 +83,30 @@ export function decode(token) {
   };
 }
 
-const block = part => (part.error ? el('p', 'err', part.error) : el('pre', '', part.text));
+const EXAMPLE_JWT = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyXzEyMyIsIm5hbWUiOiJEYXJzaCIsInJvbGUiOiJhZG1pbiIsImlhdCI6MTczNTUyMDAwMCwiZXhwIjoyMDUxMDk2MDAwfQ.example-signature-not-verified';
+
+const block = part => (part.error
+  ? el('p', 'err', part.error)
+  : el('div', 'code', el('pre', '', part.text), copyBtn(part.text)));
 
 const CLAIM_LABELS = { exp: 'expires (exp)', iat: 'issued (iat)', nbf: 'valid from (nbf)' };
 const CLAIM_TAGS = { bad: 'FAIL', ok: 'OK', warn: 'WARN' };
+
+function statusCard(jwt, rawClaims) {
+  if (jwt.problem) {
+    return verdictCard({ badge: 'WARN', tone: 'warn', headline: jwt.problem });
+  }
+  const exp = rawClaims.find(([k]) => k === 'exp');
+  const alg = jwt.header.value?.alg;
+  const meta = alg ? `algorithm: ${alg} (signature is not verified here)` : 'signature is not verified here';
+  if (exp?.[2] === 'bad') {
+    return verdictCard({ badge: 'EXPIRED', tone: 'bad', headline: 'this token has expired', detail: exp[1], meta });
+  }
+  if (exp?.[2] === 'ok') {
+    return verdictCard({ badge: 'VALID', tone: 'ok', headline: 'token decoded and not expired', detail: exp[1], meta });
+  }
+  return verdictCard({ badge: 'INFO', tone: 'warn', headline: 'token decoded (no expiry date set)', meta });
+}
 
 function show() {
   const token = $('token').value.trim();
@@ -94,21 +114,24 @@ function show() {
   $('status').textContent = '';
   if (!token) return $('out').replaceChildren();
   const jwt = decode(token);
-  if (jwt.problem) $('status').textContent = `error: ${jwt.problem}`;
-  const claims = times(jwt.payload.value).map(([k, text, cls]) => [
+  const rawClaims = times(jwt.payload.value);
+  const claims = rawClaims.map(([k, text, cls]) => [
     CLAIM_LABELS[k] || k,
     cls && CLAIM_TAGS[cls] ? el('span', '', tag(CLAIM_TAGS[cls], cls), ' ', text) : text,
     cls,
   ]);
   $('out').replaceChildren(
+    statusCard(jwt, rawClaims),
+    sec('payload (data inside)', claims.length ? kv(claims) : null, block(jwt.payload)),
     sec('header (token type & algorithm)', block(jwt.header)),
-    sec('payload (data inside)', block(jwt.payload), claims.length ? kv(claims) : ''),
     sec('signature (not verified)', block(jwt.signature)),
   );
 }
 
 if (typeof document !== 'undefined') {
   $('token').addEventListener('input', show);
+  $('example').addEventListener('click', () => { $('token').value = EXAMPLE_JWT; show(); });
+  $('clear').addEventListener('click', () => { $('token').value = ''; show(); $('token').focus(); });
   $('form').addEventListener('submit', e => e.preventDefault());
   onArg(arg => { $('token').value = arg; show(); });
   show();

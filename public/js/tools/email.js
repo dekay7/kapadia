@@ -1,5 +1,5 @@
 // Email header analysis. Runs in the browser. Only the osint button sends anything.
-import { $, api, el, findings, kv, onRun, related, sec, tag } from '../lib.js';
+import { $, api, el, findings, kv, onRun, related, sec, stepList, tag, verdictCard } from '../lib.js';
 import { intelRows } from '../intel.js';
 
 const MAX_HEADERS = 1024 * 1024;
@@ -426,21 +426,38 @@ function report(headers) {
       hop.usedTls ? 'encrypted' : hop.protocol && 'not encrypted',
       previous && hop.timestamp && `delay ${delay(hop.timestamp - previous)}`,
     ].filter(Boolean).join(', ');
-    return el('li', '', `from ${from} by ${hop.byHost ?? 'unknown'}`, el('div', 'dim', details));
+    return [el('div', '', `from ${from} by ${hop.byHost ?? 'unknown'}`), el('div', 'plain-hint', details)];
   });
+
+  const authPill = (name, key, explain, extra) => {
+    const status = auth[key] || 'none';
+    const tone = status === 'pass' ? 'ok' : /^(fail|softfail|permerror|temperror)$/.test(status) ? 'bad' : 'dim';
+    const label = status === 'pass' ? 'PASS' : tone === 'bad' ? 'FAIL' : 'NONE';
+    return el('div', 'auth-pill',
+      el('div', 'auth-pill-head', el('span', '', name), tag(label, tone)),
+      el('div', 'auth-pill-desc', extra ? `${status} (${extra}) - ${explain}` : `${status} - ${explain}`),
+    );
+  };
 
   const cls = GRADE_CLASS[grade] || '';
   const badge = GRADE_TAG[grade] || '';
   return [
-    el('div', '', el('p', `big ${cls}`, badge ? tag(badge, cls) : null, `${badge ? ' ' : ''}${score}/100 grade ${grade}`), el('p', '', verdict)),
+    verdictCard({
+      badge: badge || 'INFO',
+      tone: cls,
+      headline: `${score}/100 (grade ${grade})`,
+      detail: verdict,
+    }),
     problems.length
       ? findings(problems.map(p => ({ level: p.level, text: p.text, detail: p.points ? `-${p.points} points` : null })))
       : el('p', 'dim', 'no problems found'),
-    sec('authentication (spf, dkim, dmarc)', kv([
-      authRow('spf', auth.mailfrom && `smtp.mailfrom=${auth.mailfrom}`),
-      authRow('dkim', auth.dkimDomain && `d=${auth.dkimDomain}`, auth.dkimSelector && `s=${auth.dkimSelector}`, auth.dkimAlg && `a=${auth.dkimAlg}`),
-      authRow('dmarc', auth.dmarcPolicy && `p=${auth.dmarcPolicy}`),
-    ])),
+    sec('authentication checks',
+      el('div', 'auth-strip',
+        authPill('SPF', 'spf', 'checks if the sending server is allowed', auth.mailfrom),
+        authPill('DKIM', 'dkim', 'checks the digital signature', auth.dkimDomain),
+        authPill('DMARC', 'dmarc', 'checks the domain anti-spoofing rule', auth.dmarcPolicy ? `p=${auth.dmarcPolicy}` : null),
+      ),
+    ),
     sec('sender details', kv([
       ...['from', 'to', 'reply-to', 'return-path', 'date', 'subject', 'message-id'].map(name => [name, first(headers, name)]),
       domainRow('from domain', domains.from),
@@ -449,7 +466,7 @@ function report(headers) {
       domainRow('reply-to domain', domains.replyTo),
       domainRow('message-id domain', domains.messageId),
     ])),
-    relay.length ? sec('delivery path (oldest to newest)', el('div', 'man', el('ol', '', ...relay))) : null,
+    relay.length ? sec('delivery path (oldest to newest)', stepList(relay)) : null,
     osint(hops[0]?.ip, domains.from),
     related(
       ['link', 'check a link from this email before opening it'],
@@ -459,8 +476,10 @@ function report(headers) {
 }
 
 if (typeof document !== 'undefined') {
-  onRun($('form'), () => {
+  const form = $('form');
+  onRun(form, () => {
     if (!$('source').value.trim()) throw new Error('paste email headers or the full source first');
     return report(parseHeaders($('source').value));
   });
+  form.addEventListener('reset', () => { $('out').replaceChildren(); $('status').textContent = ''; });
 }

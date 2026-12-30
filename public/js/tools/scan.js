@@ -1,4 +1,4 @@
-import { $, api, el, findings, kv, link, onArg, onRun, related, sec, tag } from '../lib.js';
+import { $, api, el, findings, kv, link, onArg, onRun, related, sec, tag, verdictCard } from '../lib.js';
 import { intelRows } from '../intel.js';
 
 const GRADE_CLASS = { A: 'ok', B: 'ok', C: 'warn', D: 'high', F: 'critical' };
@@ -20,13 +20,24 @@ function summary(data) {
   const kindLabel = data.kind === 'ip'
     ? (data.self ? 'your ip address' : 'ip address')
     : 'domain';
-  return el('div', '',
-    unverified
-      ? el('p', 'big warn', tag('WARN', 'warn'), ` ${data.verdict || 'could not complete security checks'}`)
-      : el('p', `big ${cls}`, badge ? tag(badge, cls) : null, `${badge ? ' ' : ''}security setup ${data.score}/100, grade ${data.grade}: ${data.verdict}`),
-    el('p', 'dim', `${kindLabel}: ${data.target}`),
-    data.kind === 'domain' ? el('p', 'dim', 'grades how well this domain is secured, not whether it is safe to visit') : null,
-  );
+  const meta = data.kind === 'domain'
+    ? `${kindLabel}: ${data.target} - grades security setup, not whether it is safe to visit`
+    : `${kindLabel}: ${data.target}`;
+  if (unverified) {
+    return verdictCard({
+      badge: 'WARN',
+      tone: 'warn',
+      headline: data.verdict || 'could not complete security checks',
+      meta,
+    });
+  }
+  return verdictCard({
+    badge: badge || 'INFO',
+    tone: cls,
+    headline: `security setup ${data.score}/100 (grade ${data.grade})`,
+    detail: data.verdict,
+    meta,
+  });
 }
 
 function networkSection(net, self) {

@@ -1,4 +1,4 @@
-import { $, api, el, kv, link, onArg, onRun, related, sec } from '../lib.js';
+import { $, api, el, kv, link, metricGrid, onArg, onRun, related, sec, verdictCard } from '../lib.js';
 
 /** What to look up: { mode, target }. mode "auto" works it out from the input. */
 export function detect(input, mode = 'auto') {
@@ -33,16 +33,17 @@ function platformRows(data) {
 function showUsername({ username, platforms = {} }) {
   const { found, missing, failed } = sortPlatforms(platforms);
   return [
-    sec('summary', kv([
-      ['checked', Object.keys(platforms).length],
-      ['found', found.length],
-      ['not found', missing.length],
-      ['could not check', failed.length || null, 'warn'],
-    ])),
+    metricGrid([
+      { label: 'sites checked', value: String(Object.keys(platforms).length) },
+      { label: 'profiles found', value: String(found.length), tone: found.length ? 'ok' : '' },
+      { label: 'not found', value: String(missing.length) },
+      failed.length ? { label: 'could not check', value: String(failed.length), tone: 'warn' } : null,
+    ]),
     ...found.map(p => sec(`${p.label.toLowerCase()} @${username}`,
       kv([['profile', link(p.profileUrl)], ...platformRows(p.data)]))),
-    missing.length ? sec('not found', kv(missing.map(p =>
-      [p.label, el('span', '', link(p.profileUrl), p.note ? ` (${p.note})` : null)]))) : null,
+    missing.length ? el('details', '',
+      el('summary', '', `not found on ${missing.length} site${missing.length === 1 ? '' : 's'}`),
+      kv(missing.map(p => [p.label, el('span', '', link(p.profileUrl), p.note ? ` (${p.note})` : null)]))) : null,
     failed.length ? sec('could not check', kv(failed.map(p =>
       [p.label, p.timedOut ? 'timed out' : p.error, 'warn']))) : null,
   ];
@@ -59,8 +60,17 @@ function showEmail(data) {
   if (nullMx) mailServer = 'refuses all mail (null mx)';
   else if (data.hasMailRecords) mailServer = 'configured';
 
+  const tone = data.isDisposable || mailServer !== 'configured' ? 'warn' : 'ok';
+  const badge = data.isDisposable ? 'DISPOSABLE' : mailServer === 'configured' ? 'ACTIVE' : 'WARN';
+  const headline = data.isDisposable
+    ? 'likely a temporary or disposable email domain'
+    : mailServer === 'configured'
+      ? `mail server is active (${data.mailProvider || data.domain})`
+      : mailServer;
+
   return [
-    sec('address', kv([
+    verdictCard({ badge, tone, headline, meta: data.email }),
+    sec('address details', kv([
       ['address', data.email],
       ['username part', data.localPart],
       ['domain', data.domain],
