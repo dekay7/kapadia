@@ -1541,6 +1541,7 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
 
 /* Visual dropzone icon header */
 .drop-visual {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1567,13 +1568,9 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
   font-size: 0.84rem;
   color: var(--dim);
 }
-.drop-visual input {
-  margin: 0.45rem auto 0;
-  width: fit-content;
-  max-width: 100%;
-  text-align: center;
-  text-align-last: center;
-}
+/* The whole box is the picker. The native control is hidden but stays focusable:
+   iOS Safari overlaps its button and "no file selected" text. */
+.drop-visual input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
 
 /* Phone -> OBS static setup schematic */
 .flow-banner {
