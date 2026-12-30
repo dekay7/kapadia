@@ -887,7 +887,7 @@ button:disabled { opacity: 0.5; cursor: progress; }
 
 /* ── Manual & static pages ────────────────────────────────────────────── */
 
-.man { max-width: 44rem; }
+.man { max-width: none; }
 .man > * + * { margin-top: 0.95rem; }
 .man h2 {
   margin-top: 2rem;
