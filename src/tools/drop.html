@@ -7,7 +7,7 @@ note: files transfer directly between devices with end-to-end encryption. kapadi
 ---
 <div id="self-bar" class="radar-stage">
   <div class="radar-field" id="radar-field">
-    <div class="radar-self">
+    <div class="self-card" id="self-card">
       <div class="radar-orb" aria-hidden="true">
         <span class="radar-ring"></span>
         <span class="radar-ring"></span>
@@ -16,13 +16,15 @@ note: files transfer directly between devices with end-to-end encryption. kapadi
           <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>
         </span>
       </div>
-      <span class="radar-caption">this device</span>
+      <div id="self-info" class="peer-meta">
+        <span class="self-kicker">this device</span>
+        <span class="peer-type">connecting...</span>
+      </div>
     </div>
     <div class="radar-link" id="radar-link" hidden aria-hidden="true"></div>
     <div id="peer-list" class="radar-peers" hidden></div>
     <div id="code-peer" class="radar-peers" hidden></div>
   </div>
-  <p id="self-info" class="dim">connecting...</p>
   <fieldset class="pick" id="mode-pick">
     <legend class="sr-only">connection mode</legend>
     <label><input type="radio" name="drop-mode" value="lan" checked>nearby wi-fi</label>

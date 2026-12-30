@@ -205,21 +205,27 @@ function initPage() {
 
   function renderSelf(state, detail = '') {
     selfInfo.replaceChildren();
+    const head = el('span', 'self-head',
+      el('span', 'self-kicker', 'this device'),
+      tag(state, state === 'ONLINE' ? 'ok' : state === 'OFFLINE' ? 'err' : 'warn'),
+    );
+    selfInfo.append(head);
     if (selfPeer) {
       selfInfo.append(
-        el('span', 'fg', `${selfPeer.name} (${selfPeer.device})`),
-        ' ',
-        tag(state, state === 'ONLINE' ? 'ok' : state === 'OFFLINE' ? 'err' : 'warn'),
+        el('span', 'peer-name', selfPeer.name),
+        el('span', 'peer-type', selfPeer.device),
       );
-    } else {
-      selfInfo.append(tag(state, state === 'OFFLINE' ? 'err' : 'warn'));
+    } else if (detail) {
+      selfInfo.append(el('span', 'peer-type', detail));
     }
-    if (detail) selfInfo.append(' ', el('span', 'dim', detail));
+    if (selfPeer && detail) {
+      selfInfo.append(el('span', 'self-detail', detail));
+    }
     if (state === 'OFFLINE') {
       const btn = el('button', 'inline-btn', 'reconnect');
       btn.type = 'button';
       btn.addEventListener('click', () => connect(mode, activeCode, pair));
-      selfInfo.append(' ', btn);
+      selfInfo.append(btn);
     }
   }
 
