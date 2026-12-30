@@ -91,12 +91,26 @@ const addIce = (pc, data) => pc.addIceCandidate(data).catch(() => {});
 
 function showSetup() {
   const toggle = $('qr-toggle');
+  const obsNode = $('flow-obs');
+  const obsState = $('flow-obs-state');
+  const phoneNode = $('flow-phone');
+  const phoneState = $('flow-phone-state');
+  const setStep = (node, label, done, text) => {
+    if (node) node.dataset.done = String(done);
+    if (label) label.textContent = text;
+  };
   const fresh = () => {
     const secret = generatePairSecret();
     $('obs-link').dataset.copy = streamLink(location.origin, 'view', secret);
     $('qr').replaceChildren(qrSvg(streamLink(location.origin, 'camera', secret), 'qr code that opens the camera page on your phone'));
     setRevealed(toggle, false);
+    setStep(obsNode, obsState, false, 'copy link');
+    setStep(phoneNode, phoneState, false, 'scan qr');
   };
+  $('obs-link').addEventListener('click', () => setStep(obsNode, obsState, true, 'link copied'));
+  toggle.addEventListener('kapadia:reveal', e => {
+    if (e.detail.revealed) setStep(phoneNode, phoneState, true, 'ready to scan');
+  });
   $('new-link').addEventListener('click', fresh);
   fresh();
   $('setup').hidden = false;

@@ -7,18 +7,19 @@ note: video goes directly from your phone to obs, encrypted. kapadia.org only co
 ---
 <div id="setup" class="out" hidden>
   <div class="flow-banner" aria-hidden="true">
-    <div class="flow-node">
+    <div class="flow-node" id="flow-phone" data-done="false">
       <span class="flow-icon"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
       <span class="flow-label">phone</span>
+      <span class="flow-step-state" id="flow-phone-state">scan qr</span>
     </div>
-    <div class="flow-track">
-      <span class="flow-dot"></span>
-      <span class="flow-dot"></span>
-      <span class="flow-dot"></span>
+    <div class="flow-bridge">
+      <span class="flow-dash"></span>
+      <svg class="flow-arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
     </div>
-    <div class="flow-node">
+    <div class="flow-node" id="flow-obs" data-done="false">
       <span class="flow-icon"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 18v3"/></svg></span>
       <span class="flow-label">obs</span>
+      <span class="flow-step-state" id="flow-obs-state">copy link</span>
     </div>
   </div>
   <div class="setup-grid">

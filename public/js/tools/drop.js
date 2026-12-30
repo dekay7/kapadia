@@ -128,6 +128,49 @@ function initPage() {
   const modeRadios = [...document.querySelectorAll('input[name="drop-mode"]')];
 
   const device = detectDevice(navigator.userAgent);
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const DEVICE_ICONS = {
+    phone: [
+      ['rect', { x: '6', y: '2', width: '12', height: '20', rx: '2' }],
+      ['line', { x1: '12', y1: '18', x2: '12.01', y2: '18' }],
+    ],
+    tablet: [
+      ['rect', { x: '4', y: '2', width: '16', height: '20', rx: '2' }],
+      ['line', { x1: '12', y1: '18', x2: '12.01', y2: '18' }],
+    ],
+    laptop: [
+      ['rect', { x: '3', y: '4', width: '18', height: '12', rx: '2' }],
+      ['path', { d: 'M2 20h20' }],
+    ],
+    browser: [
+      ['rect', { x: '3', y: '4', width: '18', height: '16', rx: '2' }],
+      ['line', { x1: '3', y1: '9', x2: '21', y2: '9' }],
+    ],
+  };
+
+  function deviceKind(dev) {
+    const s = String(dev || '').toLowerCase();
+    if (s === 'iphone' || s === 'android') return 'phone';
+    if (s === 'ipad') return 'tablet';
+    if (s === 'mac' || s === 'windows' || s === 'linux') return 'laptop';
+    return 'browser';
+  }
+
+  function deviceIconSvg(dev) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const [name, attrs] of DEVICE_ICONS[deviceKind(dev)]) {
+      const node = document.createElementNS(SVG_NS, name);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+      svg.append(node);
+    }
+    return svg;
+  }
+
+  const selfIconEl = $('self-icon');
+  if (selfIconEl) selfIconEl.replaceChildren(deviceIconSvg(device));
   let mode = 'lan';
   let activeCode = null;
   let pair = null; // { secret, scanned } when a QR code is shown or was scanned
@@ -198,7 +241,13 @@ function initPage() {
         : 'select a device, then drop or choose a file below to send.';
 
       for (const peer of list) {
-        const btn = el('button', 'peer-btn', `${peer.name} (${peer.device})`);
+        const btn = el('button', 'peer-btn',
+          el('span', 'peer-icon', deviceIconSvg(peer.device)),
+          el('span', 'peer-meta',
+            el('span', 'peer-name', peer.name),
+            el('span', 'peer-type', peer.device),
+          ),
+        );
         btn.type = 'button';
         btn.setAttribute('aria-pressed', String(peer.id === selectedPeerId));
         btn.addEventListener('click', () => {
@@ -215,7 +264,16 @@ function initPage() {
       myCodeBox.hidden = !activeCode || !pair || pair.scanned || list.length > 0;
       if (list.length) {
         selectedPeerId = list[0].id;
-        codePeerEl.append(el('p', '', tag('PAIRED', 'ok'), ' ', `${list[0].name} (${list[0].device})`));
+        codePeerEl.append(
+          el('div', 'paired-card',
+            el('span', 'peer-icon', deviceIconSvg(list[0].device)),
+            el('span', 'peer-meta',
+              el('span', 'peer-name', list[0].name),
+              el('span', 'peer-type', list[0].device),
+            ),
+            tag('PAIRED', 'ok'),
+          ),
+        );
         sendPending();
       } else if (activeCode) {
         selectedPeerId = null;

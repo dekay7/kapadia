@@ -1376,21 +1376,21 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.85rem;
-  padding: 1.4rem 1.1rem;
+  gap: 0.75rem;
+  padding: 1.15rem 1.1rem 1.35rem;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  overflow: hidden;
   text-align: center;
 }
 .radar-orb {
   position: relative;
-  width: 4.2rem;
-  height: 4.2rem;
+  width: 7.25rem;
+  height: 7.25rem;
   display: flex;
   align-items: center;
   justify-content: center;
+  flex: none;
 }
 .radar-ring {
   position: absolute;
@@ -1409,14 +1409,15 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 3rem;
-  height: 3rem;
+  width: 3.1rem;
+  height: 3.1rem;
   border-radius: 50%;
   background: var(--accent-soft);
   border: 1.5px solid var(--accent);
   color: var(--accent);
 }
-.radar-core svg {
+.radar-core svg,
+.peer-icon svg {
   width: 1.35rem;
   height: 1.35rem;
   fill: none;
@@ -1429,7 +1430,54 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 0.5rem;
+  gap: 0.6rem;
+}
+.peer-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.6rem 0.9rem;
+  text-align: left;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.peer-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: var(--radius);
+  background: var(--field);
+  color: var(--accent);
+  flex: none;
+}
+.peer-btn[aria-pressed="true"] .peer-icon {
+  background: rgba(255, 255, 255, 0.18);
+  color: var(--accent-fg);
+}
+.peer-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.peer-name {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.peer-type {
+  font: 500 0.75rem/1.3 var(--font-mono);
+  opacity: 0.78;
+}
+.paired-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 0.95rem;
+  background: var(--bg);
+  border: 1px solid var(--green);
+  border-radius: var(--radius-lg);
 }
 
 /* Visual dropzone icon header */
@@ -1465,12 +1513,12 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
   width: auto;
 }
 
-/* Phone -> OBS visual flow diagram */
+/* Phone -> OBS static setup schematic */
 .flow-banner {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 1rem;
+  gap: 0.9rem;
   padding: 1rem 1.15rem;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -1481,7 +1529,7 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
   flex-direction: column;
   align-items: center;
   gap: 0.3rem;
-  min-width: 4.5rem;
+  min-width: 5.5rem;
 }
 .flow-icon {
   display: inline-flex;
@@ -1490,9 +1538,15 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
   width: 2.75rem;
   height: 2.75rem;
   border-radius: var(--radius-lg);
+  background: var(--field);
+  border: 1px solid var(--line-strong);
+  color: var(--dim);
+  transition: border-color 180ms ease, color 180ms ease, background 180ms ease;
+}
+.flow-node[data-done="true"] .flow-icon {
   background: var(--accent-soft);
-  border: 1px solid var(--line);
-  color: var(--accent);
+  border-color: var(--green);
+  color: var(--green);
 }
 .flow-icon svg {
   width: 1.3rem;
@@ -1507,28 +1561,35 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
   font: 600 0.78rem/1.2 var(--font-mono);
   color: var(--fg);
 }
-.flow-track {
-  position: relative;
+.flow-step-state {
+  font-size: 0.74rem;
+  color: var(--dim);
+}
+.flow-node[data-done="true"] .flow-step-state {
+  color: var(--green);
+}
+.flow-bridge {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
   flex: 1;
-  max-width: 12rem;
-  height: 2px;
-  background: var(--line-strong);
-  border-radius: 999px;
-  overflow: visible;
+  max-width: 10rem;
+  color: var(--dim);
 }
-.flow-dot {
-  position: absolute;
-  top: 50%;
-  left: 0;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
-  background: var(--accent);
-  transform: translateY(-50%);
-  animation: flow-travel 2.1s ease-in-out infinite;
+.flow-dash {
+  flex: 1;
+  border-top: 2px dashed var(--line-strong);
 }
-.flow-dot:nth-child(2) { animation-delay: 0.7s; }
-.flow-dot:nth-child(3) { animation-delay: 1.4s; }
+.flow-arrow {
+  width: 1.1rem;
+  height: 1.1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
 
 /* Subnet 32-bit visual split bar */
 .cidr-visual {
@@ -1570,18 +1631,12 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
   50% { transform: translateY(-2px); }
 }
 @keyframes radar-pulse {
-  0% { opacity: 0.65; transform: scale(0.7); }
-  100% { opacity: 0; transform: scale(2.35); }
-}
-@keyframes flow-travel {
-  0% { left: 0%; opacity: 0; }
-  15% { opacity: 1; }
-  85% { opacity: 1; }
-  100% { left: calc(100% - 0.5rem); opacity: 0; }
+  0% { opacity: 0.65; transform: scale(0.45); }
+  100% { opacity: 0; transform: scale(1); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .radar-ring, .flow-dot, .phase-pill[data-state="active"] .phase-icon { animation: none; }
+  .radar-ring, .phase-pill[data-state="active"] .phase-icon { animation: none; }
   .gauge-arc, .cidr-net-rect { transition: none; }
 }
 
