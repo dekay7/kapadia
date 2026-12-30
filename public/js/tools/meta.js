@@ -318,7 +318,8 @@ function report(entry) {
     verdictCard({
       badge: badge || 'INFO',
       tone: lvl,
-      headline: scored ? `privacy score ${scored.score}/100 (grade ${scored.grade})` : 'metadata could not be fully read',
+      grade: scored ? scored.grade : null,
+      headline: scored ? `privacy score ${scored.score}/100` : 'metadata could not be fully read',
       detail: scored ? scored.verdict : 'remove metadata before sharing this file.',
       meta: infoLine,
     }),

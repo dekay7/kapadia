@@ -981,6 +981,29 @@ button:disabled { opacity: 0.5; cursor: progress; }
   border-left: 4px solid var(--line-strong);
   border-radius: var(--radius-lg);
 }
+.verdict-card.has-grade {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.verdict-content { min-width: 0; flex: 1; }
+.grade-tile {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.1rem;
+  height: 3.1rem;
+  border-radius: var(--radius-lg);
+  font: 700 1.6rem/1 var(--font-mono);
+  background: var(--field);
+  border: 1px solid var(--line-strong);
+  color: var(--fg);
+}
+.grade-tile.ok, .grade-tile.good { background: var(--green); border-color: var(--green); color: var(--bg); }
+.grade-tile.warn, .grade-tile.mid, .grade-tile.medium, .grade-tile.low { background: var(--orange); border-color: var(--orange); color: var(--bg); }
+.grade-tile.high { background: var(--vermilion); border-color: var(--vermilion); color: var(--bg); }
+.grade-tile.bad, .grade-tile.critical, .grade-tile.err { background: var(--crimson); border-color: var(--crimson); color: var(--bg); }
 .verdict-card.tone-ok, .verdict-card.tone-good { border-left-color: var(--green); }
 .verdict-card.tone-warn, .verdict-card.tone-mid, .verdict-card.tone-medium, .verdict-card.tone-low { border-left-color: var(--orange); }
 .verdict-card.tone-high { border-left-color: var(--vermilion); }
@@ -1240,17 +1263,312 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
   border-bottom: 1px solid var(--line);
 }
 
-/* Speed test hero action bar */
-.speed-hero {
+/* Speed test visual speedometer stage */
+.speed-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  padding: 1.5rem 1.15rem 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  text-align: center;
+}
+.gauge-wrap {
+  position: relative;
+  width: min(100%, 15.5rem);
+  aspect-ratio: 1.35 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.gauge-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.gauge-track {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 12;
+  stroke-linecap: round;
+}
+.gauge-arc {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 12;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 220ms ease-out, stroke 220ms ease;
+}
+.gauge-arc.phase-ping { stroke: var(--amber); }
+.gauge-arc.phase-download { stroke: var(--orange); }
+.gauge-arc.phase-upload { stroke: var(--crimson); }
+.gauge-arc.phase-done { stroke: var(--green); }
+.gauge-readout {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding-bottom: 0.75rem;
+  pointer-events: none;
+}
+.gauge-number {
+  font: 700 2.15rem/1.05 var(--font-mono);
+  letter-spacing: -0.03em;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.gauge-unit {
+  margin-top: 0.2rem;
+  font: 500 0.8rem/1.2 var(--font-mono);
+  color: var(--dim);
+}
+.phase-pills {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.45rem;
+}
+.phase-pill {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem 1rem;
+  gap: 0.35rem;
+  padding: 0.22rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--dim);
+  font: 500 0.78rem/1.3 var(--font-mono);
+  transition: border-color 180ms ease, color 180ms ease, background 180ms ease;
+}
+.phase-pill[data-state="active"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.phase-pill[data-state="done"] {
+  border-color: var(--green);
+  color: var(--green);
+}
+.live-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: currentColor;
+  display: inline-block;
+}
+.phase-pill[data-state="active"] .live-dot {
+  animation: pulse-dot 1.2s ease-in-out infinite;
+}
+
+/* File drop radar stage */
+.radar-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 1.4rem 1.1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  text-align: center;
+}
+.radar-orb {
+  position: relative;
+  width: 4.2rem;
+  height: 4.2rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.radar-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent);
+  opacity: 0;
+  animation: radar-pulse 2.8s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+  pointer-events: none;
+}
+.radar-ring:nth-child(2) { animation-delay: 0.95s; }
+.radar-ring:nth-child(3) { animation-delay: 1.9s; }
+.radar-core {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  border: 1.5px solid var(--accent);
+  color: var(--accent);
+}
+.radar-core svg {
+  width: 1.35rem;
+  height: 1.35rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.radar-peers {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+/* Visual dropzone icon header */
+.drop-visual {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.45rem;
+  padding: 1.65rem 1.25rem;
+}
+.drop-visual svg {
+  width: 1.85rem;
+  height: 1.85rem;
+  color: var(--accent);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.drop-visual strong {
+  color: var(--fg);
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+.drop-visual span {
+  font-size: 0.84rem;
+  color: var(--dim);
+}
+.drop-visual input {
+  margin-top: 0.4rem;
+  width: auto;
+}
+
+/* Phone -> OBS visual flow diagram */
+.flow-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
   padding: 1rem 1.15rem;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
+}
+.flow-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 4.5rem;
+}
+.flow-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: var(--radius-lg);
+  background: var(--accent-soft);
+  border: 1px solid var(--line);
+  color: var(--accent);
+}
+.flow-icon svg {
+  width: 1.3rem;
+  height: 1.3rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.flow-label {
+  font: 600 0.78rem/1.2 var(--font-mono);
+  color: var(--fg);
+}
+.flow-track {
+  position: relative;
+  flex: 1;
+  max-width: 12rem;
+  height: 2px;
+  background: var(--line-strong);
+  border-radius: 999px;
+  overflow: visible;
+}
+.flow-dot {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--accent);
+  transform: translateY(-50%);
+  animation: flow-travel 2.1s ease-in-out infinite;
+}
+.flow-dot:nth-child(2) { animation-delay: 0.7s; }
+.flow-dot:nth-child(3) { animation-delay: 1.4s; }
+
+/* Subnet 32-bit visual split bar */
+.cidr-visual {
+  padding: 0.85rem 0.95rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.cidr-bar-svg {
+  display: block;
+  width: 100%;
+  height: 0.85rem;
+  border-radius: 999px;
+  overflow: hidden;
+}
+.cidr-net-rect { fill: var(--accent); transition: width 160ms ease; }
+.cidr-host-rect { fill: var(--line-strong); }
+.cidr-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  margin-top: 0.5rem;
+  font: 500 0.78rem/1.3 var(--font-mono);
+  color: var(--dim);
+}
+.cidr-legend strong { color: var(--fg); }
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.75); }
+}
+@keyframes radar-pulse {
+  0% { opacity: 0.65; transform: scale(0.7); }
+  100% { opacity: 0; transform: scale(2.35); }
+}
+@keyframes flow-travel {
+  0% { left: 0%; opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { left: calc(100% - 0.5rem); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .radar-ring, .flow-dot, .phase-pill[data-state="active"] .live-dot { animation: none; }
+  .gauge-arc, .cidr-net-rect { transition: none; }
 }
 
 /* ── Small and touch screens ──────────────────────────────────────────── */

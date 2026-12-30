@@ -5,50 +5,53 @@ group: connection and devices
 order: 2
 note: files transfer directly between devices with end-to-end encryption. kapadia.org only matches your devices and never stores or sees your files.
 ---
-<div id="self-bar" class="tool-panel">
-  <h2>this device</h2>
+<div id="self-bar" class="radar-stage">
+  <div class="radar-orb" aria-hidden="true">
+    <span class="radar-ring"></span>
+    <span class="radar-ring"></span>
+    <span class="radar-ring"></span>
+    <span class="radar-core">
+      <svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+    </span>
+  </div>
   <p id="self-info" class="dim">connecting...</p>
   <fieldset class="pick" id="mode-pick">
     <legend class="sr-only">connection mode</legend>
-    <label><input type="radio" name="drop-mode" value="lan" checked>nearby (same wi-fi)</label>
+    <label><input type="radio" name="drop-mode" value="lan" checked>nearby wi-fi</label>
     <label><input type="radio" name="drop-mode" value="code">qr or code</label>
   </fieldset>
-</div>
-
-<div id="lan-panel" class="setup-card">
-  <h2>1. choose a nearby device</h2>
-  <div id="peer-list" class="row"></div>
-  <p id="lan-hint" class="dim">open kapadia.org/drop on another device on the same wi-fi.</p>
+  <div id="lan-panel">
+    <div id="peer-list" class="radar-peers"></div>
+    <p id="lan-hint" class="plain-hint">open kapadia.org/drop on another device on the same wi-fi</p>
+  </div>
 </div>
 
 <div id="code-panel" class="setup-card" hidden>
-  <h2>1. pair with qr or code</h2>
-  <p class="dim">direct connections across different networks often fail. for the fastest transfer, use the same wi-fi.</p>
+  <h2>pair with qr or code</h2>
   <div id="my-code-box" hidden>
-    <p class="dim">scan this with the other device's camera:</p>
+    <p class="plain-hint">scan with the other device, or type this code:</p>
     <div id="qr" class="qr"></div>
-    <p class="dim">no camera? open kapadia.org/drop there and enter this code:</p>
     <p><button type="button" class="copy big" id="my-code" data-copy=""></button></p>
   </div>
   <div class="row">
     <button type="button" id="create-code">new code</button>
   </div>
   <form id="join-form">
-    <label for="code-input">or enter a 6-digit code from the other device</label>
+    <label for="code-input">enter a 6-digit code</label>
     <div class="row">
-      <input id="code-input" type="text" inputmode="numeric" maxlength="7" autocomplete="off" spellcheck="false" aria-label="6-digit pairing code">
+      <input id="code-input" type="text" inputmode="numeric" maxlength="7" placeholder="123456" autocomplete="off" spellcheck="false" aria-label="6-digit pairing code">
       <button type="submit">join</button>
     </div>
   </form>
   <div id="code-peer"></div>
 </div>
 
-<div class="setup-card">
-  <h2>2. send a file</h2>
-  <label class="drop" id="drop-zone">drop a file here or choose a file to send directly (up to 512 MB).
-    <input type="file" id="file-input">
-  </label>
-</div>
+<label class="drop drop-visual" id="drop-zone">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+  <strong>drop a file or click to send</strong>
+  <span>up to 512 MB · direct transfer</span>
+  <input type="file" id="file-input">
+</label>
 
 <p id="status" role="status"></p>
 <div id="out" class="out"></div>

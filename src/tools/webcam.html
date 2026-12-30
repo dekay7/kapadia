@@ -6,25 +6,42 @@ order: 3
 note: video goes directly from your phone to obs, encrypted. kapadia.org only connects the two and never sees or stores it.
 ---
 <div id="setup" class="out" hidden>
+  <div class="flow-banner" aria-hidden="true">
+    <div class="flow-node">
+      <span class="flow-icon"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
+      <span class="flow-label">phone</span>
+    </div>
+    <div class="flow-track">
+      <span class="flow-dot"></span>
+      <span class="flow-dot"></span>
+      <span class="flow-dot"></span>
+    </div>
+    <div class="flow-node">
+      <span class="flow-icon"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 18v3"/></svg></span>
+      <span class="flow-label">obs</span>
+    </div>
+  </div>
   <div class="setup-grid">
     <div class="setup-card">
-      <h2>1. add it to obs</h2>
-      <p><button type="button" class="copy" id="obs-link" data-copy="">copy the obs link</button></p>
-      <p class="dim">in obs, add a browser source and paste this link as its url. set the size to 1920 x 1080.</p>
+      <h2>1. add to obs</h2>
+      <p><button type="button" class="copy" id="obs-link" data-copy="">copy obs link</button></p>
+      <p class="plain-hint">browser source · 1920 x 1080</p>
     </div>
     <div class="setup-card">
-      <h2>2. open it on your phone</h2>
-      <p class="dim">tap the qr code to show or hide it, then scan with your phone's camera:</p>
+      <h2>2. scan on phone</h2>
       <button type="button" id="qr-toggle" class="qr-toggle" data-reveal data-revealed="false" data-reveal-label="qr code" aria-pressed="false" aria-label="show qr code">
         <span id="qr" class="qr"></span>
         <span class="qr-veil" aria-hidden="true">
           <span class="qr-eye"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="3"/></svg></span>
         </span>
       </button>
+      <p class="plain-hint">tap to reveal · scan with camera</p>
     </div>
   </div>
-  <p class="dim">both links keep working, so you only set this up once. bookmark the page on your phone. keep them private: anyone who has either one can watch or replace your video.</p>
-  <div class="row"><button type="button" id="new-link">new links</button></div>
+  <div class="row">
+    <button type="button" id="new-link">new links</button>
+    <span class="plain-hint">keep links private · bookmark on phone to reuse</span>
+  </div>
 </div>
 
 <div id="camera" class="out" hidden>
@@ -35,7 +52,7 @@ note: video goes directly from your phone to obs, encrypted. kapadia.org only co
     <button type="button" id="stop" hidden>stop</button>
   </div>
   <video id="preview" class="preview" aria-label="camera preview" autoplay muted playsinline hidden></video>
-  <p class="dim">hold the phone sideways for a wide picture. keep this page open and the screen on. there is no sound.</p>
+  <p class="plain-hint">rotate sideways for widescreen · video only</p>
 </div>
 
 <p id="status" role="status"></p>

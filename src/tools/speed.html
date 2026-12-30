@@ -5,14 +5,29 @@ group: connection and devices
 order: 1
 note: connects directly to speed.cloudflare.com, which sees your ip. nothing is logged by me.
 ---
-<div class="speed-hero">
+<div class="speed-stage">
+  <div class="gauge-wrap" aria-hidden="true">
+    <svg class="gauge-svg" viewBox="0 0 220 140">
+      <path class="gauge-track" d="M 24 118 A 86 86 0 0 1 196 118"/>
+      <path id="gauge-arc" class="gauge-arc" d="M 24 118 A 86 86 0 0 1 196 118" stroke-dasharray="270.18" stroke-dashoffset="270.18"/>
+    </svg>
+    <div class="gauge-readout">
+      <span id="gauge-number" class="gauge-number">--</span>
+      <span id="gauge-unit" class="gauge-unit">ready</span>
+    </div>
+  </div>
+  <div class="phase-pills" aria-hidden="true">
+    <span class="phase-pill" id="phase-ping" data-state="idle"><span class="live-dot"></span>ping</span>
+    <span class="phase-pill" id="phase-download" data-state="idle"><span class="live-dot"></span>download</span>
+    <span class="phase-pill" id="phase-upload" data-state="idle"><span class="live-dot"></span>upload</span>
+  </div>
   <button type="button" id="run">start speed test</button>
   <p id="status" role="status"></p>
 </div>
 <div id="out" class="out"></div>
 <details>
   <summary>run from a terminal instead</summary>
-  <p class="plain-hint">click to copy this command (needs curl, awk, and dd):</p>
+  <p class="plain-hint">click to copy (needs curl, awk, and dd):</p>
   <p><button type="button" class="copy" data-copy="curl -sL https://kapadia.org/tools/speed/kapadia-speed.sh | sh">curl -sL https://kapadia.org/tools/speed/kapadia-speed.sh | sh</button></p>
   <p><a href="/tools/speed/kapadia-speed.sh">view kapadia-speed.sh</a></p>
 </details>

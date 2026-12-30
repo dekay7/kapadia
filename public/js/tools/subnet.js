@@ -58,12 +58,41 @@ function setPrefix(bits) {
   show();
 }
 
+function cidrBar(bits) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 320 14');
+  svg.setAttribute('class', 'cidr-bar-svg');
+  svg.setAttribute('aria-hidden', 'true');
+  const host = document.createElementNS(ns, 'rect');
+  host.setAttribute('class', 'cidr-host-rect');
+  host.setAttribute('x', '0');
+  host.setAttribute('y', '0');
+  host.setAttribute('width', '320');
+  host.setAttribute('height', '14');
+  const net = document.createElementNS(ns, 'rect');
+  net.setAttribute('class', 'cidr-net-rect');
+  net.setAttribute('x', '0');
+  net.setAttribute('y', '0');
+  net.setAttribute('width', String(bits * 10));
+  net.setAttribute('height', '14');
+  svg.append(host, net);
+  return el('div', 'cidr-visual',
+    svg,
+    el('div', 'cidr-legend',
+      el('span', '', el('strong', '', `${bits}`), ' network bits'),
+      el('span', '', el('strong', '', `${32 - bits}`), ' host bits'),
+    ),
+  );
+}
+
 function show() {
   try {
     const r = subnet($('cidr').value);
     const bits = Number(r.network.split('/')[1]);
     syncSlider(bits);
     $('out').replaceChildren(
+      cidrBar(bits),
       metricGrid([
         { label: 'network', value: r.network, copy: r.network },
         { label: 'usable range', value: r.hosts, copy: r.hosts },

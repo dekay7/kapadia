@@ -222,7 +222,7 @@ for (const t of tools) {
     </div>
     <a class="man-link" href="/docs/${t.name}/">docs</a>
   </div>
-  <p class="page-note">${esc(lower(t.note))}</p>
+  <p class="page-note">${esc(lower(t.desc))}</p>
 </header>
 <noscript><p class="err">this tool needs javascript.</p></noscript>
 ${t.body}`,

@@ -52,7 +52,8 @@ function summary(data) {
   return verdictCard({
     badge: badge || 'INFO',
     tone: cls,
-    headline: `${data.score}/100 (grade ${data.grade})`,
+    grade: data.grade,
+    headline: `${data.score}/100`,
     detail: data.verdict,
     meta,
   });

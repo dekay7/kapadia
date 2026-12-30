@@ -88,15 +88,22 @@ export function copyValue(value, cls = '') {
 }
 
 /** Prominent scannable verdict banner for inspection/security tools. */
-export function verdictCard({ badge, tone = '', headline, detail, meta } = {}) {
+export function verdictCard({ badge, tone = '', grade, headline, detail, meta } = {}) {
   const card = el('div', `verdict-card ${tone ? `tone-${tone}` : ''}`.trim());
-  const head = el('div', 'verdict-head',
-    badge ? tag(badge, tone) : null,
-    el('span', `verdict-title ${tone}`.trim(), headline),
+  const content = el('div', 'verdict-content',
+    el('div', 'verdict-head',
+      badge ? tag(badge, tone) : null,
+      el('span', `verdict-title ${tone}`.trim(), headline),
+    ),
+    detail ? el('p', 'verdict-detail', detail) : null,
+    meta ? el('p', 'verdict-meta', meta) : null,
   );
-  card.append(head);
-  if (detail) card.append(el('p', 'verdict-detail', detail));
-  if (meta) card.append(el('p', 'verdict-meta', meta));
+  if (grade) {
+    card.classList.add('has-grade');
+    card.append(el('div', `grade-tile ${tone}`.trim(), grade), content);
+  } else {
+    card.append(content);
+  }
   return card;
 }
 

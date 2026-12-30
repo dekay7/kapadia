@@ -401,8 +401,59 @@ function start() {
     return [label, el('div', '', head, bar)];
   }
 
+  const GAUGE_ARC = 270.18;
+  const gaugeArc = $('gauge-arc');
+  const gaugeNumber = $('gauge-number');
+  const gaugeUnit = $('gauge-unit');
+  const pillPing = $('phase-ping');
+  const pillDown = $('phase-download');
+  const pillUp = $('phase-upload');
+  let activePhase = 'idle';
+
+  function updateGauge() {
+    if (!gaugeArc || !gaugeNumber || !gaugeUnit) return;
+    const r = result;
+    let frac = 0;
+    let num = '--';
+    let label = 'ready';
+    let cls = 'gauge-arc';
+
+    if (activePhase === 'ping') {
+      frac = r.pingProgress ?? 0.08;
+      num = r.ping == null ? '...' : r.ping.toFixed(0);
+      label = 'ms · ping';
+      cls = 'gauge-arc phase-ping';
+    } else if (activePhase === 'download') {
+      frac = r.download > 0 ? Math.min(1, Math.log10(1 + r.download) / 3) : (r.downProgress ?? 0.05);
+      num = r.download == null ? '...' : (r.download >= 100 ? r.download.toFixed(0) : r.download.toFixed(1));
+      label = 'Mbps · download';
+      cls = 'gauge-arc phase-download';
+    } else if (activePhase === 'upload') {
+      frac = r.upload > 0 ? Math.min(1, Math.log10(1 + r.upload) / 3) : (r.upProgress ?? 0.05);
+      num = r.upload == null ? '...' : (r.upload >= 100 ? r.upload.toFixed(0) : r.upload.toFixed(1));
+      label = 'Mbps · upload';
+      cls = 'gauge-arc phase-upload';
+    } else if (r.finished && r.download != null) {
+      frac = Math.min(1, Math.log10(1 + r.download) / 3);
+      num = r.download >= 100 ? r.download.toFixed(0) : r.download.toFixed(1);
+      label = 'Mbps · download';
+      cls = 'gauge-arc phase-done';
+    }
+
+    gaugeArc.setAttribute('class', cls);
+    gaugeArc.setAttribute('stroke-dashoffset', (GAUGE_ARC * (1 - Math.max(0, Math.min(1, frac)))).toFixed(2));
+    gaugeNumber.textContent = num;
+    gaugeUnit.textContent = label;
+
+    const state = (name, done) => (activePhase === name ? 'active' : done ? 'done' : 'idle');
+    if (pillPing) pillPing.dataset.state = state('ping', r.ping != null && activePhase !== 'ping');
+    if (pillDown) pillDown.dataset.state = state('download', r.download != null && activePhase !== 'download' && activePhase !== 'ping');
+    if (pillUp) pillUp.dataset.state = state('upload', Boolean(r.finished && r.upload != null));
+  }
+
   function draw() {
     drawn = performance.now();
+    updateGauge();
     const r = result;
     const active = Boolean(run || r.finished || r.pingProgress != null);
     const rated = (kind, value, text, bold) => {
@@ -415,30 +466,27 @@ function start() {
       nodes.push(metricGrid([
         {
           label: 'ping',
-          value: unit(r.ping, 0, 'ms') ?? 'waiting...',
+          value: unit(r.ping, 0, 'ms') ?? '...',
           tone: rateClass('ping', r.ping),
           badge: rateTag('ping', r.ping),
           progress: r.pingProgress ?? 0,
           meterClass: 'p-ping',
-          sub: 'response time (lower is better)',
         },
         {
           label: 'download',
-          value: speedText(r.download) ?? 'waiting...',
+          value: speedText(r.download) ?? '...',
           tone: rateClass('download', r.download),
           badge: rateTag('download', r.download),
           progress: r.downProgress ?? 0,
           meterClass: 'p-down',
-          sub: 'how fast pages & videos load',
         },
         {
           label: 'upload',
-          value: speedText(r.upload) ?? 'waiting...',
+          value: speedText(r.upload) ?? '...',
           tone: rateClass('upload', r.upload),
           badge: rateTag('upload', r.upload),
           progress: r.upProgress ?? 0,
           meterClass: 'p-up',
-          sub: 'how fast you send files',
         },
       ]));
     }
@@ -454,7 +502,9 @@ function start() {
       ['location', r.finished ? [info.city, info.country].filter(Boolean).join(', ') : null],
     ]);
     if (details.childNodes.length) {
-      nodes.push(active ? sec('connection details', details) : details);
+      nodes.push(active
+        ? el('details', '', el('summary', '', 'connection details'), details)
+        : details);
     }
     $('out').replaceChildren(...nodes);
   }
@@ -472,7 +522,9 @@ function start() {
 
   function idle() {
     run = null;
+    activePhase = 'idle';
     button.textContent = 'start speed test';
+    updateGauge();
   }
 
   async function test() {
@@ -482,8 +534,10 @@ function start() {
     let phase = '';
     const begin = (name, ...keys) => {
       phase = name;
+      activePhase = name;
       fields = keys;
       say(`testing ${name}...`);
+      updateGauge();
     };
     const update = values => {
       if (signal.aborted) return;

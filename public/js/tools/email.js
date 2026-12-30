@@ -445,7 +445,8 @@ function report(headers) {
     verdictCard({
       badge: badge || 'INFO',
       tone: cls,
-      headline: `${score}/100 (grade ${grade})`,
+      grade,
+      headline: `${score}/100`,
       detail: verdict,
     }),
     problems.length
