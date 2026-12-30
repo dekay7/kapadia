@@ -919,6 +919,8 @@ button:disabled { opacity: 0.5; cursor: progress; }
 .man li { overflow-wrap: anywhere; }
 .man li + li { margin-top: 0.3rem; }
 .man code {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
   font-size: 0.85em;
   padding: 0.1em 0.35em;
   background: var(--field);

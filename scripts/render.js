@@ -302,7 +302,7 @@ ${examples}
 <h3>Example response (shortened)</h3>
 <pre tabindex="0"><code>${esc(JSON.stringify(doc.sample, null, 2))}</code></pre>
 <h3>Response fields</h3>
-${rows(['Field', 'Meaning'], doc.fields.map(([name, text]) => [`<code>${esc(name)}</code>`, esc(text)]))}
+${rows(['Field', 'Meaning'], doc.fields.map(([name, text]) => [name.split(', ').map(n => `<code>${esc(n)}</code>`).join(' '), esc(text)]))}
 <h3>Errors</h3>
 ${rows(['Status', 'Meaning'], doc.errors.map(([code, text]) => [`<code>${code}</code>`, esc(text)]))}`;
 }).join('\n');
