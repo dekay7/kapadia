@@ -224,11 +224,17 @@ function initPage() {
   }
 
   function renderPeers() {
+    const radarLink = $('radar-link');
     if (mode === 'lan') {
       peerList.replaceChildren();
+      codePeerEl.replaceChildren();
+      codePeerEl.hidden = true;
       const list = [...peers.values()];
       if (selectedPeerId && !peers.has(selectedPeerId)) selectedPeerId = null;
       if (!selectedPeerId && list.length === 1) selectedPeerId = list[0].id;
+
+      peerList.hidden = list.length === 0;
+      if (radarLink) radarLink.hidden = list.length === 0;
 
       if (!list.length) {
         lanHint.hidden = false;
@@ -258,12 +264,16 @@ function initPage() {
         peerList.append(btn);
       }
     } else {
+      peerList.replaceChildren();
+      peerList.hidden = true;
       codePeerEl.replaceChildren();
       const list = [...peers.values()];
       // The code holds a secret, so it is on screen only while it is needed.
       myCodeBox.hidden = !activeCode || !pair || pair.scanned || list.length > 0;
+      if (radarLink) radarLink.hidden = list.length === 0;
       if (list.length) {
         selectedPeerId = list[0].id;
+        codePeerEl.hidden = false;
         codePeerEl.append(
           el('div', 'paired-card',
             el('span', 'peer-icon', deviceIconSvg(list[0].device)),
@@ -277,7 +287,10 @@ function initPage() {
         sendPending();
       } else if (activeCode) {
         selectedPeerId = null;
+        codePeerEl.hidden = false;
         codePeerEl.append(el('p', 'dim', 'waiting for the other device to join...'));
+      } else {
+        codePeerEl.hidden = true;
       }
     }
   }

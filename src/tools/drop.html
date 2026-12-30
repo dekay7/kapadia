@@ -6,13 +6,21 @@ order: 2
 note: files transfer directly between devices with end-to-end encryption. kapadia.org only matches your devices and never stores or sees your files.
 ---
 <div id="self-bar" class="radar-stage">
-  <div class="radar-orb" aria-hidden="true">
-    <span class="radar-ring"></span>
-    <span class="radar-ring"></span>
-    <span class="radar-ring"></span>
-    <span class="radar-core" id="self-icon">
-      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>
-    </span>
+  <div class="radar-field" id="radar-field">
+    <div class="radar-self">
+      <div class="radar-orb" aria-hidden="true">
+        <span class="radar-ring"></span>
+        <span class="radar-ring"></span>
+        <span class="radar-ring"></span>
+        <span class="radar-core" id="self-icon">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>
+        </span>
+      </div>
+      <span class="radar-caption">this device</span>
+    </div>
+    <div class="radar-link" id="radar-link" hidden aria-hidden="true"></div>
+    <div id="peer-list" class="radar-peers" hidden></div>
+    <div id="code-peer" class="radar-peers" hidden></div>
   </div>
   <p id="self-info" class="dim">connecting...</p>
   <fieldset class="pick" id="mode-pick">
@@ -21,7 +29,6 @@ note: files transfer directly between devices with end-to-end encryption. kapadi
     <label><input type="radio" name="drop-mode" value="code">qr or code</label>
   </fieldset>
   <div id="lan-panel">
-    <div id="peer-list" class="radar-peers"></div>
     <p id="lan-hint" class="plain-hint">open kapadia.org/drop on another device on the same wi-fi</p>
   </div>
 </div>
@@ -44,7 +51,6 @@ note: files transfer directly between devices with end-to-end encryption. kapadi
       <button type="submit">join</button>
     </div>
   </form>
-  <div id="code-peer"></div>
 </div>
 
 <label class="drop drop-visual" id="drop-zone">
