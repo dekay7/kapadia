@@ -23,15 +23,22 @@ const ops = {
       bytes = bytes.subarray(wrote);
     }
   },
-  async finish() {
+  /** Close the file and note what it is, so a page that reloads can still offer it. */
+  async finish(info) {
     await file.flush();
     await file.close();
     file = null;
+    const note = await (await (await folder()).getFileHandle(`${name}.json`, { create: true })).createSyncAccessHandle();
+    note.write(new TextEncoder().encode(JSON.stringify(info)), { at: 0 });
+    await note.flush();
+    await note.close();
   },
   async discard() {
     try { await file?.close(); } catch { /* already closed */ }
     file = null;
-    if (name) await (await folder()).removeEntry(name);
+    for (const entry of name ? [name, `${name}.json`] : []) {
+      try { await (await folder()).removeEntry(entry); } catch { /* not there */ }
+    }
   },
 };
 

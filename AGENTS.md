@@ -47,7 +47,7 @@ These are not negotiable.
 
 No cookies, `localStorage`, `sessionStorage`, IndexedDB or analytics. Do not log what users enter.
 
-One exception: file drop may hold a received file over 512 MB in the origin private file system, because Safari and Firefox cannot stream to disk. Only `public/js/tools/drop/store.js` and `store-worker.js` may use it. The file is deleted on clear, cancel, failure and the next visit.
+One exception: file drop may hold a received file over 64 MB in the origin private file system, because Safari and Firefox cannot stream to disk. Only `public/js/tools/drop/store.js` and `store-worker.js` may use it. The file is deleted when the user closes it, on cancel and on failure. A complete file survives a reload for one hour so it can still be saved. Anything else is deleted on the next visit.
 
 ### Content Security Policy
 

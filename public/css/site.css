@@ -1785,3 +1785,28 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
 .self-card .peer-meta { align-items: flex-start; }
 .self-head { flex-wrap: wrap; row-gap: 0.15rem; }
 .self-kicker { white-space: nowrap; }
+
+/* Popup for an incoming file. */
+.popup {
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 1.25rem 1.35rem;
+  overflow: auto;
+  color: var(--fg);
+  background: var(--bg);
+  border: 2px solid var(--accent);
+  border-radius: var(--radius-lg);
+}
+.popup::backdrop { background: rgba(0, 0, 0, 0.6); }
+.popup h2 { font-size: 1.15rem; font-weight: 650; outline: none; }
+.popup > * + *, #incoming-body > * + * { margin-top: 0.85rem; }
+.popup p:empty { display: none; }
+.popup .row > * { flex: 1 1 8rem; }
+.popup .row > button:first-child:not(:last-child) {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.popup .row > button:disabled { opacity: 0.55; }

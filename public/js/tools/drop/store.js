@@ -1,9 +1,9 @@
 // Where a received file goes. Small files stay in memory. Larger ones are written to disk as they
 // arrive: straight to a place the user picks, or to the browser's private storage until saved.
-// Every store has write(bytes), finish() and discard(). finish() gives a Blob to save, or null
+// Every store has write(bytes), finish(info) and discard(). finish() gives a Blob to save, or null
 // when the file is already where the user wanted it.
 
-import { MEMORY_LIMIT } from './proto.js';
+import { KEEP_UNSAVED_MS, MEMORY_LIMIT, SMALL_FILE } from './proto.js';
 
 const DIR = 'drop'; // also in store-worker.js
 const TYPE = 'application/octet-stream'; // never let the browser open a received file as a page
@@ -21,9 +21,10 @@ async function hasPrivateStorage(scope) {
 
 /** 'memory', 'picker', 'private', or null when this browser has nowhere to put a file this large. */
 export async function chooseStore(size, scope = globalThis) {
-  if (size <= MEMORY_LIMIT) return 'memory';
-  if (typeof scope.showSaveFilePicker === 'function') return 'picker';
-  return (await hasPrivateStorage(scope)) ? 'private' : null;
+  if (size <= SMALL_FILE) return 'memory';
+  if (typeof scope.showSaveFilePicker === 'function') return size <= MEMORY_LIMIT ? 'memory' : 'picker';
+  if (await hasPrivateStorage(scope)) return 'private';
+  return size <= MEMORY_LIMIT ? 'memory' : null;
 }
 
 export function memoryStore() {
@@ -65,9 +66,9 @@ export async function pickerStore(name) {
 }
 
 /** Hold a named lock until release() is called or the page goes away, so other tabs leave the file alone. */
-function holdLock(name) {
+function holdLock(name, options = {}) {
   return new Promise((resolve, reject) => {
-    navigator.locks.request(name, () => new Promise(release => resolve(release))).catch(reject);
+    navigator.locks.request(name, options, () => new Promise(release => resolve(release))).catch(reject);
   });
 }
 
@@ -98,8 +99,8 @@ export async function privateStore(size) {
   let discarding = null;
   const store = {
     write: bytes => ask('write', bytes.buffer, [bytes.buffer]),
-    async finish() {
-      await ask('finish');
+    async finish(info) {
+      await ask('finish', { ...info, size, at: Date.now() });
       const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR);
       const saved = await (await dir.getFileHandle(file)).getFile();
       return saved.slice(0, saved.size, TYPE);
@@ -119,14 +120,42 @@ export async function privateStore(size) {
   return store;
 }
 
-/** Delete files left by a closed or crashed tab. A file another tab still uses is locked, so it stays. */
-export async function sweepPrivateStorage() {
-  if (!(await hasPrivateStorage(globalThis))) return;
+/**
+ * Clean up after a closed, reloaded or crashed page. Unfinished files are deleted. A file that had
+ * arrived in full within the last hour is returned, so it can still be saved. A file another tab
+ * still uses is locked, so it is left alone.
+ */
+export async function recoverPrivateFile() {
+  if (!(await hasPrivateStorage(globalThis))) return null;
+  let found = null;
   try {
     const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR);
     const names = [];
-    for await (const name of dir.keys()) names.push(name);
-    await Promise.all(names.map(name => navigator.locks.request(lockName(name), { ifAvailable: true },
-      lock => (lock ? dir.removeEntry(name).catch(() => {}) : null))));
+    for await (const name of dir.keys()) if (name.endsWith('.part')) names.push(name);
+    const remove = async name => { for (const entry of [name, `${name}.json`]) await dir.removeEntry(entry).catch(() => {}); };
+    await Promise.all(names.map(async name => {
+      let release;
+      try {
+        // After a reload the old page can hold its lock for a moment longer.
+        release = await holdLock(lockName(name), { signal: AbortSignal.timeout(3000) });
+      } catch { return; }
+      const [file, info] = await Promise.all([
+        dir.getFileHandle(name).then(h => h.getFile()),
+        dir.getFileHandle(`${name}.json`).then(h => h.getFile()).then(f => f.text()).then(JSON.parse),
+      ]).catch(() => []);
+      const age = Date.now() - info?.at;
+      if (!found && file && info?.size === file.size && age >= 0 && age < KEEP_UNSAVED_MS) {
+        found = {
+          info,
+          blob: file.slice(0, file.size, TYPE),
+          release,
+          async discard() { await remove(name); release(); },
+        };
+        return;
+      }
+      await remove(name);
+      release();
+    }));
   } catch { /* nothing was ever stored */ }
+  return found;
 }

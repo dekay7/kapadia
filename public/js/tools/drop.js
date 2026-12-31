@@ -49,7 +49,7 @@ import {
   WINDOW_SIZE,
   wsUrlFor,
 } from './drop/proto.js';
-import { chooseStore, memoryStore, pickerStore, privateStore, sweepPrivateStorage } from './drop/store.js';
+import { chooseStore, memoryStore, pickerStore, privateStore, recoverPrivateFile } from './drop/store.js';
 
 export {
   barParts,
@@ -85,6 +85,7 @@ function waitForBufferDrain(dc) {
   });
 }
 
+const ACCEPT_DELAY_MS = 600;
 const json = value => encoder.encode(JSON.stringify(value));
 
 /** Encrypt and send one frame. Frames leave in number order even when a cancel overlaps a chunk. */
@@ -111,8 +112,10 @@ function checkVersion(msg) {
 
 // Shown when the other device ends the transfer. Its text is never displayed, only these.
 const REASONS = {
-  busy: 'that device is busy with another transfer',
+  busy: 'that device is still busy with another file',
   declined: 'the other device declined the file',
+  'sender cancelled': 'the sender cancelled the transfer',
+  'receiver cancelled': 'the other device cancelled the transfer',
   storage: 'the other device could not save the file. it may be out of space',
   source: 'the other device could not read the file',
   stalled: 'the transfer stopped moving',
@@ -166,6 +169,9 @@ function initPage() {
   const dropZone = $('drop-zone');
   const statusEl = $('status');
   const outEl = $('out');
+  const popupEl = $('incoming');
+  const popupTitle = $('incoming-title');
+  const popupBody = $('incoming-body');
   const modeRadios = [...document.querySelectorAll('input[name="drop-mode"]')];
 
   const device = detectDevice(navigator.userAgent);
@@ -225,7 +231,9 @@ function initPage() {
   let activeBlobUrl = null;
   let savedStore = null; // private storage behind that file
   let wakeLock = null;
-  let savedCard = null; // the received file on screen, until it is cleared or replaced
+  let savedView = null; // [title, ...nodes] for a received file, until it is closed or replaced
+  let unsaved = false; // that file is still waiting for its save button
+  let popupOpen = false;
   let connectSeq = 0;
 
   function setStatus(msg, cls = 'dim') {
@@ -233,13 +241,79 @@ function initPage() {
     statusEl.textContent = msg;
   }
 
-  /** Replace the output, keeping a received file that has not been cleared. */
+  /** Sending happens on the page. Receiving gets the popup, since this person did not start it. */
   function show(...nodes) {
-    outEl.replaceChildren(...(savedCard ? [savedCard] : []), ...nodes);
+    outEl.replaceChildren(...nodes);
+  }
+
+  function popup(title, ...nodes) {
+    popupTitle.textContent = title;
+    popupBody.replaceChildren(...nodes.filter(Boolean));
+    popupOpen = true;
+    if (!popupEl.open) popupEl.showModal();
+    popupTitle.focus(); // read out first, and a stray Enter or Space cannot press a button
+  }
+
+  /** Close the popup, or go back to a received file that is still there. */
+  function closePopup() {
+    if (savedView) { popup(...savedView); return; }
+    popupOpen = false;
+    popupBody.replaceChildren();
+    if (popupEl.open) popupEl.close();
+  }
+
+  function button(label, onClick) {
+    const btn = el('button', '', label);
+    btn.type = 'button';
+    btn.addEventListener('click', onClick);
+    return btn;
+  }
+
+  /** Say how a transfer ended, in the popup if that is where this person was looking. */
+  function ended(t, msg, cls) {
+    setStatus(msg, cls);
+    if (t.role === 'recv' && t.asked) popup('transfer stopped', el('p', cls, msg), el('div', 'row', button('close', closePopup)));
+    else show();
+  }
+
+  /** Offer a received file. It is never saved without a tap: on phones that can replace this page. */
+  function offerSave({ from, name, size, check, blob, store }) {
+    unsaved = Boolean(blob);
+    let saveLink = null;
+    const doneBtn = button(blob ? 'delete' : 'done', () => {
+      revokeBlob();
+      closePopup();
+      setStatus('');
+      sendPending();
+    });
+    if (blob) {
+      activeBlobUrl = URL.createObjectURL(blob);
+      savedStore = store;
+      saveLink = el('a', 'button', 'save file');
+      saveLink.href = activeBlobUrl;
+      saveLink.download = name;
+      saveLink.addEventListener('click', () => {
+        unsaved = false;
+        doneBtn.textContent = 'done';
+      });
+    }
+    savedView = [
+      blob ? 'file ready to save' : 'file saved',
+      kv([
+        ['from', from],
+        ['file', name],
+        ['size', formatBytes(size)],
+        ['integrity', el('span', '', tag('VERIFIED', 'ok'), ` check ${check.slice(0, 12)}...`)],
+      ]),
+      blob ? el('p', 'dim', 'keep this page open until the save finishes, then press done.') : null,
+      el('div', 'row', saveLink, doneBtn),
+    ];
+    popup(...savedView);
   }
 
   function revokeBlob() {
-    savedCard = null;
+    savedView = null;
+    unsaved = false;
     if (activeBlobUrl) {
       URL.revokeObjectURL(activeBlobUrl);
       activeBlobUrl = null;
@@ -270,7 +344,7 @@ function initPage() {
       if (!waiting()) { t.movedAt = now; return; }
       if (now - t.movedAt < STALL_TIMEOUT_MS) return;
       cleanupTransfer(true, 'stalled');
-      setStatus('error: the transfer stopped moving. check both devices and try again', 'err');
+      ended(t, 'error: the transfer stopped moving. check both devices and try again', 'err');
     }, HEARTBEAT_MS / 2);
     keepAwake();
   }
@@ -278,7 +352,7 @@ function initPage() {
   function fail(t, err) {
     if (t.cancelled) return;
     cleanupTransfer(true, err.reason ?? 'error');
-    setStatus(`error: ${err.message}`, 'err');
+    ended(t, `error: ${err.message}`, 'err');
   }
 
   /** The direct link is gone. A file that already arrived and was checked is still saved. */
@@ -286,7 +360,7 @@ function initPage() {
     if (t.cancelled || t.complete) return;
     if (t.done) { if (activeTransfer === t) cleanupTransfer(false); return; }
     cleanupTransfer(false);
-    if (!quiet) setStatus(message, 'err');
+    if (!quiet) ended(t, message, 'err');
   }
 
   function renderSelf(state, detail = '') {
@@ -392,7 +466,7 @@ function initPage() {
 
   /** Send the file that was waiting for a device, once. */
   function sendPending() {
-    if (!pendingFile || !selectedPeerId || activeTransfer) return;
+    if (!pendingFile || !selectedPeerId || activeTransfer || unsaved) return;
     const file = pendingFile;
     pendingFile = null;
     startSend(selectedPeerId, file);
@@ -418,7 +492,10 @@ function initPage() {
     wakeLock = null;
     t.wakeSender?.();
     if (!t.done) t.store?.discard();
-    if (t.sas && !t.done) show(); // its prompt or progress must not outlive it
+    if (t.sas && !t.done) { // its prompt or progress must not outlive it
+      if (t.role === 'recv') closePopup();
+      else show();
+    }
 
     const closeAll = () => {
       try { t.dc?.close(); } catch { /* ignore */ }
@@ -570,8 +647,7 @@ function initPage() {
     cancelBtn.type = 'button';
     cancelBtn.addEventListener('click', onCancel);
 
-    const card = sec(
-      title,
+    const parts = [
       kv([
         ['device', peerName],
         ['file', fileName],
@@ -581,8 +657,9 @@ function initPage() {
       barEl,
       detailEl,
       el('div', 'row', cancelBtn),
-    );
-    show(card);
+    ];
+    if (t.role === 'recv') popup(title, ...parts);
+    else show(sec(title, ...parts));
 
     return {
       update(done, total, startedAt) {
@@ -649,6 +726,7 @@ function initPage() {
       return;
     }
 
+    if (unsaved) return; // the popup is asking about a received file
     revokeBlob();
     setStatus('connecting directly to device...', 'dim');
 
@@ -912,7 +990,7 @@ function initPage() {
     const seq = connectSeq;
     const kp = await generateKeyPair();
     if (seq !== connectSeq) return;
-    if (activeTransfer) {
+    if (activeTransfer || unsaved) { // never replace a file that has not been saved yet
       sendSignal(peerId, 'bye', { reason: 'busy' });
       return;
     }
@@ -999,7 +1077,6 @@ function initPage() {
           } catch { /* the channel is already closing */ }
           cleanupTransfer(true, 'declined');
           setStatus('transfer declined', 'dim');
-          show();
         });
         return btn;
       };
@@ -1010,11 +1087,10 @@ function initPage() {
         t.handshakeTimer = setTimeout(() => {
           if (activeTransfer !== t || t.meta) return;
           cleanupTransfer(true, 'not confirmed');
-          setStatus('the other device did not confirm in time', 'warn');
-          show();
+          ended(t, 'the other device did not confirm in time', 'warn');
         }, CONFIRM_TIMEOUT_MS);
         setStatus(`${t.peerName} wants to send a file`, 'warn');
-        show(sec(
+        popup(
           'incoming connection',
           kv([
             ['from', t.peerName],
@@ -1024,7 +1100,7 @@ function initPage() {
             ? 'confirm on the sending device to continue.'
             : 'check that the sending device shows this same code, then confirm there.'),
           el('div', 'row', makeDeclineBtn()),
-        ));
+        );
       };
 
       dc.addEventListener('close', () => enqueue(() => linkLost(t, 'error: the connection to the other device was lost', !t.meta && !t.asked)));
@@ -1054,8 +1130,8 @@ function initPage() {
         } catch (err) {
           if (t.cancelled) return;
           t.accepted = false;
-          if (err.name === 'AbortError') setStatus('choose where to save the file to accept it', 'warn');
-          else setStatus(`error: could not make room for the file. ${err.message}`, 'err');
+          if (err.name === 'AbortError') t.note('choose where to save the file to accept it', 'warn');
+          else t.note(`error: could not make room for the file. ${err.message}`, 'err');
           return;
         }
         if (t.cancelled) { store.discard(); return; }
@@ -1065,7 +1141,6 @@ function initPage() {
         t.view = makeProgressView('receiving file', t.peerName, t.meta.name, t.meta.size, t, () => {
           cleanupTransfer(true, 'receiver cancelled');
           setStatus('transfer cancelled', 'dim');
-          show();
         });
         t.ready = true;
         // A busy disk is not a stalled sender, and the sender hears a heartbeat meanwhile.
@@ -1123,8 +1198,7 @@ function initPage() {
         if (frame.kind === FRAME.CANCEL) {
           const { reason } = JSON.parse(decoder.decode(frame.payload));
           cleanupTransfer(false);
-          setStatus(reasonText(reason, 'sender cancelled the transfer'), 'warn');
-          show();
+          ended(t, reasonText(reason, 'sender cancelled the transfer'), 'warn');
           return;
         }
 
@@ -1152,6 +1226,12 @@ function initPage() {
           const acceptBtn = el('button', '', kind === 'picker' ? 'accept and choose where to save' : 'accept');
           acceptBtn.type = 'button';
           acceptBtn.addEventListener('click', () => accept(kind));
+          // The popup can open under someone's finger, so a tap meant for the page must not accept.
+          acceptBtn.disabled = true;
+          setTimeout(() => { acceptBtn.disabled = false; }, ACCEPT_DELAY_MS);
+          const noteEl = el('p');
+          noteEl.setAttribute('role', 'status');
+          t.note = (text, cls) => { noteEl.className = cls; noteEl.textContent = text; };
           const note = kind === 'private'
             ? el('p', 'dim', 'this browser stores the file privately first and then saves it, so it can need twice the space.')
             : kind === null
@@ -1159,7 +1239,7 @@ function initPage() {
               : null;
 
           setStatus(`incoming file from ${t.peerName}`, 'warn');
-          show(sec(
+          popup(
             'incoming file',
             kv([
               ['from', t.peerName],
@@ -1168,8 +1248,9 @@ function initPage() {
               checkRow(t, '  (match this on the sending device)'),
             ]),
             note,
+            noteEl,
             el('div', 'row', kind === null ? null : acceptBtn, makeDeclineBtn()),
-          ));
+          );
           return;
         }
 
@@ -1205,7 +1286,7 @@ function initPage() {
           t.view.setDetail('saving...');
           let blob;
           try {
-            blob = await t.store.finish();
+            blob = await t.store.finish({ from: t.peerName, name: t.meta.name, check });
           } catch {
             throw new PeerError('could not save the file. this device may be out of space', 'storage');
           }
@@ -1218,40 +1299,8 @@ function initPage() {
           sendFrame(t, FRAME.ACK, json({ ok: true, chain: check })).catch(() => {});
           setTimeout(() => { if (activeTransfer === t) cleanupTransfer(false); }, 2000);
 
-          const name = t.store.name ?? t.meta.name;
-          let saveLink = null;
-          if (blob) {
-            activeBlobUrl = URL.createObjectURL(blob);
-            savedStore = t.store;
-            saveLink = el('a', 'button', `save ${name}`);
-            saveLink.href = activeBlobUrl;
-            saveLink.download = name;
-          }
-          const clearBtn = el('button', '', 'clear');
-          clearBtn.type = 'button';
-          clearBtn.addEventListener('click', () => {
-            revokeBlob();
-            show();
-            setStatus('');
-          });
-
-          savedCard = sec(
-            'received file',
-            kv([
-              ['from', t.peerName],
-              ['file', name],
-              ['size', formatBytes(t.meta.size)],
-              ['integrity', el('span', '', tag('VERIFIED', 'ok'), ` check ${check.slice(0, 12)}...`)],
-            ]),
-            blob && t.meta.size > MEMORY_LIMIT
-              ? el('p', 'dim', 'keep this page open until the save finishes, then clear it to free the space.')
-              : null,
-            el('div', 'row', saveLink, clearBtn),
-          );
-          show();
           setStatus(blob ? 'file received and verified' : 'file received, verified and saved', 'ok');
-          // Trigger automatic save; the save button remains visible if the browser blocks it.
-          saveLink?.click();
+          offerSave({ from: t.peerName, name: t.store.name ?? t.meta.name, size: t.meta.size, check, blob, store: t.store });
         }
       }
     });
@@ -1296,9 +1345,10 @@ function initPage() {
       return;
     }
     if (kind === 'bye' && activeTransfer?.peerId === from) {
-      if (activeTransfer.complete || activeTransfer.done) return;
+      const t = activeTransfer;
+      if (t.complete || t.done) return;
       cleanupTransfer(false);
-      setStatus(reasonText(data?.reason, 'transfer closed by the other device'), 'warn');
+      ended(t, reasonText(data?.reason, 'transfer closed by the other device'), 'warn');
     }
   }
 
@@ -1364,19 +1414,29 @@ function initPage() {
   addEventListener('kapadia:cancel', e => {
     if (!activeTransfer) return;
     e.preventDefault();
-    if (activeTransfer.complete || activeTransfer.done) return; // already verified, only saving is left
+    // While receiving, Esc is too easy to press at a popup. The cancel button is right there.
+    if (activeTransfer.role === 'recv' && activeTransfer.ready) return;
     cleanupTransfer(true, 'cancelled');
     setStatus('transfer cancelled', 'dim');
     show();
   });
 
-  addEventListener('beforeunload', e => { if (activeTransfer?.watch) e.preventDefault(); });
-  addEventListener('pagehide', () => {
-    revokeBlob();
-    disconnect();
-  });
+  // The browser may still close a dialog by itself, for example with a second back gesture.
+  popupEl.addEventListener('cancel', e => e.preventDefault());
+  popupEl.addEventListener('close', () => { if (popupOpen) popupEl.showModal(); });
+
+  addEventListener('beforeunload', e => { if (activeTransfer?.watch || unsaved) e.preventDefault(); });
+  // Saving can hide or replace this page on phones, so a received file stays until it is closed.
+  addEventListener('pagehide', disconnect);
+  addEventListener('pageshow', e => { if (e.persisted) connect(mode, activeCode, pair); });
   document.addEventListener?.('visibilitychange', keepAwake);
-  sweepPrivateStorage();
+  recoverPrivateFile().then(old => {
+    if (!old) return;
+    if (activeTransfer || savedView) { old.release(); return; } // offered on the next visit instead
+    offerSave({
+      from: String(old.info.from), name: sanitizeFilename(old.info.name), size: old.blob.size, check: String(old.info.check), blob: old.blob, store: old,
+    });
+  });
 
   // Support "drop 482917" from the terminal prompt, and links opened by scanning a QR code.
   let startedFromArg = false;

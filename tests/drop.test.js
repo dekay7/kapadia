@@ -48,6 +48,7 @@ import {
   parsePairFragment,
   parsePairingCode,
   sanitizeFilename,
+  SMALL_FILE,
   wsUrlFor,
 } from '../public/js/tools/drop/proto.js';
 import { chooseStore } from '../public/js/tools/drop/store.js';
@@ -159,7 +160,9 @@ test('drop store: small files stay in memory, larger ones need somewhere on disk
   const picker = { showSaveFilePicker() {} };
   const disk = { Worker: class {}, navigator: { locks: {}, storage: { getDirectory: async () => ({}) } } };
   const refusing = { ...disk, navigator: { locks: {}, storage: { getDirectory: async () => { throw new Error('private window'); } } } };
-  for (const scope of [picker, disk, refusing, {}]) assert.equal(await chooseStore(MEMORY_LIMIT, scope), 'memory');
+  for (const scope of [picker, disk, refusing, {}]) assert.equal(await chooseStore(SMALL_FILE, scope), 'memory');
+  for (const scope of [picker, refusing, {}]) assert.equal(await chooseStore(MEMORY_LIMIT, scope), 'memory');
+  assert.equal(await chooseStore(SMALL_FILE + 1, disk), 'private', 'phones reload a page that holds much more');
   assert.equal(await chooseStore(MEMORY_LIMIT + 1, { ...disk, ...picker }), 'picker');
   assert.equal(await chooseStore(MEMORY_LIMIT + 1, disk), 'private');
   assert.equal(await chooseStore(MEMORY_LIMIT + 1, refusing), null);

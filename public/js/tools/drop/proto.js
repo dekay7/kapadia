@@ -3,7 +3,9 @@
 
 export const CHUNK_SIZE = 16 * 1024; // 16 KB: universally safe WebRTC DataChannel chunk size
 export const BLOCK_SIZE = 1024 * 1024; // files are read, hashed and stored 1 MB at a time
-export const MEMORY_LIMIT = 512 * 1024 * 1024; // larger files go to disk as they arrive
+export const MEMORY_LIMIT = 512 * 1024 * 1024; // the most any browser is asked to hold in memory
+export const SMALL_FILE = 64 * 1024 * 1024; // phones reload a page that uses much more than this
+export const KEEP_UNSAVED_MS = 60 * 60 * 1000; // how long a finished file outlives a closed or reloaded page
 export const WINDOW_SIZE = 8 * BLOCK_SIZE; // how far the sender may run ahead of the receiver's disk
 export const MAX_FRAME_BYTES = CHUNK_SIZE + 64; // a full chunk plus header and GCM tag
 export const MAX_PENDING_FRAMES = WINDOW_SIZE / CHUNK_SIZE + 16; // a full window plus control frames
