@@ -8,7 +8,7 @@ let offset = 0;
 
 const folder = async () => (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true });
 
-const ops = {
+const ops = new Map(Object.entries({
   async open(data) {
     name = data.name;
     file = await (await (await folder()).getFileHandle(name, { create: true })).createSyncAccessHandle();
@@ -40,11 +40,11 @@ const ops = {
       try { await (await folder()).removeEntry(entry); } catch { /* not there */ }
     }
   },
-};
+}));
 
 let tail = Promise.resolve();
 addEventListener('message', ({ data: { id, op, data } }) => {
-  tail = tail.then(() => ops[op](data)).then(
+  tail = tail.then(() => ops.get(op)(data)).then(
     () => postMessage({ id }),
     err => postMessage({ id, error: { name: err.name, message: err.message } }),
   );
