@@ -1,4 +1,6 @@
 // Name parsing and people-search links. Runs in the browser, so the name is never sent to this site.
+// Opt-out pages cross-checked with github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List,
+// link formats with the broker files in github.com/NousResearch/hermes-agent (MIT).
 
 const STATES = {
   al: 'Alabama', ak: 'Alaska', az: 'Arizona', ar: 'Arkansas', ca: 'California', co: 'Colorado', ct: 'Connecticut',

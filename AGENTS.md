@@ -25,6 +25,17 @@ Rules for anyone, human or agent, changing kapadia.org. `README.md` has the layo
 - Works from 320px wide with no horizontal scrolling. Wide tables go in `<div class="scroll" tabindex="0">`.
 - Every input has a `<label>`. Everything works by keyboard. Clickable things are `<button>`, `<a>`, `<summary>` or `<label>`.
 
+## Manuals
+
+Rules for every page in `content/man/`, new or revised. `tests/docs.test.js` enforces the first two.
+
+- 130 words at most, not counting frontmatter. Aim for 70 to 110. Only `drop` and `webcam`, which need two devices, may be longer.
+- Exactly two headings: `## How to use it` (or `## How it works`), then `## Privacy`. `api` and `curl` are not tools, so their headings differ. One or two sentences come first, saying what the tool does.
+- Write for someone who is not technical. Say what to type, what to click and what they get back.
+- Leave out how it is built, edge cases, lists of sites or checks, credits and anything the page already shows. Credits go in a code comment.
+- When revising, replace text instead of adding to it. Read `dns.md` and `link.md` first and match them.
+- Do not raise a limit to make a manual fit. Cut the manual.
+
 ## Tool code
 
 - ES modules using the helpers in `public/js/lib.js`. Copy `dns` (calls the API) or `subnet` (browser only).
@@ -78,7 +89,7 @@ Set in `public/_headers`: everything is `'self'`, plus `data:` images and `conne
 
 ### Command Quarantine
 
-`quarantine-core.js` and `quarantine.js` never execute, fetch, store or send the command, and the copied report never contains it. The manual lists every rule from CQ001 to CQ014.
+`quarantine-core.js` and `quarantine.js` never execute, fetch, store or send the command, and the copied report never contains it.
 
 ## Before you finish
 
