@@ -100,7 +100,6 @@ async function until(check, what) {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-const out = byId('out');
 const incoming = byId('incoming');
 incoming.append(byId('incoming-title'), byId('incoming-body'));
 const frames = () => channel.sent.filter(d => typeof d !== 'string');
@@ -126,7 +125,7 @@ async function connectReceiver({ qr, proof, v = PROTOCOL_VERSION, file = new Fil
     const payload = await proof(session.transcriptHash);
     channel.emit('message', { data: await encryptFrame(session.sendKey, prefix, sendSeq++, FRAME.PROOF, payload) });
   } else {
-    await until(() => out.textContent.includes(session.sas), 'the verification code');
+    await until(() => incoming.textContent.includes(session.sas), 'the verification code');
   }
   return {
     send: async (kind, body = { upTo: WINDOW_SIZE }) => channel.emit('message', { data: await encryptFrame(session.sendKey, prefix, sendSeq++, kind, new TextEncoder().encode(JSON.stringify(body))) }),
@@ -150,14 +149,14 @@ test('drop: a receiver that accepts before the sender confirms gets nothing', as
 
 test('drop: cancelling at the code check sends nothing about the file', async () => {
   const receiver = await connectReceiver();
-  out.button('cancel').emit('click');
+  incoming.button('cancel').emit('click');
   await until(() => channel.readyState === 'closed', 'the channel to close');
   assert.ok((await receiver.read()).every(f => f.kind === FRAME.CANCEL));
 });
 
 test('drop: the file is sent once, after the sender confirms and the receiver accepts', async () => {
   const receiver = await connectReceiver();
-  out.button('codes match').emit('click');
+  incoming.button('codes match').emit('click');
   await until(() => frames().length === 1, 'file details');
   assert.equal((await receiver.read())[0].kind, FRAME.META);
 
@@ -188,14 +187,14 @@ test('drop qr: a proven device skips comparing codes, and the secret leaves the 
   scan(secret);
   assert.equal(location.hash, '');
   const receiver = await connectReceiver({ qr: true, proof: hash => makePairProof(secret, 'recv', hash) });
-  const send = await until(() => out.button('send'), 'the send button');
-  assert.match(out.textContent, /VERIFIED/);
-  assert.equal(out.button('codes match'), undefined);
+  const send = await until(() => incoming.button('send'), 'the send button');
+  assert.match(incoming.textContent, /VERIFIED/);
+  assert.equal(incoming.button('codes match'), undefined);
   assert.deepEqual((await receiver.read()).map(f => f.kind), [FRAME.PROOF], 'still waits for the sender');
   send.emit('click');
   await until(() => frames().length === 2, 'file details');
   assert.equal((await receiver.read())[1].kind, FRAME.META);
-  out.button('cancel').emit('click');
+  incoming.button('cancel').emit('click');
   await until(() => channel.readyState === 'closed', 'the channel to close');
 });
 
@@ -224,9 +223,9 @@ test('drop qr: a device that scanned refuses to fall back to comparing codes', a
 test('drop qr: the device showing the code still checks a typed-code device by eye', async () => {
   byId('create-code').emit('click');
   const receiver = await connectReceiver({ qr: false });
-  assert.ok(out.button('codes match'));
-  assert.doesNotMatch(out.textContent, /VERIFIED/);
-  out.button('cancel').emit('click');
+  assert.ok(incoming.button('codes match'));
+  assert.doesNotMatch(incoming.textContent, /VERIFIED/);
+  incoming.button('cancel').emit('click');
   await nothingSent(receiver);
 });
 
@@ -358,7 +357,7 @@ const chunksSent = async receiver => (await receiver.read()).filter(f => f.kind 
 
 async function startBigSend(file) {
   const receiver = await connectReceiver({ file });
-  out.button('codes match').emit('click');
+  incoming.button('codes match').emit('click');
   await until(() => frames().length === 1, 'file details');
   return receiver;
 }
@@ -598,8 +597,66 @@ test('drop: a large file goes where the user chose, and a full disk or a cancel 
 
 test('drop: a browser with nowhere to put a large file says so and cannot accept it', async () => {
   const sender = await offerFile(2 ** 40);
-  await until(() => incoming.button('decline') && /only receive files up to/.test(incoming.textContent), 'the explanation');
+  await until(() => incoming.button('decline') && /only save files up to/.test(incoming.textContent), 'the explanation');
   assert.equal(incoming.button('accept'), undefined);
   incoming.button('decline').emit('click');
   await until(() => sender.dc.readyState === 'closed', 'the end');
+});
+
+test('drop: both sides show the code, who is sending and who is receiving in the popup', async () => {
+  const code = () => incoming.find(n => n.className === 'verify-code')?.textContent;
+  const receiver = await connectReceiver();
+  assert.ok(incoming.open);
+  const first = code();
+  assert.match(incoming.textContent, /from red-fox, this device to blue-owl \(linux\) file layoffs\.txt/);
+  incoming.button('codes match').emit('click');
+  await until(() => frames().length === 1, 'file details');
+  assert.match(incoming.textContent, /sending file/);
+  assert.equal(code(), first, 'the code stays while the file is sent');
+  await receiver.send(FRAME.DECLINE, {});
+  await until(() => /declined the file/.test(incoming.textContent), 'the answer');
+  incoming.button('close').emit('click');
+  assert.equal(incoming.open, false);
+
+  const sender = await acceptFile(CHUNK_SIZE);
+  assert.match(incoming.textContent, /receiving file/);
+  assert.match(code(), /[0-9A-Z]{4}-[0-9A-Z]{4}/);
+  assert.match(incoming.textContent, /from blue-owl \(linux\) to red-fox, this device/);
+  await sender.send(FRAME.CANCEL, {});
+  await until(() => incoming.button('close'), 'the end');
+  incoming.button('close').emit('click');
+});
+
+test('drop: iphone browsers other than safari save through the share sheet, and a closed sheet loses nothing', async () => {
+  const shared = [];
+  let answer = async () => { throw new DOMException('closed', 'AbortError'); };
+  const phone = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/147.0 Mobile/15E148 Safari/604.1', canShare: () => true, share: data => { shared.push(data); return answer(); } };
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: phone });
+  try {
+    const big = await offerFile(2 ** 30);
+    await until(() => /open this page in safari/.test(incoming.textContent), 'the size warning');
+    assert.equal(incoming.button('accept'), undefined);
+    incoming.button('decline').emit('click');
+    await until(() => big.dc.readyState === 'closed', 'the end');
+
+    const data = new Uint8Array(CHUNK_SIZE).fill(3);
+    const sender = await acceptFile(data.length);
+    await sender.raw(FRAME.CHUNK, data);
+    await sender.send(FRAME.DONE, { chain: toHex(await chainHash(new Uint8Array(32), data)), bytes: data.length });
+    const save = await until(() => incoming.button('save file'), 'the save button');
+    assert.equal(shared.length, 0, 'nothing happens without a tap');
+    save.emit('click');
+    await until(() => /not saved yet/.test(incoming.textContent), 'the reminder');
+    assert.ok(incoming.button('delete'), 'still counts as unsaved');
+    answer = async () => {};
+    save.emit('click');
+    await until(() => incoming.button('done'), 'the save');
+    assert.equal(shared[1].files[0].name, 'in.bin');
+    assert.deepEqual(new Uint8Array(await shared[1].files[0].arrayBuffer()), data);
+    incoming.button('done').emit('click');
+    assert.equal(incoming.open, false);
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', real);
+  }
 });

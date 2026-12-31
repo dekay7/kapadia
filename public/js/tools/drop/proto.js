@@ -118,6 +118,16 @@ export function sanitizeFilename(raw) {
   return name;
 }
 
+/**
+ * True for iPhone and iPad browsers other than Safari, such as Firefox and Chrome. Firefox reads a
+ * whole download into memory as text, drops its name, and says nothing when that fails, so these
+ * browsers save through the share sheet. Only Safari has "Version/" in its user agent.
+ */
+export function needsShareSheet({ userAgent = '', maxTouchPoints = 0 } = {}) {
+  const ios = /iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1);
+  return ios && !/Version\//.test(userAgent);
+}
+
 export function detectDevice(ua = '') {
   const s = String(ua);
   if (/iPhone/i.test(s)) return 'iphone';

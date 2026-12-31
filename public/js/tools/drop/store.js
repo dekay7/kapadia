@@ -3,7 +3,7 @@
 // Every store has write(bytes), finish(info) and discard(). finish() gives a Blob to save, or null
 // when the file is already where the user wanted it.
 
-import { KEEP_UNSAVED_MS, MEMORY_LIMIT, SMALL_FILE } from './proto.js';
+import { KEEP_UNSAVED_MS, MEMORY_LIMIT, needsShareSheet, SMALL_FILE } from './proto.js';
 
 const DIR = 'drop'; // also in store-worker.js
 const TYPE = 'application/octet-stream'; // never let the browser open a received file as a page
@@ -22,6 +22,8 @@ async function hasPrivateStorage(scope) {
 /** 'memory', 'picker', 'private', or null when this browser has nowhere to put a file this large. */
 export async function chooseStore(size, scope = globalThis) {
   if (size <= SMALL_FILE) return 'memory';
+  // The share sheet copies the whole file into memory, so a larger file would arrive but never save.
+  if (size > MEMORY_LIMIT && needsShareSheet(scope.navigator)) return null;
   if (typeof scope.showSaveFilePicker === 'function') return size <= MEMORY_LIMIT ? 'memory' : 'picker';
   if (await hasPrivateStorage(scope)) return 'private';
   return size <= MEMORY_LIMIT ? 'memory' : null;

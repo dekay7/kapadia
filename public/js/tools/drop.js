@@ -2,7 +2,7 @@
 // and directional AES-256-GCM encryption. Files stream directly between devices;
 // kapadia.org only relays signaling.
 
-import { $, el, kv, onArg, onFiles, sec, tag } from '../lib.js';
+import { $, el, kv, onArg, onFiles, tag } from '../lib.js';
 import {
   base64ToBytes,
   bytesToBase64,
@@ -40,6 +40,7 @@ import {
   MAX_FRAME_BYTES,
   MAX_PENDING_FRAMES,
   MEMORY_LIMIT,
+  needsShareSheet,
   pairLink,
   parsePairFragment,
   parsePairingCode,
@@ -85,7 +86,7 @@ function waitForBufferDrain(dc) {
   });
 }
 
-const ACCEPT_DELAY_MS = 600;
+const ARM_DELAY_MS = 600;
 const json = value => encoder.encode(JSON.stringify(value));
 
 /** Encrypt and send one frame. Frames leave in number order even when a cancel overlaps a chunk. */
@@ -168,7 +169,6 @@ function initPage() {
   const codePeerEl = $('code-peer');
   const dropZone = $('drop-zone');
   const statusEl = $('status');
-  const outEl = $('out');
   const popupEl = $('incoming');
   const popupTitle = $('incoming-title');
   const popupBody = $('incoming-body');
@@ -241,11 +241,6 @@ function initPage() {
     statusEl.textContent = msg;
   }
 
-  /** Sending happens on the page. Receiving gets the popup, since this person did not start it. */
-  function show(...nodes) {
-    outEl.replaceChildren(...nodes);
-  }
-
   function popup(title, ...nodes) {
     popupTitle.textContent = title;
     popupBody.replaceChildren(...nodes.filter(Boolean));
@@ -269,33 +264,59 @@ function initPage() {
     return btn;
   }
 
+  /** A button that sends or accepts. The popup can open under a finger, so a stray tap must not press it. */
+  function armedButton(label, onClick) {
+    const btn = button(label, onClick);
+    btn.disabled = true;
+    setTimeout(() => { btn.disabled = false; }, ARM_DELAY_MS);
+    return btn;
+  }
+
   /** Say how a transfer ended, in the popup if that is where this person was looking. */
   function ended(t, msg, cls) {
     setStatus(msg, cls);
-    if (t.role === 'recv' && t.asked) popup('transfer stopped', el('p', cls, msg), el('div', 'row', button('close', closePopup)));
-    else show();
+    if (t.asked) popup('transfer stopped', el('p', cls, msg), el('div', 'row', button('close', closePopup)));
   }
 
   /** Offer a received file. It is never saved without a tap: on phones that can replace this page. */
   function offerSave({ from, name, size, check, blob, store }) {
     unsaved = Boolean(blob);
-    let saveLink = null;
+    let saveBtn = null;
+    const note = el('p', 'dim');
+    note.setAttribute('role', 'status');
     const doneBtn = button(blob ? 'delete' : 'done', () => {
       revokeBlob();
       closePopup();
       setStatus('');
       sendPending();
     });
-    if (blob) {
-      activeBlobUrl = URL.createObjectURL(blob);
-      savedStore = store;
-      saveLink = el('a', 'button', 'save file');
-      saveLink.href = activeBlobUrl;
-      saveLink.download = name;
-      saveLink.addEventListener('click', () => {
-        unsaved = false;
-        doneBtn.textContent = 'done';
+    const saved = () => {
+      unsaved = false;
+      doneBtn.textContent = 'done';
+    };
+    const files = blob ? [new File([blob], name, { type: blob.type })] : [];
+    if (blob) savedStore = store;
+    if (blob && needsShareSheet(navigator) && navigator.canShare?.({ files })) {
+      note.textContent = 'press save file, then choose "save to files".';
+      saveBtn = button('save file', async () => {
+        saveBtn.disabled = doneBtn.disabled = true;
+        note.textContent = 'preparing the file...';
+        try {
+          await navigator.share({ files });
+          saved();
+          note.textContent = 'check that the file is where you saved it, then press done.';
+        } catch {
+          note.textContent = 'the file was not saved yet. press save file to try again.';
+        }
+        saveBtn.disabled = doneBtn.disabled = false;
       });
+    } else if (blob) {
+      note.textContent = 'keep this page open until the save finishes, then press done.';
+      activeBlobUrl = URL.createObjectURL(blob);
+      saveBtn = el('a', 'button', 'save file');
+      saveBtn.href = activeBlobUrl;
+      saveBtn.download = name;
+      saveBtn.addEventListener('click', saved);
     }
     savedView = [
       blob ? 'file ready to save' : 'file saved',
@@ -305,8 +326,8 @@ function initPage() {
         ['size', formatBytes(size)],
         ['integrity', el('span', '', tag('VERIFIED', 'ok'), ` check ${check.slice(0, 12)}...`)],
       ]),
-      blob ? el('p', 'dim', 'keep this page open until the save finishes, then press done.') : null,
-      el('div', 'row', saveLink, doneBtn),
+      note,
+      el('div', 'row', saveBtn, doneBtn),
     ];
     popup(...savedView);
   }
@@ -492,10 +513,7 @@ function initPage() {
     wakeLock = null;
     t.wakeSender?.();
     if (!t.done) t.store?.discard();
-    if (t.sas && !t.done) { // its prompt or progress must not outlive it
-      if (t.role === 'recv') closePopup();
-      else show();
-    }
+    if (t.sas && !t.done) closePopup(); // its prompt or progress must not outlive it
 
     const closeAll = () => {
       try { t.dc?.close(); } catch { /* ignore */ }
@@ -632,14 +650,30 @@ function initPage() {
     return p ? `${p.name} (${p.device})` : id;
   }
 
-  /** How the other device was checked: by the scanned QR code, or by comparing codes. */
-  function checkRow(t, hint = '') {
-    return t.verified
-      ? ['identity', el('span', '', tag('VERIFIED', 'ok'), ' by qr code')]
-      : ['verify code', `${t.sas}${hint}`, 'big'];
+  /** The code both screens must share. It stays the largest thing in the popup from first check to last byte. */
+  function codeBlock(t) {
+    return el('div', 'verify-code',
+      el('span', 'verify-label', 'verify code'),
+      el('strong', '', t.sas),
+      t.verified
+        ? el('span', 'verify-label', tag('VERIFIED', 'ok'), ' by qr code')
+        : el('span', 'verify-label', 'must be the same on both devices'),
+    );
   }
 
-  function makeProgressView(title, peerName, fileName, fileSize, t, onCancel) {
+  /** Who is sending what to whom, worded the same on both screens. */
+  function detailRows(t, name, size) {
+    const me = t.selfName && `${t.selfName}, this device`;
+    const sending = t.role === 'send';
+    return kv([
+      ['from', sending ? me : t.peerName],
+      ['to', sending ? t.peerName : me],
+      ['file', name],
+      ['size', size === undefined ? '' : formatBytes(size)],
+    ]);
+  }
+
+  function makeProgressView(title, fileName, fileSize, t, onCancel) {
     let drawnAt = 0;
     const barEl = el('span', 'bar');
     const detailEl = el('p', 'dim', 'waiting for connection...');
@@ -647,19 +681,7 @@ function initPage() {
     cancelBtn.type = 'button';
     cancelBtn.addEventListener('click', onCancel);
 
-    const parts = [
-      kv([
-        ['device', peerName],
-        ['file', fileName],
-        ['size', formatBytes(fileSize)],
-        checkRow(t, '  (confirm this matches the other device)'),
-      ]),
-      barEl,
-      detailEl,
-      el('div', 'row', cancelBtn),
-    ];
-    if (t.role === 'recv') popup(title, ...parts);
-    else show(sec(title, ...parts));
+    popup(title, codeBlock(t), barEl, detailEl, detailRows(t, fileName, fileSize), el('div', 'row', cancelBtn));
 
     return {
       update(done, total, startedAt) {
@@ -688,32 +710,22 @@ function initPage() {
 
   /** The sender's half of the check: compare codes unless the QR code already proved it, then send or cancel. */
   function askSender(t, onConfirm) {
-    const sendBtn = el('button', '', t.verified ? 'send' : 'codes match, send');
-    sendBtn.type = 'button';
-    sendBtn.addEventListener('click', onConfirm, { once: true });
-    const cancelBtn = el('button', '', 'cancel');
-    cancelBtn.type = 'button';
-    cancelBtn.addEventListener('click', () => {
+    const cancelBtn = button('cancel', () => {
       cleanupTransfer(true, 'sender cancelled');
       setStatus('transfer cancelled, nothing was sent', 'dim');
-      show();
     });
     setStatus(t.verified ? 'ready to send' : 'check the code before sending', t.verified ? 'dim' : 'warn');
-    show(sec(
+    popup(
       'confirm the device',
-      kv([
-        ['device', t.peerName],
-        ['file', sanitizeFilename(t.file.name)],
-        ['size', formatBytes(t.file.size)],
-        checkRow(t),
-      ]),
+      codeBlock(t),
       t.verified
         ? el('p', 'dim', t.pair.scanned
           ? 'this is the device whose qr code you opened. cancel if you did not scan it yourself.'
           : 'this device scanned your qr code. cancel if it is not yours.')
         : el('p', 'warn', 'send only if your other device shows this same code. if it shows a different code or none, cancel: a stranger may have connected.'),
-      el('div', 'row', sendBtn, cancelBtn),
-    ));
+      detailRows(t, sanitizeFilename(t.file.name), t.file.size),
+      el('div', 'row', armedButton(t.verified ? 'send' : 'codes match, send', onConfirm), cancelBtn),
+    );
   }
 
   async function startSend(peerId, file) {
@@ -740,6 +752,7 @@ function initPage() {
       role: 'send',
       peerId,
       peerName: peerLabel(peerId),
+      selfName: selfPeer?.name,
       pair,
       verified: false, // set only by a valid QR proof
       asked: false,
@@ -801,10 +814,9 @@ function initPage() {
         size: file.size,
         mime: file.type || 'application/octet-stream',
       };
-      view = makeProgressView('sending file', t.peerName, meta.name, meta.size, t, () => {
+      view = makeProgressView('sending file', meta.name, meta.size, t, () => {
         cleanupTransfer(true, 'sender cancelled');
         setStatus('transfer cancelled', 'dim');
-        show();
       });
       view.setDetail('waiting for recipient to accept...');
       setStatus('waiting for the other device to accept...', 'dim');
@@ -857,8 +869,7 @@ function initPage() {
       t.handshakeTimer = setTimeout(() => {
         if (activeTransfer !== t || t.confirmed) return;
         cleanupTransfer(true, 'not confirmed');
-        setStatus('nothing was sent: the transfer was not confirmed in time', 'warn');
-        show();
+        ended(t, 'nothing was sent: the transfer was not confirmed in time', 'warn');
       }, CONFIRM_TIMEOUT_MS);
       askSender(t, sendMeta);
     }
@@ -913,15 +924,13 @@ function initPage() {
 
         if (frame.kind === FRAME.DECLINE) {
           cleanupTransfer(false);
-          setStatus('the other device declined the file', 'warn');
-          show();
+          ended(t, 'the other device declined the file', 'warn');
           return;
         }
         if (frame.kind === FRAME.CANCEL) {
           const { reason } = JSON.parse(decoder.decode(frame.payload));
           cleanupTransfer(false);
-          setStatus(reasonText(reason, 'transfer cancelled by the other device'), 'warn');
-          show();
+          ended(t, reasonText(reason, 'transfer cancelled by the other device'), 'warn');
           return;
         }
         if (!t.asked) {
@@ -933,11 +942,15 @@ function initPage() {
           const ack = JSON.parse(decoder.decode(frame.payload));
           if (ack.ok && t.expectedHash && ack.chain === t.expectedHash) {
             clearTimers(t);
-            view?.setDetail(`received and verified by the other device (check ${t.expectedHash.slice(0, 12)}...)`, 'ok');
-            view?.hideCancel();
             setStatus('file sent and verified', 'ok');
             t.done = true;
             cleanupTransfer(false);
+            popup(
+              'file sent',
+              el('p', '', tag('VERIFIED', 'ok'), ` the other device has the whole file (check ${t.expectedHash.slice(0, 12)}...)`),
+              detailRows(t, sanitizeFilename(file.name), file.size),
+              el('div', 'row', button('done', () => { closePopup(); setStatus(''); })),
+            );
           } else {
             throw new Error('recipient reported integrity mismatch');
           }
@@ -1005,6 +1018,7 @@ function initPage() {
       role: 'recv',
       peerId,
       peerName: peerLabel(peerId),
+      selfName: selfPeer?.name,
       pair,
       verified: false, // set only by a valid QR proof
       asked: false,
@@ -1092,13 +1106,11 @@ function initPage() {
         setStatus(`${t.peerName} wants to send a file`, 'warn');
         popup(
           'incoming connection',
-          kv([
-            ['from', t.peerName],
-            checkRow(t),
-          ]),
+          codeBlock(t),
           el('p', 'dim', t.verified
             ? 'confirm on the sending device to continue.'
             : 'check that the sending device shows this same code, then confirm there.'),
+          detailRows(t),
           el('div', 'row', makeDeclineBtn()),
         );
       };
@@ -1138,7 +1150,7 @@ function initPage() {
         t.store = store;
         t.startedAt = performance.now();
         setStatus('receiving encrypted file...', 'dim');
-        t.view = makeProgressView('receiving file', t.peerName, t.meta.name, t.meta.size, t, () => {
+        t.view = makeProgressView('receiving file', t.meta.name, t.meta.size, t, () => {
           cleanupTransfer(true, 'receiver cancelled');
           setStatus('transfer cancelled', 'dim');
         });
@@ -1223,30 +1235,21 @@ function initPage() {
 
           const kind = await chooseStore(size);
           if (t.cancelled) return;
-          const acceptBtn = el('button', '', kind === 'picker' ? 'accept and choose where to save' : 'accept');
-          acceptBtn.type = 'button';
-          acceptBtn.addEventListener('click', () => accept(kind));
-          // The popup can open under someone's finger, so a tap meant for the page must not accept.
-          acceptBtn.disabled = true;
-          setTimeout(() => { acceptBtn.disabled = false; }, ACCEPT_DELAY_MS);
+          const acceptBtn = armedButton(kind === 'picker' ? 'accept and choose where to save' : 'accept', () => accept(kind));
           const noteEl = el('p');
           noteEl.setAttribute('role', 'status');
           t.note = (text, cls) => { noteEl.className = cls; noteEl.textContent = text; };
           const note = kind === 'private'
             ? el('p', 'dim', 'this browser stores the file privately first and then saves it, so it can need twice the space.')
             : kind === null
-              ? el('p', 'warn', `this browser can only receive files up to ${formatBytes(MEMORY_LIMIT)}. leave private browsing or use another browser.`)
+              ? el('p', 'warn', `this browser can only save files up to ${formatBytes(MEMORY_LIMIT)}. ${needsShareSheet(navigator) ? 'open this page in safari to receive this file.' : 'leave private browsing or use another browser.'}`)
               : null;
 
           setStatus(`incoming file from ${t.peerName}`, 'warn');
           popup(
             'incoming file',
-            kv([
-              ['from', t.peerName],
-              ['file', t.meta.name],
-              ['size', formatBytes(t.meta.size)],
-              checkRow(t, '  (match this on the sending device)'),
-            ]),
+            codeBlock(t),
+            detailRows(t, t.meta.name, t.meta.size),
             note,
             noteEl,
             el('div', 'row', kind === null ? null : acceptBtn, makeDeclineBtn()),
@@ -1361,7 +1364,6 @@ function initPage() {
       codePanel.hidden = next !== 'code';
       setStatus('');
       revokeBlob();
-      show();
       if (next === 'code') showNewCode();
       else connect('lan');
     });
@@ -1414,15 +1416,17 @@ function initPage() {
   addEventListener('kapadia:cancel', e => {
     if (!activeTransfer) return;
     e.preventDefault();
-    // While receiving, Esc is too easy to press at a popup. The cancel button is right there.
-    if (activeTransfer.role === 'recv' && activeTransfer.ready) return;
+    // Once a file is moving, Esc is too easy to press at a popup. The cancel button is right there.
+    if (activeTransfer.ready || activeTransfer.sending) return;
     cleanupTransfer(true, 'cancelled');
     setStatus('transfer cancelled', 'dim');
-    show();
   });
 
   // The browser may still close a dialog by itself, for example with a second back gesture.
-  popupEl.addEventListener('cancel', e => e.preventDefault());
+  popupEl.addEventListener('cancel', e => {
+    e.preventDefault();
+    if (!activeTransfer && !savedView) closePopup(); // only a message is left to read
+  });
   popupEl.addEventListener('close', () => { if (popupOpen) popupEl.showModal(); });
 
   addEventListener('beforeunload', e => { if (activeTransfer?.watch || unsaved) e.preventDefault(); });

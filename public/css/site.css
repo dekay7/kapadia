@@ -1786,7 +1786,7 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
 .self-head { flex-wrap: wrap; row-gap: 0.15rem; }
 .self-kicker { white-space: nowrap; }
 
-/* Popup for an incoming file. */
+/* Popup for sending and receiving a file. */
 .popup {
   width: min(34rem, calc(100vw - 2rem));
   max-height: calc(100dvh - 2rem);
@@ -1802,6 +1802,17 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
 .popup h2 { font-size: 1.15rem; font-weight: 650; outline: none; }
 .popup > * + *, #incoming-body > * + * { margin-top: 0.85rem; }
 .popup p:empty { display: none; }
+/* Details stay on one line each and the buttons stay in view, so short phone screens show both. */
+.popup .kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0; }
+.popup .kv dt, .popup .kv dd { margin: 0; padding: 0.35rem 0; border: 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.popup .kv dt { padding-right: 1.1rem; }
+.popup #incoming-body > .row {
+  position: sticky;
+  bottom: -1.25rem;
+  margin-bottom: -1.25rem;
+  padding: 0.75rem 0 1.25rem;
+  background: var(--bg);
+}
 .popup .row > * { flex: 1 1 8rem; }
 .popup .row > button:first-child:not(:last-child) {
   background: var(--accent);
@@ -1810,3 +1821,21 @@ progress.meter.p-up::-moz-progress-bar { background: var(--crimson); }
   font-weight: 600;
 }
 .popup .row > button:disabled { opacity: 0.55; }
+
+/* The code to compare is the largest thing in the popup, on both devices. */
+.verify-code {
+  display: grid;
+  gap: 0.3rem;
+  justify-items: center;
+  padding: 0.9rem 0.5rem;
+  text-align: center;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+}
+.verify-code strong {
+  font: 700 clamp(1.9rem, 10.5vw, 3.2rem)/1.15 var(--font-mono);
+  color: var(--accent);
+  white-space: nowrap;
+}
+.verify-label { font-size: 0.84rem; color: var(--dim); }
