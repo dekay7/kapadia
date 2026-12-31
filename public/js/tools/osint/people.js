@@ -75,7 +75,7 @@ export const BROKERS = [
     name: 'Intelius', home: 'https://www.intelius.com/',
     search: p => `https://www.intelius.com/people-search/${lowName(p)}/${p.state ? `${low(p.state)}/` : ''}`,
     optOut: 'https://suppression.peopleconnect.us/login',
-    note: 'needs an email and date of birth. also covers TruthFinder, Instant Checkmate and US Search',
+    note: 'needs an email and date of birth. also covers TruthFinder, Instant Checkmate, and US Search',
   },
   {
     name: 'TruePeopleSearch', home: 'https://www.truepeoplesearch.com/',
@@ -101,7 +101,7 @@ export const BROKERS = [
   {
     name: "That's Them", home: 'https://thatsthem.com/',
     search: p => `https://thatsthem.com/name/${capName(p)}${p.city ? `/${cityState(p)}` : ''}`,
-    optOut: 'https://thatsthem.com/optout', note: 'asks for address, email and phone',
+    optOut: 'https://thatsthem.com/optout', note: 'asks for address, email, and phone',
   },
   {
     name: 'Radaris', home: 'https://radaris.com/',
@@ -126,7 +126,7 @@ export const BROKERS = [
   {
     name: 'PeopleFinders', home: 'https://www.peoplefinders.com/',
     search: p => `https://www.peoplefinders.com/name/${lowName(p)}${p.code ? `/${p.code.toLowerCase()}` : ''}`,
-    optOut: 'https://www.peoplefinders.com/opt-out', note: 'asks for address, phone and date of birth',
+    optOut: 'https://www.peoplefinders.com/opt-out', note: 'asks for address, phone, and date of birth',
   },
   {
     name: 'FamilyTreeNow', home: 'https://www.familytreenow.com/',

@@ -6,7 +6,7 @@ Report it privately: [open a security advisory](https://github.com/dekay7/kapadi
 
 Include:
 
-- the affected URL, endpoint or file
+- the affected URL, endpoint, or file
 - steps to reproduce, with a proof of concept if you have one
 - what an attacker could do with it
 

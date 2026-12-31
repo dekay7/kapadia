@@ -1,6 +1,6 @@
 /**
  * GET /api/scan
- * Domain & IP Security Scanner — kapadia.org
+ * Domain & IP Security Scanner for kapadia.org
  *
  * Query params:
  *   target = public domain name, public IP address, or "self"

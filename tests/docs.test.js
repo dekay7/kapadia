@@ -21,3 +21,16 @@ test('manuals stay short: one intro, how to use it, privacy', () => {
     assert.equal(headings[1], '## Privacy', file);
   }
 });
+
+test('no em dashes, en dashes, or middle dots in our text', () => {
+  const at = path => new URL(`../${path}`, import.meta.url);
+  const files = ['content', 'functions', 'public/js', 'scripts', 'src', 'workers/drop']
+    .flatMap(top => readdirSync(at(top), { recursive: true }).map(name => `${top}/${name}`))
+    .concat('AGENTS.md', 'README.md', 'SECURITY.md', 'drop-signaling.js', 'http-handler.js')
+    .filter(path => /\.(html|js|mjs|md|ts)$/.test(path) && !/(^|\/)(vendor|node_modules|\.wrangler|\.cloudflare)\/|public\/js\/commands\.js/.test(path));
+  const banned = /[\u2013\u2014\u00b7]|&(mdash|ndash|middot);/;
+  for (const path of files) {
+    const line = readFileSync(at(path), 'utf8').split('\n').findIndex(text => banned.test(text));
+    assert.equal(line, -1, `${path}:${line + 1} has a banned dash or dot. See "Writing" in AGENTS.md`);
+  }
+});

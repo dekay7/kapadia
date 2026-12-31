@@ -1,6 +1,6 @@
 /**
  * GET /api/chain
- * Supply Chain Auditor — kapadia.org
+ * Supply Chain Auditor for kapadia.org
  *
  * Query params:
  *   url = page URL to audit (URL-encoded)

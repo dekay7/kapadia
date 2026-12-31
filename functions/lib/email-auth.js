@@ -39,7 +39,7 @@ export const isDMARC = txt => /^v=dmarc1(\s|;|$)/i.test(txt);
 
 /**
  * Parse all DMARC tags from a DMARC TXT record string.
- * All values treated as untrusted text — never executed or fetched.
+ * All values treated as untrusted text, never executed or fetched.
  */
 export function parseDMARC(record) {
   if (!record) return null;
@@ -109,7 +109,7 @@ export function countSPFLookups(spf) {
 
 /**
  * Probe common DKIM selectors for a domain.
- * Selector names are hardcoded constants — no user input involved.
+ * Selector names are hardcoded constants, so no user input involved.
  * atob() is wrapped in try/catch to handle malformed base64 in p= values.
  */
 export async function probeDKIM(domain) {

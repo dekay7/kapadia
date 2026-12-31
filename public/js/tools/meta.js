@@ -104,7 +104,7 @@ export function scoreMetadata(meta) {
 const RULES = {};
 const rule = (level, why, ...keys) => { for (const key of keys) RULES[key] = { level, why }; };
 rule('critical', 'exact place the file was recorded', 'latitude', 'longitude', 'gpslatitude', 'gpslongitude', 'locationiso6709');
-rule('critical', 'action cameras, drones and phones often log gps here', 'sensortrack');
+rule('critical', 'action cameras, drones, and phones often log gps here', 'sensortrack');
 rule('critical', 'identifies this hardware or recorder', 'serialnumber', 'bodyserialnumber', 'lensserialnumber', 'internalserialnumber', 'originatorreference');
 rule('critical', 'leaks a local file path or document link', 'savedpath', 'exportfilename', 'docname', 'hyperlinkbase', 'attachedtemplate');
 rule('critical', 'account identifier embedded in media', 'appleid', 'owner');

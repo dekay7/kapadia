@@ -1,6 +1,6 @@
 ---
 title: OSINT lookup
-desc: find a person, username or email
+desc: find a person, username, or email
 order: 11
 ---
 

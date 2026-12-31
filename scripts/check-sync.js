@@ -1,7 +1,7 @@
 /**
  * Build-time check: verifies intentionally-duplicated code stays in sync.
  *
- * Check 1 — CLI helpers:
+ * Check 1: CLI helpers:
  *   isCliClient, ipVersion, getConnectingIP must be identical between
  *   functions/_middleware.js and http-handler.js.
  *

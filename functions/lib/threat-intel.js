@@ -5,7 +5,7 @@
 
 const SERVICE_UA = 'kapadia.org/1.0 (https://kapadia.org/)';
 const INTEL_TIMEOUT_MS = 6000;
-const INTEL_CACHE_TTL_S = 21600; // 6 hours — protects free-tier daily API quotas
+const INTEL_CACHE_TTL_S = 21600; // 6 hours, which protects free-tier daily API quotas
 
 // Daily global budgets per keyed provider to protect free-tier quotas.
 const INTEL_DAILY_BUDGETS = {

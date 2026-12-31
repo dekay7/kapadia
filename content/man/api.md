@@ -16,7 +16,7 @@ curl "https://kapadia.org/api/info"
 curl "https://kapadia.org/api/dns?domain=example.com"
 ```
 
-See the [API reference](/api/) for every endpoint, parameter, response field and error, or connect an AI assistant to `https://kapadia.org/mcp`.
+See the [API reference](/api/) for every endpoint, parameter, response field, and error, or connect an AI assistant to `https://kapadia.org/mcp`.
 
 ## Privacy
 

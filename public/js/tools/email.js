@@ -393,7 +393,7 @@ function osint(ip, domain) {
   });
 
   return sec('sender background check',
-    el('p', 'note', `sends only ${targets.map(t => `the ${t.label} (${t.target})`).join(' and ')}. a mail server's hostname is also looked up to confirm it.`),
+    el('p', 'note', `sends only ${new Intl.ListFormat('en').format(targets.map(t => `the ${t.label} (${t.target})`))}. a mail server's hostname is also looked up to confirm it.`),
     button, results);
 }
 

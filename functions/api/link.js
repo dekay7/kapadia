@@ -1,6 +1,6 @@
 /**
  * GET /api/link
- * Link Inspector — kapadia.org
+ * Link Inspector for kapadia.org
  *
  * Query params:
  *   url = URL to inspect (URL-encoded)
@@ -40,13 +40,13 @@ const RDAP_BASE  = 'https://rdap.org/domain/';
 
 // Mimics a real browser to defeat trivial bot-detection and anti-forensics by threat actors
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';
-// Used for internal service lookups (DoH, RDAP) — not for the URL under inspection
+// Used for internal service lookups (DoH, RDAP), not for the URL under inspection
 const SERVICE_UA = 'kapadia.org-link/1.0 (https://kapadia.org/tools/link/)';
 
 const MAX_HOPS        = 10;
 const HOP_TIMEOUT_MS  = 8000;
 const RDAP_TIMEOUT_MS = 5000;
-const BODY_PEEK_BYTES = 16384; // 16 KB — enough to cover the <head> of any page
+const BODY_PEEK_BYTES = 16384; // 16 KB, enough to cover the <head> of any page
 
 // ── Static lookup sets ────────────────────────────────────────────────────────
 
@@ -125,7 +125,7 @@ function browserHeaders(currentUrl, prevUrl) {
   return hdrs;
 }
 
-// Per-base-domain cookie jar — lets session and redirect cookies persist through the chain
+// Per-base-domain cookie jar: lets session and redirect cookies persist through the chain
 class CookieJar {
   constructor() { this._jar = new Map(); }
 

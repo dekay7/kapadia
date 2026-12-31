@@ -5,7 +5,7 @@
 export const API_REFERENCE = {
   '/api/info': {
     title: 'IP and location',
-    about: 'Returns the address you are calling from, its approximate location and its network.',
+    about: 'Returns the address you are calling from, its approximate location, and its network.',
     examples: [''],
     sample: {
       ipv4: '203.0.113.7', ipv6: null, country: 'US', countryName: null, city: 'Chicago', region: 'Illinois',
@@ -35,7 +35,7 @@ export const API_REFERENCE = {
       SOA: [],
     },
     fields: [
-      ['A, AAAA, MX, TXT, CNAME, NS, SOA', 'lists of records, each with name, ttl (seconds) and data'],
+      ['A, AAAA, MX, TXT, CNAME, NS, SOA', 'lists of records, each with name, ttl (seconds), and data'],
       ['failed', 'only present when some lookups failed. an empty list for these types does not mean there is no record'],
     ],
     errors: [[400, 'missing or invalid domain'], [404, 'domain does not exist'], [429, 'too many requests'], [502, 'DNS lookup failed']],
@@ -53,14 +53,14 @@ export const API_REFERENCE = {
       signals: [{ level: 'ok', reason: 'Not flagged by any of 92 security vendors (VirusTotal)', deduction: 0 }],
     },
     fields: [
-      ['hops', 'each step, with url and status. redirects add location and domainChanged. a step can also carry error, unreachable, downgrade or metaRefresh'],
+      ['hops', 'each step, with url and status. redirects add location and domainChanged. a step can also carry error, unreachable, downgrade, or metaRefresh'],
       ['finalUrl, finalHostname, finalBaseDomain, finalTld', 'where the link ends up'],
       ['inputScheme, inputIsIP, hasPunycode, isShortener, suspiciousTld', 'warning signs in the address itself'],
       ['hasDowngrade, domainChanges, hasMetaRefresh, hasJsRedirect', 'warning signs in the redirects'],
       ['domain, rdapError, dns', 'registration details and addresses. domain and dns are null for raw IP addresses'],
       ['intel', 'VirusTotal result, when available'],
       ['verified', 'false when the destination could not be checked. score and grade are then null'],
-      ['score, grade, verdict', 'score from 0 to 100, grade A, B, C, D or F, and a short summary'],
+      ['score, grade, verdict', 'score from 0 to 100, grade A, B, C, D, or F, and a short summary'],
       ['signals', 'reasons for the score, each with level, reason and deduction'],
     ],
     errors: [[400, 'missing, invalid or private URL'], [429, 'too many requests']],
@@ -84,7 +84,7 @@ export const API_REFERENCE = {
       ['truncated, skipped_count', 'whether part of the page or some files were left out'],
       ['resource_count, unprotected_count, unverified_count', 'files checked, files without an integrity hash, and files that could not be checked'],
       ['has_auth_form, has_payment_form', 'sensitive forms on the page, which raise the overall score'],
-      ['overall_score, overall_risk', 'higher is riskier. risk is low, medium, high, critical or unknown'],
+      ['overall_score, overall_risk', 'higher is riskier. risk is low, medium, high, critical, or unknown'],
       ['resources', 'one entry per file, with its hashes, integrity and npm checks, risk, and any error'],
     ],
     errors: [[400, 'missing, invalid or private URL'], [429, 'too many requests'], [502, 'the page could not be fetched']],
@@ -104,7 +104,7 @@ export const API_REFERENCE = {
     },
     fields: [
       ['mode, target, timestamp', 'what was looked up and when'],
-      ['data.platforms', 'username mode: one entry per site, such as instagram, tiktok, x, youtube or github, each with found, data, profileUrl and sometimes error or note. when error is present, found: false does not mean the account is missing. linkedin and reddit always return an error because they block automated checks'],
+      ['data.platforms', 'username mode: one entry per site, such as instagram, tiktok, x, youtube, or github, each with found, data, profileUrl, and sometimes error or note. when error is present, found: false does not mean the account is missing. linkedin and reddit always return an error because they block automated checks'],
       ['data.mx, data.mailProvider', 'email mode: mail servers and the likely provider'],
       ['data.isDisposable, data.isFreeProvider', 'email mode: throwaway or free consumer domain'],
       ['data.acceptsMail, data.hasMailRecords, data.domainHasWebsite', 'email mode: what the domain is set up for'],
@@ -139,12 +139,12 @@ export const API_REFERENCE = {
     },
     fields: [
       ['kind, target', 'domain or ip, and what was scanned. IP results add self'],
-      ['verified, score, grade, verdict', 'score from 0 to 100 (higher is better) and grade A, B, C, D or F. null when nothing could be checked'],
+      ['verified, score, grade, verdict', 'score from 0 to 100 (higher is better) and grade A, B, C, D, or F. null when nothing could be checked'],
       ['findings', 'each with level, text, and sometimes detail and deduction'],
       ['exposure', 'open ports and known vulnerabilities from Shodan InternetDB'],
       ['intel', 'results from threat intelligence services, when available'],
-      ['web, dns, rdap, certs', 'domains only: headers, DNS and mail records, registration and certificates'],
-      ['network', 'IP addresses only: location, owner and reverse DNS'],
+      ['web, dns, rdap, certs', 'domains only: headers, DNS and mail records, registration, and certificates'],
+      ['network', 'IP addresses only: location, owner, and reverse DNS'],
     ],
     errors: [[400, 'missing, invalid or private target'], [404, 'domain does not exist'], [429, 'too many requests']],
   },

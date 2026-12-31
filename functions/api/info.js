@@ -7,8 +7,8 @@ import { enforceRateLimit } from '../lib/rate-limit.js';
  * Used by the homepage terminal widget.
  *
  * Cloudflare headers used:
- *  CF-Connecting-IP    – the actual connecting address (v4 or v6)
- *  CF-Connecting-IPv6  – set by CF when the client has an IPv6 address,
+ *  CF-Connecting-IP    - the actual connecting address (v4 or v6)
+ *  CF-Connecting-IPv6  - set by CF when the client has an IPv6 address,
  *                        even if the edge connection itself was IPv4
  */
 export async function onRequestGet(context) {

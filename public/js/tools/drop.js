@@ -1446,7 +1446,7 @@ function initPage() {
   let startedFromArg = false;
   onArg(arg => {
     const scanned = parsePairFragment(arg);
-    // Keep the secret out of the address bar, history and anything shared from them.
+    // Keep the secret out of the address bar, history, and anything shared from them.
     if (arg.includes('.')) history.replaceState(null, '', location.pathname);
     const parsed = scanned?.code ?? parsePairingCode(arg);
     if (!parsed) {

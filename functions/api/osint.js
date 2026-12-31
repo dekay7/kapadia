@@ -17,7 +17,7 @@ export const meta = {
   path: '/api/osint',
   tool: 'osint',
   mcpName: 'osint_lookup',
-  summary: 'Check a username on social and developer sites (Instagram, Facebook, TikTok, X, YouTube, Threads, Snapchat, Pinterest, Twitch, Telegram, Bluesky, Mastodon, GitHub and others) or an email address (mail provider, accepts mail, free or disposable). For a domain\'s SPF, DKIM, and DMARC use security_scan.',
+  summary: 'Check a username on social and developer sites (Instagram, Facebook, TikTok, X, YouTube, Threads, Snapchat, Pinterest, Twitch, Telegram, Bluesky, Mastodon, GitHub, and others) or an email address (mail provider, accepts mail, free or disposable). For a domain\'s SPF, DKIM, and DMARC use security_scan.',
   returns: 'username or email intel',
   rateLimit: '5/min',
   params: [

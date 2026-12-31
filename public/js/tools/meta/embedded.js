@@ -68,7 +68,7 @@ export function embeddedReport() {
   };
 }
 
-/** "a, b, c and 4 more" */
+/** "a, b, c, and 4 more" */
 export function listNames(names, max = 5) {
-  return names.length > max ? `${names.slice(0, max).join(', ')} and ${names.length - max} more` : names.join(', ');
+  return names.length > max ? `${names.slice(0, max).join(', ')}, and ${names.length - max} more` : names.join(', ');
 }

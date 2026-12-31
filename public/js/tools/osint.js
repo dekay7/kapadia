@@ -121,7 +121,7 @@ if (typeof document !== 'undefined') {
 
   onRun(form, async () => {
     const { mode, target } = detect(input.value, form.elements.mode.value);
-    if (!target) throw new Error('enter a name, username or email address');
+    if (!target) throw new Error('enter a name, username, or email address');
     if (mode === 'name') return showPerson(parsePerson(target));
     const json = await api('/api/osint', { mode, target });
     return [

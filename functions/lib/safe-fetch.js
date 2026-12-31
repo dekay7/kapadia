@@ -20,7 +20,7 @@ export function validateUrl(raw) {
   if (parsed.port && parsed.port !== '80' && parsed.port !== '443') {
     return 'Only standard HTTP and HTTPS ports (80, 443) are allowed.';
   }
-  if (isBlockedHost(parsed.hostname)) return 'Private, reserved and internal hosts are not allowed.';
+  if (isBlockedHost(parsed.hostname)) return 'Private, reserved, and internal hosts are not allowed.';
   return null;
 }
 
