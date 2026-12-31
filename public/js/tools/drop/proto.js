@@ -119,13 +119,14 @@ export function sanitizeFilename(raw) {
 }
 
 /**
- * True for iPhone and iPad browsers other than Safari, such as Firefox and Chrome. Firefox reads a
- * whole download into memory as text, drops its name, and says nothing when that fails, so these
- * browsers save through the share sheet. Only Safari has "Version/" in its user agent.
+ * True for iPhone and iPad browsers that may not save a normal download. Firefox reads the whole
+ * file into memory as text, drops its name, and says nothing when that fails, so it saves through
+ * the share sheet, as do browsers nobody has checked. Safari ("Version/") and Chrome ("CriOS/")
+ * write downloads straight to disk.
  */
 export function needsShareSheet({ userAgent = '', maxTouchPoints = 0 } = {}) {
   const ios = /iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1);
-  return ios && !/Version\//.test(userAgent);
+  return ios && !/Version\/|CriOS\//.test(userAgent);
 }
 
 export function detectDevice(ua = '') {

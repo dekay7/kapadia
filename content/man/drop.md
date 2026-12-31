@@ -25,7 +25,8 @@ There is no size limit on our side. The receiving device needs enough free space
 - Files up to 64 MB are held in memory until you save them. In Chrome and Edge that goes up to 512 MB.
 - Larger files in Chrome and Edge are written straight to the place you choose.
 - Larger files in Safari and Firefox are kept in the browser's private storage until you save them, so they can need twice the space. The browser may set its own limit.
-- Firefox, Chrome and other browsers on iPhone and iPad save through the share sheet: choose **Save to Files**. They can only receive files up to 512 MB, so use Safari for larger ones.
+- Safari and Chrome on iPhone and iPad save large files as normal downloads.
+- Firefox and other browsers on iPhone and iPad save through the share sheet: choose **Save to Files**. They can only receive files up to 512 MB, so use Safari for larger ones.
 - Private windows may only accept files up to 512 MB.
 
 The receiving device checks the whole file before you can save it, and deletes it if anything is missing or changed. The check value shown is only for this transfer and is not the file's SHA-256.

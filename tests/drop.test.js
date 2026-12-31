@@ -157,12 +157,14 @@ test('drop crypto: the block fingerprint depends on every block and their order'
   for (const other of [[1, 3, 2], [1, 2], [1, 2, 4]]) assert.notEqual(await run([1, 2, 3]), await run(other));
 });
 
-test('drop proto: needsShareSheet picks iphone and ipad browsers that are not safari', () => {
+test('drop proto: needsShareSheet picks iphone and ipad browsers other than safari and chrome', () => {
   const ios = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)';
   const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)';
   for (const [userAgent, maxTouchPoints, expected] of [
     [`${ios} FxiOS/147.0 Mobile/15E148 Safari/604.1`, 5, true],
-    [`${ios} CriOS/147.0 Mobile/15E148 Safari/604.1`, 5, true],
+    [`${ios} EdgiOS/147.0 Mobile/15E148 Safari/604.1`, 5, true],
+    [`${ios} CriOS/147.0 Mobile/15E148 Safari/604.1`, 5, false],
+    [`${mac} CriOS/147.0 Safari/605.1.15`, 5, false],
     [`${ios} Version/26.2 Mobile/15E148 Safari/604.1`, 5, false],
     [`${mac} FxiOS/147.0 Safari/605.1.15`, 5, true],
     [`${mac} Version/26.2 Safari/605.1.15`, 5, false],
@@ -170,6 +172,16 @@ test('drop proto: needsShareSheet picks iphone and ipad browsers that are not sa
     ['Mozilla/5.0 (Android 16; Mobile; rv:147.0) Gecko/147.0 Firefox/147.0', 5, false],
   ]) assert.equal(needsShareSheet({ userAgent, maxTouchPoints }), expected, userAgent);
   assert.equal(needsShareSheet(undefined), false);
+});
+
+test('drop store: on iphone, chrome takes files of any size and firefox stops at the memory limit', async () => {
+  const phone = name => ({ Worker: class {}, navigator: {
+    userAgent: `Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ${name}/147.0 Mobile/15E148 Safari/604.1`,
+    maxTouchPoints: 5, locks: {}, storage: { getDirectory: async () => ({}) },
+  } });
+  assert.equal(await chooseStore(2 ** 32, phone('CriOS')), 'private');
+  assert.equal(await chooseStore(2 ** 32, phone('FxiOS')), null);
+  assert.equal(await chooseStore(MEMORY_LIMIT, phone('FxiOS')), 'private');
 });
 
 test('drop store: small files stay in memory, larger ones need somewhere on disk', async () => {

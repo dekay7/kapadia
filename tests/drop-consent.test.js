@@ -627,7 +627,7 @@ test('drop: both sides show the code, who is sending and who is receiving in the
   incoming.button('close').emit('click');
 });
 
-test('drop: iphone browsers other than safari save through the share sheet, and a closed sheet loses nothing', async () => {
+test('drop: firefox on iphone saves through the share sheet, and a closed sheet loses nothing', async () => {
   const shared = [];
   let answer = async () => { throw new DOMException('closed', 'AbortError'); };
   const phone = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/147.0 Mobile/15E148 Safari/604.1', canShare: () => true, share: data => { shared.push(data); return answer(); } };
