@@ -47,6 +47,8 @@ These are not negotiable.
 
 No cookies, `localStorage`, `sessionStorage`, IndexedDB or analytics. Do not log what users enter.
 
+One exception: file drop may hold a received file over 512 MB in the origin private file system, because Safari and Firefox cannot stream to disk. Only `public/js/tools/drop/store.js` and `store-worker.js` may use it. The file is deleted on clear, cancel, failure and the next visit.
+
 ### Content Security Policy
 
 Set in `public/_headers`: everything is `'self'`, plus `data:` images and `connect-src https://speed.cloudflare.com`. `form-action`, `base-uri` and `frame-ancestors` are `'none'`.

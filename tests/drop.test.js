@@ -21,11 +21,13 @@ import { resetRateLimitState } from '../functions/lib/rate-limit.js';
 import {
   base64ToBytes,
   bytesToBase64,
+  chainHash,
   commitPublicKey,
   decryptFrame,
   deriveSession,
   encryptFrame,
   extractDtlsFingerprint,
+  FRAMES_PER_KEY,
   generateKeyPair,
   randomPrefix,
   sha256Hex,
@@ -39,6 +41,7 @@ import {
   formatPairingCode,
   formatRate,
   FRAME,
+  MEMORY_LIMIT,
   generatePairingCode,
   generatePairSecret,
   pairLink,
@@ -47,6 +50,7 @@ import {
   sanitizeFilename,
   wsUrlFor,
 } from '../public/js/tools/drop/proto.js';
+import { chooseStore } from '../public/js/tools/drop/store.js';
 
 // ── E2EE Crypto ────────────────────────────────────────────────────────────
 
@@ -113,6 +117,53 @@ test('drop crypto: tampered header, ciphertext, or out-of-order seq is rejected'
   const badBody = new Uint8Array(frame);
   badBody[badBody.length - 1] ^= 0xff;
   await assert.rejects(() => decryptFrame(bSess.recvKey, badBody, 5));
+});
+
+test('drop crypto: frame numbers never wrap, and the key changes on schedule', async () => {
+  const alice = await generateKeyPair();
+  const bob = await generateKeyPair();
+  const a = await deriveSession(alice.privateKey, alice.pubRaw, bob.pubRaw, 'send');
+  const b = await deriveSession(bob.privateKey, bob.pubRaw, alice.pubRaw, 'recv');
+  const prefix = randomPrefix();
+  const data = new Uint8Array(32);
+  const seqs = [0, FRAMES_PER_KEY - 1, FRAMES_PER_KEY, 2 ** 32 - 1, 2 ** 32, 2 ** 32 + 1, Number.MAX_SAFE_INTEGER];
+  const seen = new Set();
+  for (const seq of seqs) {
+    const frame = await encryptFrame(a.sendKey, prefix, seq, FRAME.CHUNK, data);
+    assert.deepEqual((await decryptFrame(b.recvKey, frame, seq)).payload, data);
+    seen.add(bytesToBase64(frame.subarray(13)));
+  }
+  assert.equal(seen.size, seqs.length, 'the same bytes never encrypt the same way twice');
+
+  // Same IV, different key: a frame moved across the boundary cannot be read with the other key.
+  const early = await encryptFrame(a.sendKey, prefix, 5, FRAME.CHUNK, data);
+  const late = { ...b.recvKey, epoch: 0, key: b.recvKey.key };
+  await decryptFrame(b.recvKey, await encryptFrame(a.sendKey, prefix, FRAMES_PER_KEY, FRAME.CHUNK, data));
+  late.key = b.recvKey.key;
+  await assert.rejects(() => decryptFrame(late, early, 5));
+
+  for (const seq of [-1, 1.5, 2 ** 53, NaN]) await assert.rejects(() => encryptFrame(a.sendKey, prefix, seq, FRAME.CHUNK, data), /sequence/);
+});
+
+test('drop crypto: the block fingerprint depends on every block and their order', async () => {
+  const run = async blocks => {
+    let chain = new Uint8Array(32);
+    for (const b of blocks) chain = await chainHash(chain, new Uint8Array([b]));
+    return bytesToBase64(chain);
+  };
+  assert.equal(await run([1, 2, 3]), await run([1, 2, 3]));
+  for (const other of [[1, 3, 2], [1, 2], [1, 2, 4]]) assert.notEqual(await run([1, 2, 3]), await run(other));
+});
+
+test('drop store: small files stay in memory, larger ones need somewhere on disk', async () => {
+  const picker = { showSaveFilePicker() {} };
+  const disk = { Worker: class {}, navigator: { locks: {}, storage: { getDirectory: async () => ({}) } } };
+  const refusing = { ...disk, navigator: { locks: {}, storage: { getDirectory: async () => { throw new Error('private window'); } } } };
+  for (const scope of [picker, disk, refusing, {}]) assert.equal(await chooseStore(MEMORY_LIMIT, scope), 'memory');
+  assert.equal(await chooseStore(MEMORY_LIMIT + 1, { ...disk, ...picker }), 'picker');
+  assert.equal(await chooseStore(MEMORY_LIMIT + 1, disk), 'private');
+  assert.equal(await chooseStore(MEMORY_LIMIT + 1, refusing), null);
+  assert.equal(await chooseStore(MEMORY_LIMIT + 1, {}), null);
 });
 
 test('drop proto: createSerialQueue prevents async chunk/DONE races', async () => {
@@ -205,6 +256,7 @@ test('drop proto: device, byte/rate formatting, progress bar, and wsUrl', () => 
   assert.equal(detectDevice('Mozilla/5.0 (Linux; Android 15)'), 'android');
   assert.equal(formatBytes(512), '512 B');
   assert.equal(formatBytes(1024 * 1024 * 12.5), '12.5 MB');
+  assert.equal(formatBytes(5 * 2 ** 40), '5.0 TB');
   assert.equal(formatRate(1024 * 1024 * 5), '5.0 MB/s');
   assert.deepEqual(barParts(0.5, 10), { filled: '█████', empty: '░░░░░', pct: 50 });
   assert.equal(

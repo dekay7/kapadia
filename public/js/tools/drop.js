@@ -6,6 +6,7 @@ import { $, el, kv, onArg, onFiles, sec, tag } from '../lib.js';
 import {
   base64ToBytes,
   bytesToBase64,
+  chainHash,
   commitPublicKey,
   decryptFrame,
   deriveSession,
@@ -14,14 +15,14 @@ import {
   generateKeyPair,
   makePairProof,
   randomPrefix,
-  sha256Hex,
+  toHex,
   verifyCommitment,
   verifyPairProof,
 } from './drop/crypto.js';
 import { qrSvg } from './drop/qr.js';
 import {
-  ACK_TIMEOUT_MS,
   barParts,
+  BLOCK_SIZE,
   CHUNK_SIZE,
   CONFIRM_TIMEOUT_MS,
   createSerialQueue,
@@ -33,15 +34,22 @@ import {
   generatePairingCode,
   generatePairSecret,
   HANDSHAKE_TIMEOUT_MS,
+  HEARTBEAT_MS,
   HIGH_WATER_MARK,
   ICE_SERVERS,
-  MAX_FILE_SIZE,
+  MAX_FRAME_BYTES,
+  MAX_PENDING_FRAMES,
+  MEMORY_LIMIT,
   pairLink,
   parsePairFragment,
   parsePairingCode,
+  PROTOCOL_VERSION,
   sanitizeFilename,
+  STALL_TIMEOUT_MS,
+  WINDOW_SIZE,
   wsUrlFor,
 } from './drop/proto.js';
+import { chooseStore, memoryStore, pickerStore, privateStore, sweepPrivateStorage } from './drop/store.js';
 
 export {
   barParts,
@@ -53,7 +61,6 @@ export {
   formatRate,
   FRAME,
   generatePairingCode,
-  MAX_FILE_SIZE,
   parsePairingCode,
   sanitizeFilename,
   wsUrlFor,
@@ -77,6 +84,41 @@ function waitForBufferDrain(dc) {
     dc.addEventListener('close', onClose);
   });
 }
+
+const json = value => encoder.encode(JSON.stringify(value));
+
+/** Encrypt and send one frame. Frames leave in number order even when a cancel overlaps a chunk. */
+function sendFrame(t, kind, payload) {
+  const job = t.outbox.then(async () => {
+    const frame = await encryptFrame(t.sendKey, t.prefix, t.sendSeq++, kind, payload);
+    if (t.dc.readyState !== 'open') throw new Error('connection closed');
+    t.dc.send(frame);
+  });
+  t.outbox = job.catch(() => {});
+  return job;
+}
+
+/** Fields both roles need to send frames and notice a dead connection. */
+const linkState = () => ({ outbox: Promise.resolve(), sendSeq: 0, recvSeq: 0, movedAt: 0, watch: null, wakeSender: null });
+
+class PeerError extends Error {
+  constructor(message, reason) { super(message); this.reason = reason; }
+}
+
+function checkVersion(msg) {
+  if (msg.v !== PROTOCOL_VERSION) throw new PeerError('the two devices have different versions of this page. refresh both and try again', 'version');
+}
+
+// Shown when the other device ends the transfer. Its text is never displayed, only these.
+const REASONS = {
+  busy: 'that device is busy with another transfer',
+  declined: 'the other device declined the file',
+  storage: 'the other device could not save the file. it may be out of space',
+  source: 'the other device could not read the file',
+  stalled: 'the transfer stopped moving',
+  version: 'the two devices have different versions of this page. refresh both and try again',
+};
+const reasonText = (reason, fallback) => (typeof reason === 'string' && Object.hasOwn(REASONS, reason) ? REASONS[reason] : fallback);
 
 function dtlsFingerprintsOf(pc) {
   return [
@@ -104,9 +146,8 @@ async function checkProof(t, frame) {
   t.verified = true;
 }
 
-async function proofFrame(t) {
-  const proof = await makePairProof(t.pair.secret, t.role, t.transcriptHash);
-  return encryptFrame(t.sendKey, t.prefix, t.sendSeq++, FRAME.PROOF, proof);
+async function sendProof(t) {
+  await sendFrame(t, FRAME.PROOF, await makePairProof(t.pair.secret, t.role, t.transcriptHash));
 }
 
 function initPage() {
@@ -182,6 +223,8 @@ function initPage() {
   let pendingFile = null;
   let activeTransfer = null;
   let activeBlobUrl = null;
+  let savedStore = null; // private storage behind that file
+  let wakeLock = null;
   let savedCard = null; // the received file on screen, until it is cleared or replaced
   let connectSeq = 0;
 
@@ -201,6 +244,49 @@ function initPage() {
       URL.revokeObjectURL(activeBlobUrl);
       activeBlobUrl = null;
     }
+    const old = savedStore;
+    savedStore = null;
+    return old?.discard();
+  }
+
+  /** A sleeping phone drops the connection, so keep the screen on while a file moves. */
+  async function keepAwake() {
+    if (!activeTransfer?.watch || wakeLock || document.visibilityState !== 'visible') return;
+    try {
+      const lock = await navigator.wakeLock.request('screen');
+      if (!activeTransfer?.watch || wakeLock) { lock.release(); return; }
+      wakeLock = lock;
+      lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+    } catch { /* unsupported or low battery */ }
+  }
+
+  /** Give up on a transfer that stops moving. `waiting` says whether the other side is the one to wait for. */
+  function startWatch(t, waiting = () => true, beat = null) {
+    t.movedAt = performance.now();
+    let beatAt = t.movedAt;
+    t.watch = setInterval(() => {
+      const now = performance.now();
+      if (beat && now - beatAt >= HEARTBEAT_MS) { beatAt = now; beat(); }
+      if (!waiting()) { t.movedAt = now; return; }
+      if (now - t.movedAt < STALL_TIMEOUT_MS) return;
+      cleanupTransfer(true, 'stalled');
+      setStatus('error: the transfer stopped moving. check both devices and try again', 'err');
+    }, HEARTBEAT_MS / 2);
+    keepAwake();
+  }
+
+  function fail(t, err) {
+    if (t.cancelled) return;
+    cleanupTransfer(true, err.reason ?? 'error');
+    setStatus(`error: ${err.message}`, 'err');
+  }
+
+  /** The direct link is gone. A file that already arrived and was checked is still saved. */
+  function linkLost(t, message, quiet = false) {
+    if (t.cancelled || t.complete) return;
+    if (t.done) { if (activeTransfer === t) cleanupTransfer(false); return; }
+    cleanupTransfer(false);
+    if (!quiet) setStatus(message, 'err');
   }
 
   function renderSelf(state, detail = '') {
@@ -224,7 +310,10 @@ function initPage() {
     if (state === 'OFFLINE') {
       const btn = el('button', 'inline-btn', 'reconnect');
       btn.type = 'button';
-      btn.addEventListener('click', () => connect(mode, activeCode, pair));
+      btn.addEventListener('click', () => {
+        if (activeTransfer) setStatus('a transfer is running and does not need this. reconnect when it ends.', 'warn');
+        else connect(mode, activeCode, pair);
+      });
       selfInfo.append(btn);
     }
   }
@@ -316,7 +405,6 @@ function initPage() {
 
   function clearTimers(t) {
     if (t.handshakeTimer) { clearTimeout(t.handshakeTimer); t.handshakeTimer = null; }
-    if (t.ackTimer) { clearTimeout(t.ackTimer); t.ackTimer = null; }
   }
 
   function cleanupTransfer(notifyPeer = false, reason = 'cancelled') {
@@ -325,6 +413,11 @@ function initPage() {
     activeTransfer = null;
     t.cancelled = true;
     clearTimers(t);
+    if (t.watch) { clearInterval(t.watch); t.watch = null; }
+    wakeLock?.release().catch(() => {});
+    wakeLock = null;
+    t.wakeSender?.();
+    if (!t.done) t.store?.discard();
     if (t.sas && !t.done) show(); // its prompt or progress must not outlive it
 
     const closeAll = () => {
@@ -335,10 +428,9 @@ function initPage() {
     if (notifyPeer && t.peerId) {
       sendSignal(t.peerId, 'bye', { reason });
       if (t.dc && t.dc.readyState === 'open' && t.sendKey && t.prefix) {
-        encryptFrame(t.sendKey, t.prefix, t.sendSeq++, FRAME.CANCEL, encoder.encode(JSON.stringify({ reason })))
-          .then(frame => { try { t.dc.send(frame); } catch { /* closing */ } })
+        sendFrame(t, FRAME.CANCEL, json({ reason }))
           .catch(() => {})
-          .finally(() => setTimeout(closeAll, 50));
+          .finally(() => setTimeout(closeAll, 250));
         return;
       }
     }
@@ -412,7 +504,8 @@ function initPage() {
 
       if (msg.type === 'peer-left' && msg.id) {
         peers.delete(msg.id);
-        if (activeTransfer?.peerId === msg.id) {
+        // Once connected, the two devices no longer need the server, so losing it is harmless.
+        if (activeTransfer?.peerId === msg.id && activeTransfer.dc?.readyState !== 'open') {
           cleanupTransfer(false);
           setStatus('the other device disconnected', 'err');
         }
@@ -456,6 +549,7 @@ function initPage() {
     });
   }
 
+  /** Taken when a transfer starts, because the list empties if signaling drops. */
   function peerLabel(id) {
     const p = peers.get(id);
     return p ? `${p.name} (${p.device})` : id;
@@ -469,6 +563,7 @@ function initPage() {
   }
 
   function makeProgressView(title, peerName, fileName, fileSize, t, onCancel) {
+    let drawnAt = 0;
     const barEl = el('span', 'bar');
     const detailEl = el('p', 'dim', 'waiting for connection...');
     const cancelBtn = el('button', '', 'cancel');
@@ -491,6 +586,9 @@ function initPage() {
 
     return {
       update(done, total, startedAt) {
+        const now = performance.now();
+        if (done < total && now - drawnAt < 100) return;
+        drawnAt = now;
         const frac = total > 0 ? done / total : 1;
         const { filled, empty, pct } = barParts(frac, 24);
         barEl.replaceChildren(
@@ -498,7 +596,7 @@ function initPage() {
           el('span', 'dim', empty),
           ` ${pct}%`,
         );
-        const elapsedSec = Math.max(0.05, (performance.now() - startedAt) / 1000);
+        const elapsedSec = Math.max(0.05, (now - startedAt) / 1000);
         detailEl.textContent = `${formatBytes(done)} / ${formatBytes(total)} at ${formatRate(done / elapsedSec)}`;
       },
       setDetail(text, cls = 'dim') {
@@ -527,7 +625,7 @@ function initPage() {
     show(sec(
       'confirm the device',
       kv([
-        ['device', peerLabel(t.peerId)],
+        ['device', t.peerName],
         ['file', sanitizeFilename(t.file.name)],
         ['size', formatBytes(t.file.size)],
         checkRow(t),
@@ -542,10 +640,6 @@ function initPage() {
   }
 
   async function startSend(peerId, file) {
-    if (file.size > MAX_FILE_SIZE) {
-      setStatus(`error: file is larger than ${formatBytes(MAX_FILE_SIZE)} limit`, 'err');
-      return;
-    }
     // Made before the check, so an offer that arrives meanwhile cannot start a second transfer.
     const seq = connectSeq;
     const kp = await generateKeyPair();
@@ -564,8 +658,10 @@ function initPage() {
 
     const prefix = randomPrefix();
     const t = {
+      ...linkState(),
       role: 'send',
       peerId,
+      peerName: peerLabel(peerId),
       pair,
       verified: false, // set only by a valid QR proof
       asked: false,
@@ -576,15 +672,13 @@ function initPage() {
       sendKey: null,
       recvKey: null,
       sas: null,
-      sendSeq: 0,
-      recvSeq: 0,
       cancelled: false,
       file,
-      expectedHash: null,
+      expectedHash: null, // set only once the whole file has been sent
+      credit: 0, // how many bytes the receiver has room for so far
       confirmed: false, // set only by the person sending
       sending: false,
       handshakeTimer: null,
-      ackTimer: null,
       sdpSent: false,
       outboundIce: [],
       remoteReady: false,
@@ -609,8 +703,9 @@ function initPage() {
     const onSendConnChange = () => {
       if (t.cancelled) return;
       if (pc.connectionState === 'failed' || pc.iceConnectionState === 'failed') {
-        cleanupTransfer(false);
-        setStatus('error: direct peer-to-peer connection failed (network firewall or strict NAT blocked WebRTC)', 'err');
+        linkLost(t, t.sending
+          ? 'error: the connection to the other device was lost'
+          : 'error: direct peer-to-peer connection failed (network firewall or strict NAT blocked WebRTC)');
       }
     };
     pc.addEventListener('connectionstatechange', onSendConnChange);
@@ -628,7 +723,7 @@ function initPage() {
         size: file.size,
         mime: file.type || 'application/octet-stream',
       };
-      view = makeProgressView('sending file', peerLabel(peerId), meta.name, meta.size, t, () => {
+      view = makeProgressView('sending file', t.peerName, meta.name, meta.size, t, () => {
         cleanupTransfer(true, 'sender cancelled');
         setStatus('transfer cancelled', 'dim');
         show();
@@ -636,13 +731,44 @@ function initPage() {
       view.setDetail('waiting for recipient to accept...');
       setStatus('waiting for the other device to accept...', 'dim');
       try {
-        const frame = await encryptFrame(t.sendKey, t.prefix, t.sendSeq++, FRAME.META, encoder.encode(JSON.stringify(meta)));
-        if (!t.cancelled) dc.send(frame);
+        await sendFrame(t, FRAME.META, json(meta));
       } catch (err) {
-        if (t.cancelled) return;
-        cleanupTransfer(true, 'error');
-        setStatus(`error: ${err.message}`, 'err');
+        fail(t, err);
       }
+    }
+
+    /** Runs beside the message queue, so a cancel or a credit is handled while the file is going out. */
+    async function sendFile() {
+      const startedAt = performance.now();
+      let chain = new Uint8Array(32);
+      for (let start = 0; start < file.size; start += BLOCK_SIZE) {
+        const length = Math.min(BLOCK_SIZE, file.size - start);
+        let block;
+        try {
+          block = new Uint8Array(await file.slice(start, start + length).arrayBuffer());
+        } catch { /* reported below */ }
+        if (t.cancelled) return;
+        if (block?.length !== length) throw new PeerError('the file changed or could not be read. choose it again', 'source');
+        chain = await chainHash(chain, block);
+
+        for (let at = 0; at < length; at += CHUNK_SIZE) {
+          const chunk = block.subarray(at, at + CHUNK_SIZE);
+          const end = start + at + chunk.length;
+          while (!t.cancelled && end > t.credit) await new Promise(resolve => { t.wakeSender = resolve; });
+          if (!t.cancelled && dc.bufferedAmount > HIGH_WATER_MARK) await waitForBufferDrain(dc);
+          if (t.cancelled) return;
+          await sendFrame(t, FRAME.CHUNK, chunk);
+          if (t.cancelled) return;
+          t.movedAt = performance.now();
+          view.update(end, file.size, startedAt);
+        }
+      }
+      t.expectedHash = toHex(chain);
+      await sendFrame(t, FRAME.DONE, json({ chain: t.expectedHash, bytes: file.size }));
+      if (t.cancelled || t.done) return;
+      view.update(file.size, file.size, startedAt);
+      view.setDetail('waiting for the other device to check and save the file...', 'dim');
+      setStatus('finishing transfer...', 'dim');
     }
 
     // Nothing about the file, not even its name, leaves until the sender confirms.
@@ -665,22 +791,31 @@ function initPage() {
       try {
         const hash = await commitPublicKey(kp.pubRaw);
         if (!t.cancelled && dc.readyState === 'open') {
-          dc.send(JSON.stringify({ type: 'ecdh-commit', hash, qr: Boolean(t.pair) }));
+          dc.send(JSON.stringify({ type: 'ecdh-commit', hash, qr: Boolean(t.pair), v: PROTOCOL_VERSION }));
         }
       } catch (err) {
-        cleanupTransfer(true, 'error');
-        setStatus(`error: ${err.message}`, 'err');
+        fail(t, err);
       }
     });
+    dc.addEventListener('close', () => enqueue(() => linkLost(t, 'error: the connection to the other device was lost')));
 
+    let pending = 0;
     dc.addEventListener('message', ev => {
+      if (t.cancelled) return;
+      if (++pending > MAX_PENDING_FRAMES || (ev.data.length ?? ev.data.byteLength) > MAX_FRAME_BYTES) {
+        fail(t, new Error('the other device sent too much data'));
+        return;
+      }
       enqueue(async () => {
+        pending--;
         if (t.cancelled) return;
+        t.movedAt = performance.now();
         // Commit-before-reveal step 3: receive pubB, reveal pubA, derive directional keys.
         if (!t.sendKey) {
           if (typeof ev.data !== 'string') throw new Error('expected key exchange');
           const msg = JSON.parse(ev.data);
           if (msg.type !== 'ecdh-pub' || typeof msg.pub !== 'string') throw new Error('invalid key exchange');
+          checkVersion(msg);
           const proving = needsProof(t.pair, msg.qr);
           const peerPub = base64ToBytes(msg.pub);
           dc.send(JSON.stringify({ type: 'ecdh-reveal', pub: bytesToBase64(kp.pubRaw) }));
@@ -690,7 +825,7 @@ function initPage() {
           t.recvKey = session.recvKey;
           t.sas = session.sas;
           t.transcriptHash = session.transcriptHash;
-          if (proving) dc.send(await proofFrame(t));
+          if (proving) await sendProof(t);
           else ask();
           return;
         }
@@ -705,8 +840,9 @@ function initPage() {
           return;
         }
         if (frame.kind === FRAME.CANCEL) {
+          const { reason } = JSON.parse(decoder.decode(frame.payload));
           cleanupTransfer(false);
-          setStatus('transfer cancelled by the other device', 'warn');
+          setStatus(reasonText(reason, 'transfer cancelled by the other device'), 'warn');
           show();
           return;
         }
@@ -717,9 +853,9 @@ function initPage() {
         }
         if (frame.kind === FRAME.ACK) {
           const ack = JSON.parse(decoder.decode(frame.payload));
-          if (ack.ok && ack.sha256 === t.expectedHash) {
+          if (ack.ok && t.expectedHash && ack.chain === t.expectedHash) {
             clearTimers(t);
-            view?.setDetail(`sent and verified by recipient (sha-256 ${t.expectedHash.slice(0, 12)}...)`, 'ok');
+            view?.setDetail(`received and verified by the other device (check ${t.expectedHash.slice(0, 12)}...)`, 'ok');
             view?.hideCancel();
             setStatus('file sent and verified', 'ok');
             t.done = true;
@@ -729,55 +865,21 @@ function initPage() {
           }
           return;
         }
-        if (frame.kind === FRAME.ACCEPT) {
-          if (!t.confirmed || t.sending) throw new Error('unexpected accept from the other device');
-          t.sending = true;
-          setStatus('encrypting and sending...', 'dim');
-          const bytes = new Uint8Array(await file.arrayBuffer());
-          const startedAt = performance.now();
-          let offset = 0;
-
-          while (offset < bytes.length) {
-            if (t.cancelled) return;
-            if (dc.bufferedAmount > HIGH_WATER_MARK) await waitForBufferDrain(dc);
-            if (t.cancelled) return;
-            const end = Math.min(offset + CHUNK_SIZE, bytes.length);
-            const chunk = bytes.subarray(offset, end);
-            const encrypted = await encryptFrame(t.sendKey, t.prefix, t.sendSeq++, FRAME.CHUNK, chunk);
-            dc.send(encrypted);
-            offset = end;
-            view.update(offset, bytes.length, startedAt);
+        if (frame.kind === FRAME.ACCEPT || frame.kind === FRAME.CREDIT) {
+          const first = frame.kind === FRAME.ACCEPT;
+          if (!t.confirmed || t.sending === first) throw new Error('unexpected reply from the other device');
+          const { upTo } = JSON.parse(decoder.decode(frame.payload));
+          if (!Number.isSafeInteger(upTo) || upTo < t.credit) throw new Error('unexpected reply from the other device');
+          t.credit = upTo;
+          t.wakeSender?.();
+          if (first) {
+            t.sending = true;
+            setStatus('encrypting and sending...', 'dim');
+            startWatch(t);
+            sendFile().catch(err => fail(t, err));
           }
-
-          if (t.cancelled) return;
-          const hash = await sha256Hex(bytes);
-          t.expectedHash = hash;
-          const doneFrame = await encryptFrame(
-            t.sendKey,
-            t.prefix,
-            t.sendSeq++,
-            FRAME.DONE,
-            encoder.encode(JSON.stringify({ sha256: hash, bytes: bytes.length })),
-          );
-          dc.send(doneFrame);
-
-          view.update(bytes.length, bytes.length, startedAt);
-          view.setDetail('waiting for recipient to verify sha-256...', 'dim');
-          setStatus('finishing transfer...', 'dim');
-
-          // Wait for recipient's encrypted FRAME.ACK instead of closing blindly.
-          t.ackTimer = setTimeout(() => {
-            if (activeTransfer === t) {
-              cleanupTransfer(false);
-              setStatus('error: timed out waiting for recipient confirmation', 'err');
-            }
-          }, ACK_TIMEOUT_MS);
         }
-      }, err => {
-        if (t.cancelled) return;
-        cleanupTransfer(true, 'error');
-        setStatus(`error: ${err.message}`, 'err');
-      });
+      }, err => fail(t, err));
     });
 
     try {
@@ -821,8 +923,10 @@ function initPage() {
     const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
     const prefix = randomPrefix();
     const t = {
+      ...linkState(),
       role: 'recv',
       peerId,
+      peerName: peerLabel(peerId),
       pair,
       verified: false, // set only by a valid QR proof
       asked: false,
@@ -834,17 +938,19 @@ function initPage() {
       sendKey: null,
       recvKey: null,
       sas: null,
-      sendSeq: 0,
-      recvSeq: 0,
       cancelled: false,
+      complete: false, // everything arrived and matches, only saving is left
       meta: null,
       accepted: false,
-      chunks: [],
+      ready: false, // the sender has been told to start
+      store: null,
+      block: null, // the 1 MB being filled
+      blockUsed: 0,
+      chain: new Uint8Array(32),
       receivedBytes: 0,
       startedAt: 0,
       view: null,
       handshakeTimer: null,
-      ackTimer: null,
       sdpSent: false,
       outboundIce: [],
       remoteReady: false,
@@ -869,8 +975,7 @@ function initPage() {
     const onRecvConnChange = () => {
       if (t.cancelled) return;
       if (pc.connectionState === 'failed' || pc.iceConnectionState === 'failed') {
-        cleanupTransfer(false);
-        if (t.meta || t.asked) setStatus('error: direct peer-to-peer connection failed', 'err');
+        linkLost(t, 'error: the connection to the other device was lost', !t.meta && !t.asked);
       }
     };
     pc.addEventListener('connectionstatechange', onRecvConnChange);
@@ -890,7 +995,7 @@ function initPage() {
         btn.addEventListener('click', async () => {
           if (t.cancelled) return;
           try {
-            dc.send(await encryptFrame(t.sendKey, t.prefix, t.sendSeq++, FRAME.DECLINE, encoder.encode('{"reason":"declined"}')));
+            await sendFrame(t, FRAME.DECLINE, json({ reason: 'declined' }));
           } catch { /* the channel is already closing */ }
           cleanupTransfer(true, 'declined');
           setStatus('transfer declined', 'dim');
@@ -908,11 +1013,11 @@ function initPage() {
           setStatus('the other device did not confirm in time', 'warn');
           show();
         }, CONFIRM_TIMEOUT_MS);
-        setStatus(`${peerLabel(peerId)} wants to send a file`, 'warn');
+        setStatus(`${t.peerName} wants to send a file`, 'warn');
         show(sec(
           'incoming connection',
           kv([
-            ['from', peerLabel(peerId)],
+            ['from', t.peerName],
             checkRow(t),
           ]),
           el('p', 'dim', t.verified
@@ -922,180 +1027,233 @@ function initPage() {
         ));
       };
 
-      dc.addEventListener('message', msgEv => {
-        enqueue(async () => {
+      dc.addEventListener('close', () => enqueue(() => linkLost(t, 'error: the connection to the other device was lost', !t.meta && !t.asked)));
+
+      const grant = kind => sendFrame(t, kind, json({ upTo: t.receivedBytes - t.blockUsed + WINDOW_SIZE }));
+
+      /** Check and store the current block, then let the sender go further. */
+      async function storeBlock() {
+        const block = t.block.subarray(0, t.blockUsed);
+        t.chain = await chainHash(t.chain, block);
+        // A short last block is copied, so the store never holds on to the unused part.
+        await t.store.write(block.length === BLOCK_SIZE ? block : block.slice())
+          .catch(() => { throw new PeerError('could not save the file. this device may be out of space', 'storage'); });
+        t.block = null;
+        t.blockUsed = 0;
+        if (!t.cancelled) await grant(FRAME.CREDIT);
+      }
+
+      async function accept(kind) {
+        if (t.cancelled || t.accepted) return;
+        t.accepted = true;
+        let store;
+        try {
+          if (kind === 'picker') store = await pickerStore(t.meta.name); // first, while the click still counts
+          await revokeBlob(); // only an accepted file may replace the last one
+          store ??= kind === 'private' ? await privateStore(t.meta.size) : memoryStore();
+        } catch (err) {
           if (t.cancelled) return;
-
-          // Commit-before-reveal steps 2 & 4.
-          if (!t.recvKey) {
-            if (typeof msgEv.data !== 'string') throw new Error('expected key exchange');
-            const msg = JSON.parse(msgEv.data);
-            if (!t.peerCommit) {
-              if (msg.type !== 'ecdh-commit' || typeof msg.hash !== 'string') throw new Error('expected key commitment');
-              t.proving = needsProof(t.pair, msg.qr);
-              t.peerCommit = msg.hash;
-              dc.send(JSON.stringify({ type: 'ecdh-pub', pub: bytesToBase64(kp.pubRaw), qr: Boolean(t.pair) }));
-              return;
-            }
-            if (msg.type !== 'ecdh-reveal' || typeof msg.pub !== 'string') throw new Error('expected key reveal');
-            const peerPub = base64ToBytes(msg.pub);
-            if (!(await verifyCommitment(peerPub, t.peerCommit))) {
-              throw new Error('key commitment mismatch (possible tampering)');
-            }
-            const session = await deriveSession(kp.privateKey, kp.pubRaw, peerPub, 'recv', dtlsFingerprintsOf(pc));
-            t.sendKey = session.sendKey;
-            t.recvKey = session.recvKey;
-            t.sas = session.sas;
-            t.transcriptHash = session.transcriptHash;
-            if (t.proving) dc.send(await proofFrame(t));
-            else announce();
-            return;
-          }
-
-          if (typeof msgEv.data === 'string') throw new Error('unexpected plaintext frame');
-          const frame = await decryptFrame(t.recvKey, new Uint8Array(msgEv.data), t.recvSeq++);
-
-          if (frame.kind === FRAME.CANCEL) {
-            cleanupTransfer(false);
-            setStatus('sender cancelled the transfer', 'warn');
-            show();
-            return;
-          }
-
-          if (!t.asked) {
-            await checkProof(t, frame);
-            if (!t.cancelled) announce();
-            return;
-          }
-
-          if (frame.kind === FRAME.META && !t.meta) {
-            clearTimers(t);
-            const rawMeta = JSON.parse(decoder.decode(frame.payload));
-            const size = rawMeta.size;
-            if (!Number.isSafeInteger(size) || size < 0 || size > MAX_FILE_SIZE) {
-              throw new Error('file size exceeds safety limit');
-            }
-            t.meta = {
-              name: sanitizeFilename(rawMeta.name),
-              size,
-              mime: typeof rawMeta.mime === 'string' ? rawMeta.mime : 'application/octet-stream',
-            };
-
-            const acceptBtn = el('button', '', 'accept');
-            acceptBtn.type = 'button';
-
-            acceptBtn.addEventListener('click', async () => {
-              if (t.cancelled || t.accepted) return;
-              t.accepted = true;
-              revokeBlob(); // only an accepted file may replace the last one
-              t.startedAt = performance.now();
-              setStatus('receiving encrypted file...', 'dim');
-              t.view = makeProgressView('receiving file', peerLabel(peerId), t.meta.name, t.meta.size, t, () => {
-                cleanupTransfer(true, 'receiver cancelled');
-                setStatus('transfer cancelled', 'dim');
-                show();
-              });
-              const acc = await encryptFrame(t.sendKey, t.prefix, t.sendSeq++, FRAME.ACCEPT, encoder.encode('{"ok":true}'));
-              dc.send(acc);
-            });
-
-            setStatus(`incoming file from ${peerLabel(peerId)}`, 'warn');
-            show(sec(
-              'incoming file',
-              kv([
-                ['from', peerLabel(peerId)],
-                ['file', t.meta.name],
-                ['size', formatBytes(t.meta.size)],
-                checkRow(t, '  (match this on the sending device)'),
-              ]),
-              el('div', 'row', acceptBtn, makeDeclineBtn()),
-            ));
-            return;
-          }
-
-          if (frame.kind === FRAME.CHUNK) {
-            if (!t.accepted || !t.meta) throw new Error('received data before consent');
-            if (!frame.payload.byteLength) throw new Error('empty chunk');
-            t.receivedBytes += frame.payload.byteLength;
-            if (t.receivedBytes > t.meta.size) {
-              throw new Error('sender exceeded declared file size');
-            }
-            t.chunks.push(frame.payload);
-            t.view?.update(t.receivedBytes, t.meta.size, t.startedAt);
-            return;
-          }
-
-          if (frame.kind === FRAME.DONE) {
-            if (!t.accepted || !t.meta) throw new Error('unexpected end of transfer');
-            const done = JSON.parse(decoder.decode(frame.payload));
-            if (t.receivedBytes !== t.meta.size || done.bytes !== t.meta.size) {
-              throw new Error('incomplete file received');
-            }
-
-            // Reassemble and verify SHA-256 before exposing the download.
-            const assembled = new Uint8Array(t.receivedBytes);
-            let offset = 0;
-            for (const c of t.chunks) {
-              assembled.set(c, offset);
-              offset += c.byteLength;
-            }
-            t.chunks = [];
-
-            const actualHash = await sha256Hex(assembled);
-            if (actualHash !== done.sha256) {
-              throw new Error('file integrity check failed (sha-256 mismatch)');
-            }
-
-            // Confirm verified receipt to the sender before closing.
-            const ack = await encryptFrame(
-              t.sendKey,
-              t.prefix,
-              t.sendSeq++,
-              FRAME.ACK,
-              encoder.encode(JSON.stringify({ ok: true, sha256: actualHash })),
-            );
-            dc.send(ack);
-
-            const blob = new Blob([assembled], { type: 'application/octet-stream' });
-            revokeBlob();
-            activeBlobUrl = URL.createObjectURL(blob);
-
-            const saveLink = el('a', 'button', `save ${t.meta.name}`);
-            saveLink.href = activeBlobUrl;
-            saveLink.download = t.meta.name;
-
-            const clearBtn = el('button', '', 'clear');
-            clearBtn.type = 'button';
-            clearBtn.addEventListener('click', () => {
-              revokeBlob();
-              show();
-              setStatus('');
-            });
-
-            t.done = true;
-            savedCard = sec(
-              'received file',
-              kv([
-                ['from', peerLabel(peerId)],
-                ['file', t.meta.name],
-                ['size', formatBytes(t.meta.size)],
-                ['integrity', el('span', '', tag('VERIFIED', 'ok'), ` sha-256 ${actualHash.slice(0, 12)}...`)],
-              ]),
-              el('div', 'row', saveLink, clearBtn),
-            );
-            show();
-            setStatus('file received and verified', 'ok');
-            setTimeout(() => { if (activeTransfer === t) cleanupTransfer(false); }, 100);
-            // Trigger automatic save; the save button remains visible if the browser blocks it.
-            saveLink.click();
-          }
-        }, err => {
-          t.chunks = [];
-          if (t.cancelled) return;
-          cleanupTransfer(true, 'error');
-          setStatus(`error: ${err.message}`, 'err');
+          t.accepted = false;
+          if (err.name === 'AbortError') setStatus('choose where to save the file to accept it', 'warn');
+          else setStatus(`error: could not make room for the file. ${err.message}`, 'err');
+          return;
+        }
+        if (t.cancelled) { store.discard(); return; }
+        t.store = store;
+        t.startedAt = performance.now();
+        setStatus('receiving encrypted file...', 'dim');
+        t.view = makeProgressView('receiving file', t.peerName, t.meta.name, t.meta.size, t, () => {
+          cleanupTransfer(true, 'receiver cancelled');
+          setStatus('transfer cancelled', 'dim');
+          show();
         });
+        t.ready = true;
+        // A busy disk is not a stalled sender, and the sender hears a heartbeat meanwhile.
+        startWatch(t, () => pending === 0 && !t.complete, () => { grant(FRAME.CREDIT).catch(() => {}); });
+        await grant(FRAME.ACCEPT).catch(err => fail(t, err));
+      }
+
+      let pending = 0;
+      dc.addEventListener('message', msgEv => {
+        if (t.cancelled) return;
+        // Counted before the queue, so a sender that ignores its credit cannot fill this device's memory.
+        if (++pending > MAX_PENDING_FRAMES || (msgEv.data.length ?? msgEv.data.byteLength) > MAX_FRAME_BYTES) {
+          fail(t, new Error('the other device sent too much data'));
+          return;
+        }
+        enqueue(async () => {
+          try { await receive(msgEv.data); } finally { pending--; }
+        }, err => fail(t, err));
       });
+
+      async function receive(data) {
+        if (t.cancelled || t.done) return;
+        t.movedAt = performance.now();
+
+        // Commit-before-reveal steps 2 & 4.
+        if (!t.recvKey) {
+          if (typeof data !== 'string') throw new Error('expected key exchange');
+          const msg = JSON.parse(data);
+          if (!t.peerCommit) {
+            if (msg.type !== 'ecdh-commit' || typeof msg.hash !== 'string') throw new Error('expected key commitment');
+            checkVersion(msg);
+            t.proving = needsProof(t.pair, msg.qr);
+            t.peerCommit = msg.hash;
+            dc.send(JSON.stringify({ type: 'ecdh-pub', pub: bytesToBase64(kp.pubRaw), qr: Boolean(t.pair), v: PROTOCOL_VERSION }));
+            return;
+          }
+          if (msg.type !== 'ecdh-reveal' || typeof msg.pub !== 'string') throw new Error('expected key reveal');
+          const peerPub = base64ToBytes(msg.pub);
+          if (!(await verifyCommitment(peerPub, t.peerCommit))) {
+            throw new Error('key commitment mismatch (possible tampering)');
+          }
+          const session = await deriveSession(kp.privateKey, kp.pubRaw, peerPub, 'recv', dtlsFingerprintsOf(pc));
+          t.sendKey = session.sendKey;
+          t.recvKey = session.recvKey;
+          t.sas = session.sas;
+          t.transcriptHash = session.transcriptHash;
+          if (t.proving) await sendProof(t);
+          else announce();
+          return;
+        }
+
+        if (typeof data === 'string') throw new Error('unexpected plaintext frame');
+        const frame = await decryptFrame(t.recvKey, new Uint8Array(data), t.recvSeq++);
+
+        if (frame.kind === FRAME.CANCEL) {
+          const { reason } = JSON.parse(decoder.decode(frame.payload));
+          cleanupTransfer(false);
+          setStatus(reasonText(reason, 'sender cancelled the transfer'), 'warn');
+          show();
+          return;
+        }
+
+        if (!t.asked) {
+          await checkProof(t, frame);
+          if (!t.cancelled) announce();
+          return;
+        }
+
+        if (frame.kind === FRAME.META && !t.meta) {
+          clearTimers(t);
+          const rawMeta = JSON.parse(decoder.decode(frame.payload));
+          const size = rawMeta.size;
+          if (!Number.isSafeInteger(size) || size < 0) {
+            throw new Error('invalid file size');
+          }
+          t.meta = {
+            name: sanitizeFilename(rawMeta.name),
+            size,
+            mime: typeof rawMeta.mime === 'string' ? rawMeta.mime : 'application/octet-stream',
+          };
+
+          const kind = await chooseStore(size);
+          if (t.cancelled) return;
+          const acceptBtn = el('button', '', kind === 'picker' ? 'accept and choose where to save' : 'accept');
+          acceptBtn.type = 'button';
+          acceptBtn.addEventListener('click', () => accept(kind));
+          const note = kind === 'private'
+            ? el('p', 'dim', 'this browser stores the file privately first and then saves it, so it can need twice the space.')
+            : kind === null
+              ? el('p', 'warn', `this browser can only receive files up to ${formatBytes(MEMORY_LIMIT)}. leave private browsing or use another browser.`)
+              : null;
+
+          setStatus(`incoming file from ${t.peerName}`, 'warn');
+          show(sec(
+            'incoming file',
+            kv([
+              ['from', t.peerName],
+              ['file', t.meta.name],
+              ['size', formatBytes(t.meta.size)],
+              checkRow(t, '  (match this on the sending device)'),
+            ]),
+            note,
+            el('div', 'row', kind === null ? null : acceptBtn, makeDeclineBtn()),
+          ));
+          return;
+        }
+
+        if (frame.kind === FRAME.CHUNK) {
+          if (!t.ready) throw new Error('received data before consent');
+          const { length } = frame.payload;
+          // Full chunks only, except the last one, and never more than the size that was accepted.
+          if (!length || length !== Math.min(CHUNK_SIZE, t.meta.size - t.receivedBytes)) {
+            throw new Error('sender did not follow the declared file size');
+          }
+          t.block ??= new Uint8Array(BLOCK_SIZE);
+          t.block.set(frame.payload, t.blockUsed);
+          t.blockUsed += length;
+          t.receivedBytes += length;
+          if (t.blockUsed === BLOCK_SIZE || t.receivedBytes === t.meta.size) await storeBlock();
+          if (t.cancelled) return;
+          t.view.update(t.receivedBytes, t.meta.size, t.startedAt);
+          return;
+        }
+
+        if (frame.kind === FRAME.DONE) {
+          if (!t.ready || t.complete) throw new Error('unexpected end of transfer');
+          const done = JSON.parse(decoder.decode(frame.payload));
+          if (t.receivedBytes !== t.meta.size || done.bytes !== t.meta.size) {
+            throw new Error('incomplete file received');
+          }
+          // Nothing is released to the user before this matches.
+          const check = toHex(t.chain);
+          if (done.chain !== check) throw new Error('file integrity check failed');
+
+          t.complete = true;
+          t.view.hideCancel();
+          t.view.setDetail('saving...');
+          let blob;
+          try {
+            blob = await t.store.finish();
+          } catch {
+            throw new PeerError('could not save the file. this device may be out of space', 'storage');
+          }
+          if (t.cancelled) { t.store.discard(); return; }
+          t.done = true;
+          t.complete = false;
+          clearInterval(t.watch);
+          t.watch = null;
+          // Only now does the sender hear that it worked. The file is safe even if that message is lost.
+          sendFrame(t, FRAME.ACK, json({ ok: true, chain: check })).catch(() => {});
+          setTimeout(() => { if (activeTransfer === t) cleanupTransfer(false); }, 2000);
+
+          const name = t.store.name ?? t.meta.name;
+          let saveLink = null;
+          if (blob) {
+            activeBlobUrl = URL.createObjectURL(blob);
+            savedStore = t.store;
+            saveLink = el('a', 'button', `save ${name}`);
+            saveLink.href = activeBlobUrl;
+            saveLink.download = name;
+          }
+          const clearBtn = el('button', '', 'clear');
+          clearBtn.type = 'button';
+          clearBtn.addEventListener('click', () => {
+            revokeBlob();
+            show();
+            setStatus('');
+          });
+
+          savedCard = sec(
+            'received file',
+            kv([
+              ['from', t.peerName],
+              ['file', name],
+              ['size', formatBytes(t.meta.size)],
+              ['integrity', el('span', '', tag('VERIFIED', 'ok'), ` check ${check.slice(0, 12)}...`)],
+            ]),
+            blob && t.meta.size > MEMORY_LIMIT
+              ? el('p', 'dim', 'keep this page open until the save finishes, then clear it to free the space.')
+              : null,
+            el('div', 'row', saveLink, clearBtn),
+          );
+          show();
+          setStatus(blob ? 'file received and verified' : 'file received, verified and saved', 'ok');
+          // Trigger automatic save; the save button remains visible if the browser blocks it.
+          saveLink?.click();
+        }
+      }
     });
 
     try {
@@ -1138,9 +1296,9 @@ function initPage() {
       return;
     }
     if (kind === 'bye' && activeTransfer?.peerId === from) {
+      if (activeTransfer.complete || activeTransfer.done) return;
       cleanupTransfer(false);
-      const reasons = { busy: 'that device is busy with another transfer', declined: 'the other device declined the file' };
-      setStatus(Object.hasOwn(reasons, data?.reason) ? reasons[data.reason] : 'transfer closed by the other device', 'warn');
+      setStatus(reasonText(data?.reason, 'transfer closed by the other device'), 'warn');
     }
   }
 
@@ -1188,10 +1346,6 @@ function initPage() {
   onFiles(dropZone, files => {
     const file = files[0];
     if (!file) return;
-    if (file.size > MAX_FILE_SIZE) {
-      setStatus(`error: file exceeds ${formatBytes(MAX_FILE_SIZE)} limit`, 'err');
-      return;
-    }
     if (!selectedPeerId || !peers.has(selectedPeerId)) {
       pendingFile = file;
       setStatus(
@@ -1210,15 +1364,19 @@ function initPage() {
   addEventListener('kapadia:cancel', e => {
     if (!activeTransfer) return;
     e.preventDefault();
+    if (activeTransfer.complete || activeTransfer.done) return; // already verified, only saving is left
     cleanupTransfer(true, 'cancelled');
     setStatus('transfer cancelled', 'dim');
     show();
   });
 
-  addEventListener('beforeunload', () => {
+  addEventListener('beforeunload', e => { if (activeTransfer?.watch) e.preventDefault(); });
+  addEventListener('pagehide', () => {
     revokeBlob();
     disconnect();
   });
+  document.addEventListener?.('visibilitychange', keepAwake);
+  sweepPrivateStorage();
 
   // Support "drop 482917" from the terminal prompt, and links opened by scanning a QR code.
   let startedFromArg = false;

@@ -2,7 +2,7 @@
 title: Privacy
 desc: what this site does with your data
 ---
-<p>No cookies, no browser storage, no analytics, no ads.</p>
+<p>No cookies, no analytics, no ads. The only browser storage used is temporary, for large files you receive with file drop, as described below.</p>
 
 <h2>What is processed</h2>
 <ul>
@@ -14,7 +14,7 @@ desc: what this site does with your data
 <p>The site's code does not log or save what you enter.</p>
 
 <h2>What stays in your browser</h2>
-<p>The encoder, hash, JWT, subnet, metadata, email header, and command quarantine tools work in the page. The email tool sends the originating IP address, the sender's domain, and a mail server name only if you run its background check. The file drop tool transfers encrypted files directly between your devices over WebRTC; kapadia.org only relays temporary connection handshakes at <code>/ws/drop</code> (hashing your IP in memory to group nearby devices) and never stores or sees your files. The phone webcam tool sends video the same way, directly from your phone to your own browser source, and is the only page that can ask for your camera. Because these connections are direct, the other device can learn your public IP address.</p>
+<p>The encoder, hash, JWT, subnet, metadata, email header, and command quarantine tools work in the page. The email tool sends the originating IP address, the sender's domain, and a mail server name only if you run its background check. The file drop tool transfers encrypted files directly between your devices over WebRTC; kapadia.org only relays temporary connection handshakes at <code>/ws/drop</code> (hashing your IP in memory to group nearby devices) and never stores or sees your files. In browsers that cannot write straight to disk, a received file over 512 MB is kept unencrypted in that browser's private storage on your device until you clear it, cancel, or accept another file. If the page closes first, it is deleted the next time you open the file drop page. The phone webcam tool sends video the same way, directly from your phone to your own browser source, and is the only page that can ask for your camera. Because these connections are direct, the other device can learn your public IP address.</p>
 
 <h2>What your browser contacts</h2>
 <ul>

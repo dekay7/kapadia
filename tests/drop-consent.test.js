@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  base64ToBytes, bytesToBase64, decryptFrame, deriveSession, encryptFrame, generateKeyPair, makePairProof, randomPrefix,
+  base64ToBytes, bytesToBase64, chainHash, commitPublicKey, decryptFrame, deriveSession, encryptFrame, generateKeyPair, makePairProof, randomPrefix, toHex,
 } from '../public/js/tools/drop/crypto.js';
-import { FRAME, generatePairSecret, pairLink } from '../public/js/tools/drop/proto.js';
+import { CHUNK_SIZE, FRAME, generatePairSecret, MAX_PENDING_FRAMES, pairLink, PROTOCOL_VERSION, WINDOW_SIZE } from '../public/js/tools/drop/proto.js';
 
 class Emitter {
   listeners = {};
@@ -100,18 +100,18 @@ const out = byId('out');
 const frames = () => channel.sent.filter(d => typeof d !== 'string');
 
 /** Pick a file with one other device present, then complete the key exchange as that device. */
-async function connectReceiver({ qr, proof } = {}) {
+async function connectReceiver({ qr, proof, v = PROTOCOL_VERSION, file = new File(['TOP SECRET'], 'layoffs.txt') } = {}) {
   channel = null;
   socket.emit('message', { data: JSON.stringify({
     type: 'welcome', self: { id: 'me', name: 'red-fox', device: 'mac' }, peers: [{ id: 'other', name: 'blue-owl', device: 'linux' }],
   }) });
-  byId('file-input').files = [new File(['TOP SECRET'], 'layoffs.txt')];
+  byId('file-input').files = [file];
   byId('file-input').emit('change');
   await until(() => channel?.listeners.message, 'data channel');
   channel.emit('open');
   await until(() => channel.sent.length === 1, 'commitment');
   const kp = await generateKeyPair();
-  channel.emit('message', { data: JSON.stringify({ type: 'ecdh-pub', pub: bytesToBase64(kp.pubRaw), qr }) });
+  channel.emit('message', { data: JSON.stringify({ type: 'ecdh-pub', pub: bytesToBase64(kp.pubRaw), qr, v }) });
   const reveal = await until(() => channel.sent[1], 'key reveal');
   const session = await deriveSession(kp.privateKey, kp.pubRaw, base64ToBytes(JSON.parse(reveal).pub), 'recv');
   const prefix = randomPrefix();
@@ -123,7 +123,7 @@ async function connectReceiver({ qr, proof } = {}) {
     await until(() => out.textContent.includes(session.sas), 'the verification code');
   }
   return {
-    send: async kind => channel.emit('message', { data: await encryptFrame(session.sendKey, prefix, sendSeq++, kind, new TextEncoder().encode('{"ok":true}')) }),
+    send: async (kind, body = { upTo: WINDOW_SIZE }) => channel.emit('message', { data: await encryptFrame(session.sendKey, prefix, sendSeq++, kind, new TextEncoder().encode(JSON.stringify(body))) }),
     read: () => Promise.all(frames().map(async (f, i) => {
       const { kind, payload } = await decryptFrame(session.recvKey, f, i);
       return { kind, text: new TextDecoder().decode(payload) };
@@ -344,4 +344,239 @@ test('drop: a file that waited for a device is offered once, not to every device
   byId('peer-list').button('blue-elk').emit('click');
   await new Promise(r => setTimeout(r, 50));
   assert.deepEqual(offers(), ['a']);
+});
+
+// ── Files of any size ──────────────────────────────────────────────────────
+
+const chunksSent = async receiver => (await receiver.read()).filter(f => f.kind === FRAME.CHUNK).length;
+
+async function startBigSend(file) {
+  const receiver = await connectReceiver({ file });
+  out.button('codes match').emit('click');
+  await until(() => frames().length === 1, 'file details');
+  return receiver;
+}
+
+test('drop: the sender never goes past the space the receiver granted', async () => {
+  const receiver = await startBigSend(new File([new Uint8Array(CHUNK_SIZE * 10)], 'big.bin'));
+  await receiver.send(FRAME.ACCEPT, { upTo: CHUNK_SIZE * 3 });
+  await until(() => frames().length === 4, 'three chunks');
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal(await chunksSent(receiver), 3);
+  await receiver.send(FRAME.CREDIT, { upTo: CHUNK_SIZE * 10 });
+  await until(() => frames().length === 12, 'the rest and the end marker');
+
+  const done = (await receiver.read()).at(-1);
+  const expected = toHex(await chainHash(new Uint8Array(32), new Uint8Array(CHUNK_SIZE * 10)));
+  assert.deepEqual(JSON.parse(done.text), { chain: expected, bytes: CHUNK_SIZE * 10 });
+  await receiver.send(FRAME.ACK, { ok: true, chain: expected });
+  await until(() => byId('status').textContent === 'file sent and verified', 'success');
+});
+
+test('drop: a cancel or an early success claim is handled while the file is still going out', async () => {
+  for (const [kind, body, status] of [
+    [FRAME.CANCEL, { reason: 'storage' }, /out of space/],
+    [FRAME.CANCEL, { reason: '<b>x</b>' }, /^transfer cancelled by the other device$/],
+    [FRAME.ACK, { ok: true, chain: null }, /integrity mismatch/],
+    [FRAME.CREDIT, { upTo: 1 }, /unexpected reply/],
+    [FRAME.CREDIT, { upTo: 1e300 }, /unexpected reply/],
+  ]) {
+    const receiver = await startBigSend(new File([new Uint8Array(CHUNK_SIZE * 10)], 'big.bin'));
+    await receiver.send(FRAME.ACCEPT, { upTo: CHUNK_SIZE });
+    await until(() => frames().length === 2, 'one chunk');
+    await receiver.send(kind, body);
+    await until(() => channel.readyState === 'closed', 'the sender to stop');
+    assert.match(byId('status').textContent, status);
+    assert.equal(await chunksSent(receiver), 1);
+  }
+});
+
+test('drop: a file that changes while it is being sent stops the transfer', async () => {
+  const file = new File([new Uint8Array(CHUNK_SIZE)], 'log.txt');
+  file.slice = () => ({ arrayBuffer: async () => new ArrayBuffer(10) });
+  const receiver = await startBigSend(file);
+  await receiver.send(FRAME.ACCEPT);
+  await until(() => channel.readyState === 'closed', 'the sender to stop');
+  assert.match(byId('status').textContent, /changed or could not be read/);
+  assert.equal(await chunksSent(receiver), 0);
+});
+
+test('drop: losing the server does not stop a transfer that is already connected', async () => {
+  const receiver = await startBigSend(new File([new Uint8Array(CHUNK_SIZE * 2)], 'big.bin'));
+  await receiver.send(FRAME.ACCEPT, { upTo: CHUNK_SIZE });
+  await until(() => frames().length === 2, 'one chunk');
+  socket.emit('message', { data: JSON.stringify({ type: 'peer-left', id: 'other' }) });
+  assert.equal(channel.readyState, 'open');
+  await receiver.send(FRAME.CREDIT, { upTo: CHUNK_SIZE * 2 });
+  await until(() => frames().length === 4, 'the rest');
+  await receiver.send(FRAME.CANCEL, {});
+  await until(() => channel.readyState === 'closed', 'the end');
+});
+
+test('drop: a device with another version of the page is told to refresh', async () => {
+  await assert.rejects(connectReceiver({ v: 2 }));
+  assert.match(byId('status').textContent, /refresh both/);
+  assert.equal(channel.readyState, 'closed');
+});
+
+/** Offer this page a file, as another device would. Returns the sending side after the details are shown. */
+async function offerFile(size, name = 'in.bin') {
+  modeRadio.emit('change');
+  socket.emit('message', { data: JSON.stringify({
+    type: 'welcome', self: { id: 'me', name: 'red-fox', device: 'mac' }, peers: [{ id: 'other', name: 'blue-owl', device: 'linux' }],
+  }) });
+  const before = peerConn;
+  socket.emit('message', { data: JSON.stringify({ type: 'signal', from: 'other', kind: 'offer', data: { type: 'offer', sdp: 'v=0' } }) });
+  await until(() => peerConn !== before && socket.sent.some(m => JSON.parse(m).kind === 'answer'), 'the answer');
+  const dc = channel = Object.assign(new Emitter(), { readyState: 'open', bufferedAmount: 0, sent: [], send(d) { this.sent.push(d); }, close() { this.readyState = 'closed'; } });
+  peerConn.emit('datachannel', { channel: dc });
+  const kp = await generateKeyPair();
+  dc.emit('message', { data: JSON.stringify({ type: 'ecdh-commit', hash: await commitPublicKey(kp.pubRaw), qr: false, v: PROTOCOL_VERSION }) });
+  const reply = JSON.parse(await until(() => dc.sent[0], 'the public key'));
+  dc.emit('message', { data: JSON.stringify({ type: 'ecdh-reveal', pub: bytesToBase64(kp.pubRaw) }) });
+  const session = await deriveSession(kp.privateKey, kp.pubRaw, base64ToBytes(reply.pub), 'send');
+  await until(() => out.textContent.includes(session.sas), 'the verification code');
+  const prefix = randomPrefix();
+  let seq = 0;
+  const sender = {
+    dc,
+    raw: async (kind, payload) => dc.emit('message', { data: await encryptFrame(session.sendKey, prefix, seq++, kind, payload) }),
+    send: (kind, body) => sender.raw(kind, new TextEncoder().encode(JSON.stringify(body))),
+    replies: () => Promise.all(dc.sent.filter(d => typeof d !== 'string').map(async (f, i) => {
+      const { kind, payload } = await decryptFrame(session.recvKey, f, i);
+      return { kind, body: JSON.parse(new TextDecoder().decode(payload)) };
+    })),
+  };
+  await sender.send(FRAME.META, { name, size, mime: 'text/html' });
+  return sender;
+}
+
+async function acceptFile(size) {
+  const sender = await offerFile(size);
+  (await until(() => out.button('accept'), 'the accept button')).emit('click');
+  await until(() => frames().length === 1, 'the go-ahead');
+  return sender;
+}
+
+const refused = async (sender, reason) => {
+  await until(() => sender.dc.readyState === 'closed', 'the receiver to hang up');
+  assert.match(byId('status').textContent, reason);
+  assert.ok(!out.button('clear'), 'nothing is offered to save');
+};
+
+test('drop: a received file is released once, as a plain download, after its fingerprint matches', async () => {
+  const blobs = [];
+  const { createObjectURL } = URL;
+  URL.createObjectURL = blob => { blobs.push(blob); return 'blob:x'; };
+  FakeNode.prototype.click = () => {};
+  try {
+    const data = new Uint8Array(CHUNK_SIZE + 5).fill(7);
+    const sender = await acceptFile(data.length);
+    await sender.raw(FRAME.CHUNK, data.subarray(0, CHUNK_SIZE));
+    await sender.raw(FRAME.CHUNK, data.subarray(CHUNK_SIZE));
+    const done = { chain: toHex(await chainHash(new Uint8Array(32), data)), bytes: data.length };
+    await sender.send(FRAME.DONE, done);
+    await sender.send(FRAME.DONE, done);
+    await until(() => byId('status').textContent === 'file received and verified', 'the file');
+    assert.equal(blobs.length, 1);
+    assert.equal(blobs[0].type, 'application/octet-stream');
+    assert.deepEqual(new Uint8Array(await blobs[0].arrayBuffer()), data);
+    const replies = await sender.replies();
+    assert.deepEqual(replies.map(r => r.kind), [FRAME.ACCEPT, FRAME.CREDIT, FRAME.ACK]);
+    assert.equal(replies[0].body.upTo, WINDOW_SIZE);
+    out.button('clear').emit('click');
+    await until(() => sender.dc.readyState === 'closed', 'the end');
+  } finally {
+    URL.createObjectURL = createObjectURL;
+  }
+});
+
+test('drop: a sender that breaks the size, the order or the fingerprint gets nothing saved', async () => {
+  const chunk = new Uint8Array(CHUNK_SIZE);
+  let sender = await offerFile(CHUNK_SIZE);
+  await sender.raw(FRAME.CHUNK, chunk);
+  await refused(sender, /before consent/);
+
+  sender = await acceptFile(CHUNK_SIZE);
+  await sender.raw(FRAME.CHUNK, chunk);
+  await sender.raw(FRAME.CHUNK, chunk);
+  await refused(sender, /declared file size/);
+
+  sender = await acceptFile(CHUNK_SIZE * 2);
+  await sender.raw(FRAME.CHUNK, chunk.subarray(0, 1)); // tiny chunks would cost far more memory than they carry
+  await refused(sender, /declared file size/);
+
+  sender = await acceptFile(CHUNK_SIZE * 2);
+  await sender.raw(FRAME.CHUNK, chunk);
+  await sender.send(FRAME.DONE, { chain: '0'.repeat(64), bytes: CHUNK_SIZE * 2 });
+  await refused(sender, /incomplete/);
+
+  sender = await acceptFile(CHUNK_SIZE);
+  await sender.raw(FRAME.CHUNK, chunk);
+  await sender.send(FRAME.DONE, { chain: '0'.repeat(64), bytes: CHUNK_SIZE });
+  await refused(sender, /integrity check failed/);
+
+  const huge = await offerFile(2 ** 53);
+  await refused(huge, /invalid file size/);
+});
+
+test('drop: a flood that ignores the granted space, or one huge message, ends the transfer', async () => {
+  let sender = await acceptFile(WINDOW_SIZE * 4);
+  for (let i = 0; i <= MAX_PENDING_FRAMES; i++) sender.dc.emit('message', { data: new ArrayBuffer(CHUNK_SIZE) });
+  await refused(sender, /too much data/);
+  sender = await acceptFile(WINDOW_SIZE * 4);
+  sender.dc.emit('message', { data: new ArrayBuffer(CHUNK_SIZE * 4) });
+  await refused(sender, /too much data/);
+});
+
+test('drop: a large file goes where the user chose, and a full disk or a cancel leaves nothing behind', async () => {
+  const size = 2 ** 40; // 1 TB
+  const log = [];
+  let failWrites = false;
+  const handle = {
+    name: 'in.bin',
+    createWritable: async () => ({
+      write: async () => { if (failWrites) throw new DOMException('full', 'QuotaExceededError'); log.push('write'); },
+      abort: async () => { log.push('abort'); },
+      close: async () => { log.push('close'); },
+    }),
+    getFile: async () => ({ size: 0 }),
+    remove: async () => { log.push('remove'); },
+  };
+  let answer = async () => { throw new DOMException('closed', 'AbortError'); };
+  globalThis.showSaveFilePicker = () => answer();
+  try {
+    let sender = await offerFile(size);
+    const button = await until(() => out.button('choose where'), 'the accept button');
+    assert.match(out.textContent, /1\.0 TB/);
+    button.emit('click');
+    await until(() => /choose where to save/.test(byId('status').textContent), 'the reminder');
+    assert.equal(frames().length, 0, 'closing the dialog accepts nothing');
+    answer = async () => handle;
+    button.emit('click');
+    await until(() => frames().length === 1, 'the go-ahead');
+    await sender.send(FRAME.CANCEL, {});
+    await until(() => log.length === 2, 'the clean up');
+    assert.deepEqual(log, ['abort', 'remove']);
+
+    log.length = 0;
+    failWrites = true;
+    sender = await offerFile(size);
+    (await until(() => out.button('choose where'), 'the accept button')).emit('click');
+    await until(() => frames().length === 1, 'the go-ahead');
+    for (let i = 0; i < 64; i++) await sender.raw(FRAME.CHUNK, new Uint8Array(CHUNK_SIZE));
+    await refused(sender, /out of space/);
+    assert.deepEqual((await sender.replies()).at(-1), { kind: FRAME.CANCEL, body: { reason: 'storage' } });
+    assert.deepEqual(log, ['abort', 'remove']);
+  } finally {
+    delete globalThis.showSaveFilePicker;
+  }
+});
+
+test('drop: a browser with nowhere to put a large file says so and cannot accept it', async () => {
+  const sender = await offerFile(2 ** 40);
+  await until(() => out.button('decline') && /only receive files up to/.test(out.textContent), 'the explanation');
+  assert.equal(out.button('accept'), undefined);
+  out.button('decline').emit('click');
+  await until(() => sender.dc.readyState === 'closed', 'the end');
 });

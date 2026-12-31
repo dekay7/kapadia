@@ -2,11 +2,17 @@
 // Exported for both the browser UI and Node unit tests.
 
 export const CHUNK_SIZE = 16 * 1024; // 16 KB: universally safe WebRTC DataChannel chunk size
-export const MAX_FILE_SIZE = 512 * 1024 * 1024; // 512 MB browser memory safety cap
+export const BLOCK_SIZE = 1024 * 1024; // files are read, hashed and stored 1 MB at a time
+export const MEMORY_LIMIT = 512 * 1024 * 1024; // larger files go to disk as they arrive
+export const WINDOW_SIZE = 8 * BLOCK_SIZE; // how far the sender may run ahead of the receiver's disk
+export const MAX_FRAME_BYTES = CHUNK_SIZE + 64; // a full chunk plus header and GCM tag
+export const MAX_PENDING_FRAMES = WINDOW_SIZE / CHUNK_SIZE + 16; // a full window plus control frames
+export const PROTOCOL_VERSION = 3; // both devices must run the same one
 export const HIGH_WATER_MARK = 1024 * 1024; // 1 MB DataChannel backpressure threshold
 export const HANDSHAKE_TIMEOUT_MS = 15_000; // Auto-clear stalled pre-consent offers after 15s
 export const CONFIRM_TIMEOUT_MS = 120_000; // Time for the sender to compare codes and confirm
-export const ACK_TIMEOUT_MS = 15_000; // Wait up to 15s for receiver SHA-256 ACK
+export const STALL_TIMEOUT_MS = 120_000; // Give up when nothing moves for this long
+export const HEARTBEAT_MS = 10_000; // The receiver says it is alive while its disk is busy
 
 export const FRAME = {
   META: 1,
@@ -17,6 +23,7 @@ export const FRAME = {
   CANCEL: 6,
   ACK: 7,
   PROOF: 8,
+  CREDIT: 9,
 };
 
 /** Serialize async tasks in strict FIFO order so out-of-order WebCrypto completions cannot race. */
@@ -123,7 +130,7 @@ export function detectDevice(ua = '') {
 export function formatBytes(n) {
   const num = Number(n) || 0;
   if (num < 1024) return `${num} B`;
-  const units = ['KB', 'MB', 'GB'];
+  const units = ['KB', 'MB', 'GB', 'TB', 'PB'];
   let val = num / 1024;
   let i = 0;
   while (val >= 1024 && i < units.length - 1) {

@@ -4,7 +4,8 @@
 
 // RFC 4648 Base32 alphabet (32 chars = 5 bits/char, power of 2 -> zero modulo bias).
 const SAS_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-const HEADER_BYTES = 9; // 1B kind + 4B sender nonce prefix + 4B chunk sequence
+const HEADER_BYTES = 13; // 1B kind + 4B sender nonce prefix + 8B frame sequence
+export const FRAMES_PER_KEY = 2 ** 22; // a fresh AES key every 64 GB of 16 KB chunks
 
 function compareBytes(a, b) {
   const len = Math.min(a.length, b.length);
@@ -116,23 +117,13 @@ export async function deriveSession(myPrivateKey, myPubRaw, peerPubRaw, role, dt
   );
 
   const enc = new TextEncoder();
-  const deriveDirKey = info => crypto.subtle.deriveKey(
-    { name: 'HKDF', hash: 'SHA-256', salt: transcriptHash, info: enc.encode(info) },
+  const sendToRecvKey = { base: hkdfBase, salt: transcriptHash, info: 'kapadia-drop-send-to-recv-v3', epoch: -1, key: null };
+  const recvToSendKey = { base: hkdfBase, salt: transcriptHash, info: 'kapadia-drop-recv-to-send-v3', epoch: -1, key: null };
+  const sasBits = await crypto.subtle.deriveBits(
+    { name: 'HKDF', hash: 'SHA-256', salt: transcriptHash, info: enc.encode('kapadia-drop-sas-v3') },
     hkdfBase,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt'],
+    40, // 8 * 5 bits = 40 bits exact (zero modulo bias)
   );
-
-  const [sendToRecvKey, recvToSendKey, sasBits] = await Promise.all([
-    deriveDirKey('kapadia-drop-send-to-recv-v2'),
-    deriveDirKey('kapadia-drop-recv-to-send-v2'),
-    crypto.subtle.deriveBits(
-      { name: 'HKDF', hash: 'SHA-256', salt: transcriptHash, info: enc.encode('kapadia-drop-sas-v2') },
-      hkdfBase,
-      40, // 8 * 5 bits = 40 bits exact (zero modulo bias)
-    ),
-  ]);
 
   // Convert 40 bits (5 bytes) into 8 base32 characters formatted as XXXX-XXXX.
   const b = new Uint8Array(sasBits);
@@ -177,31 +168,51 @@ export async function verifyPairProof(secret, role, transcriptHash, proof) {
   return crypto.subtle.verify('HMAC', key, proof, message);
 }
 
+/** The AES key for a frame. Both sides move to the next key at the same frame number. */
+function keyForSeq(chain, seq) {
+  const epoch = Math.floor(seq / FRAMES_PER_KEY);
+  if (chain.epoch !== epoch) {
+    chain.epoch = epoch;
+    chain.key = crypto.subtle.deriveKey(
+      { name: 'HKDF', hash: 'SHA-256', salt: chain.salt, info: new TextEncoder().encode(`${chain.info}|${epoch}`) },
+      chain.base,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt'],
+    );
+  }
+  return chain.key;
+}
+
+/** Refuse a number that would round, since a repeated IV breaks AES-GCM. */
+function checkSeq(seq) {
+  if (!Number.isSafeInteger(seq) || seq < 0) throw new Error('invalid frame sequence');
+}
+
 function makeIv(prefix, seq) {
   const iv = new Uint8Array(12);
   iv.set(prefix, 0);
-  const view = new DataView(iv.buffer);
-  view.setUint32(4, 0, false);
-  view.setUint32(8, seq >>> 0, false);
+  new DataView(iv.buffer).setBigUint64(4, BigInt(seq), false);
   return iv;
 }
 
 /**
  * Encrypt a typed frame with AES-256-GCM.
- * Layout: [1B kind][4B prefix][4B seq][ciphertext + 16B GCM tag].
- * The 9-byte header is authenticated as AAD so kind/prefix/seq cannot be tampered with.
+ * Layout: [1B kind][4B prefix][8B seq][ciphertext + 16B GCM tag].
+ * The 13-byte header is authenticated as AAD so kind/prefix/seq cannot be tampered with.
  */
 export async function encryptFrame(key, prefix, seq, kind, payload) {
+  checkSeq(seq);
   const header = new Uint8Array(HEADER_BYTES);
   header[0] = kind & 0xff;
   header.set(prefix, 1);
-  new DataView(header.buffer).setUint32(5, seq >>> 0, false);
+  new DataView(header.buffer).setBigUint64(5, BigInt(seq), false);
 
   const iv = makeIv(prefix, seq);
   const body = payload instanceof Uint8Array ? payload : new Uint8Array(payload);
   const cipher = new Uint8Array(await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv, additionalData: header },
-    key,
+    await keyForSeq(key, seq),
     body,
   ));
 
@@ -222,7 +233,8 @@ export async function decryptFrame(key, frameBytes, expectedSeq = null) {
   const header = bytes.subarray(0, HEADER_BYTES);
   const kind = header[0];
   const prefix = header.subarray(1, 5);
-  const seq = new DataView(header.buffer, header.byteOffset, header.byteLength).getUint32(5, false);
+  const seq = Number(new DataView(header.buffer, header.byteOffset, header.byteLength).getBigUint64(5, false));
+  checkSeq(seq);
 
   if (expectedSeq !== null && seq !== expectedSeq) {
     throw new Error(`unexpected frame sequence: got ${seq}, expected ${expectedSeq}`);
@@ -232,17 +244,23 @@ export async function decryptFrame(key, frameBytes, expectedSeq = null) {
   const cipher = bytes.subarray(HEADER_BYTES);
   const plain = new Uint8Array(await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv, additionalData: header },
-    key,
+    await keyForSeq(key, seq),
     cipher,
   ));
 
   return { kind, seq, payload: plain };
 }
 
+export const toHex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+
 export async function sha256Hex(data) {
   const buf = data instanceof Uint8Array ? data : new Uint8Array(data);
-  const digest = await crypto.subtle.digest('SHA-256', buf);
-  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+  return toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', buf)));
+}
+
+/** Fingerprint of a file read in blocks: each step hashes the last result with the next block. Start with 32 zero bytes. */
+export async function chainHash(previous, block) {
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', concatBytes(previous, block)));
 }
 
 export function bytesToBase64(bytes) {

@@ -19,6 +19,12 @@ test('no unsafe DOM, evaluation, storage or logging in our scripts', () => {
   assert.deepEqual(offenders, []);
 });
 
+test('only file drop may use browser file storage, and nothing uses IndexedDB', () => {
+  const using = pattern => scripts.filter(f => !f.startsWith('v/') && pattern.test(readFileSync(`${root}js/${f}`, 'utf8'))).sort();
+  assert.deepEqual(using(/\bgetDirectory\b|\bcreateSyncAccessHandle\b|\bshowSaveFilePicker\b/), ['tools/drop/store-worker.js', 'tools/drop/store.js']);
+  assert.deepEqual(using(/\bindexedDB\b|\bcaches\s*\.\s*open\b/), []);
+});
+
 test('content security policy allows only our own scripts', () => {
   const policy = readFileSync(`${root}_headers`, 'utf8').match(/Content-Security-Policy:(.*)/)[1];
   const directives = Object.fromEntries(policy.split(';').map(d => d.trim().split(/\s+/)).map(([name, ...v]) => [name, v]));
