@@ -44,7 +44,9 @@ const ops = new Map(Object.entries({
 
 let tail = Promise.resolve();
 addEventListener('message', ({ data: { id, op, data } }) => {
-  tail = tail.then(() => ops.get(op)(data)).then(
+  const run = ops.get(op);
+  if (typeof run !== 'function') return;
+  tail = tail.then(() => run(data)).then(
     () => postMessage({ id }),
     err => postMessage({ id, error: { name: err.name, message: err.message } }),
   );
