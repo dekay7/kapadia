@@ -6,7 +6,7 @@ Rules for anyone, human or agent, changing kapadia.org. `README.md` has the layo
 
 - Same tools and URLs under `/<name>/` and `/api/`. `curl kapadia.org` keeps working.
 - Only necessary content. No headings that repeat the tool name, no intros, icons, emoji or animations.
-- One question per tool. `link`: is it safe to open. `scan`: how well is it secured, including email DNS records. `osint`: who is behind a username or address. `email`: is this message genuine. Do not repeat another tool's check or show its grade. Point to it with `related()`.
+- One question per tool. `link`: is it safe to open. `scan`: how well is it secured, including email DNS records. `osint`: where a person, username or address appears, and how to opt out. Names stay in the browser. `email`: is this message genuine. Do not repeat another tool's check or show its grade. Point to it with `related()`.
 - JavaScript only where a tool or the prompt needs it. No frameworks or bundler. `marked` is build time only.
 - Branch `master` is the live site. Do not push to it without the owner's approval.
 

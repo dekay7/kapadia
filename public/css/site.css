@@ -453,6 +453,7 @@ main form:not(.prompt) > label:not(.drop) + *, main form:not(.prompt) > legend +
 .kv dt { padding-right: 1.25rem; color: var(--dim); font-size: 0.875rem; }
 .kv dd { white-space: pre-wrap; font-variant-numeric: tabular-nums; }
 .kv dt:last-of-type, .kv dd:last-of-type { border-bottom: 0; }
+.broker-links { display: flex; flex-wrap: wrap; gap: 0.2rem 1.5rem; }
 
 .big { font-weight: 650; }
 

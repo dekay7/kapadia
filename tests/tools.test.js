@@ -7,7 +7,8 @@ import { decodeHtml, operations } from '../public/js/tools/encode.js';
 import * as meta from '../public/js/tools/meta.js';
 import { decode, pretty, times } from '../public/js/tools/jwt.js';
 import * as link from '../public/js/tools/link.js';
-import { detect, sortPlatforms } from '../public/js/tools/osint.js';
+import { details, detect, sortPlatforms } from '../public/js/tools/osint.js';
+import { BROKERS, brokerLinks, parsePerson, socialLinks } from '../public/js/tools/osint/people.js';
 import { dkimRow } from '../public/js/tools/scan.js';
 import { barParts, hasConverged, measureDownload, measureUpload, nextChunkSize, pingStats, rateClass, rateTag, serverTimeMs, steadyRate, uploadRate } from '../public/js/tools/speed.js';
 import { subnet } from '../public/js/tools/subnet.js';
@@ -168,8 +169,43 @@ test('osint: input type is detected', () => {
     'mailto:a@b.example': ['email', 'a@b.example'],
     '@someone': ['username', 'someone'],
     'octocat': ['username', 'octocat'],
+    'Jane Doe': ['name', 'Jane Doe'],
+    'jane doe, chicago, il': ['name', 'jane doe, chicago, il'],
   };
   for (const [input, [mode, target]] of Object.entries(cases)) assert.deepEqual(detect(input), { mode, target }, input);
+});
+
+test('osint: names and places are parsed', () => {
+  const read = text => { const p = parsePerson(text); return [p.first, p.last, p.city, p.code]; };
+  assert.deepEqual(read('Jane Doe'), ['Jane', 'Doe', '', '']);
+  assert.deepEqual(read('jane q doe jr, St. Louis, Missouri'), ['jane', 'doe', 'St Louis', 'MO']);
+  assert.deepEqual(read('jane doe, chicago il'), ['jane', 'doe', 'chicago', 'IL']);
+  assert.deepEqual(read('jane doe, west virginia'), ['jane', 'doe', '', 'WV']);
+  assert.deepEqual(read('jane doe, new york, ny'), ['jane', 'doe', 'new york', 'NY']);
+  for (const bad of ['jane', '', 'jane doe, chicago', 'jane !!!']) assert.throws(() => parsePerson(bad), bad);
+});
+
+test('osint: people-search links stay on the site they name', () => {
+  const byName = person => Object.fromEntries(brokerLinks(person).map(b => [b.name, b]));
+  const chicago = byName(parsePerson('john smith, chicago, il'));
+  assert.equal(chicago.USPhoneBook.url, 'https://www.usphonebook.com/john-smith/illinois/chicago');
+  assert.equal(chicago.Spokeo.url, 'https://www.spokeo.com/John-Smith/Illinois/Chicago');
+  assert.equal(chicago.TruePeopleSearch.url, 'https://www.truepeoplesearch.com/results?name=john%20smith&citystatezip=chicago%2C%20IL');
+  assert.equal(chicago.PeopleFinders.filled, false);
+  assert.equal(chicago.Radaris.url, 'https://radaris.com/p/John/Smith/');
+  assert.equal(details({ fullName: 'Jane', bio: null, followers: 0 }), 'full name: Jane, followers: 0');
+  // BeenVerified needs a state, so it falls back to its search page.
+  assert.equal(byName(parsePerson('John Smith')).BeenVerified.filled, false);
+
+  for (const input of ["José O'Neil-Ruiz, Winston-Salem, NC", '../../evil ?x=1#y&z, a/b, il', 'John Smith, IL', 'John Smith']) {
+    const person = parsePerson(input);
+    brokerLinks(person).forEach((b, i) => {
+      assert.equal(new URL(b.url).origin, new URL(BROKERS[i].home).origin, b.name);
+      assert.equal(new URL(b.optOut).protocol, 'https:', b.name);
+      assert.doesNotMatch(new URL(b.url).pathname, /undefined|null|\/\/|\.\./, `${b.name}: ${b.url}`);
+    });
+    for (const [name, url] of socialLinks(person)) assert.equal(new URL(url).protocol, 'https:', name);
+  }
 });
 
 test('osint: a failed lookup is never "not found"', () => {

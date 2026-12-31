@@ -91,7 +91,7 @@ export const API_REFERENCE = {
   },
   '/api/osint': {
     title: 'Username and email lookup',
-    about: 'Searches public sources for a username, or checks the mail setup behind an email address.',
+    about: 'Checks social and developer sites for a username, or checks the mail setup behind an email address.',
     examples: ['?mode=username&target=octocat', '?mode=email&target=hello%40github.com'],
     sample: {
       mode: 'email', target: 'hello@github.com', timestamp: '2026-12-30T19:00:52.130Z',
@@ -104,7 +104,7 @@ export const API_REFERENCE = {
     },
     fields: [
       ['mode, target, timestamp', 'what was looked up and when'],
-      ['data.platforms', 'username mode: github, gitlab, hackernews, dockerhub and npm, each with found, data, profileUrl and sometimes error or note. when error is present, found: false does not mean the account is missing'],
+      ['data.platforms', 'username mode: one entry per site, such as instagram, tiktok, x, youtube or github, each with found, data, profileUrl and sometimes error or note. when error is present, found: false does not mean the account is missing. linkedin and reddit always return an error because they block automated checks'],
       ['data.mx, data.mailProvider', 'email mode: mail servers and the likely provider'],
       ['data.isDisposable, data.isFreeProvider', 'email mode: throwaway or free consumer domain'],
       ['data.acceptsMail, data.hasMailRecords, data.domainHasWebsite', 'email mode: what the domain is set up for'],

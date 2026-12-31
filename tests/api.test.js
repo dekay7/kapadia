@@ -220,6 +220,38 @@ test('osint: rejects ip and domain modes (moved to /api/scan)', async () => {
   assert.equal((await call(osint, { mode: 'domain', target: 'example.com' })).status, 400);
 });
 
+test('osint: social sites only say "not found" when the site does', async () => {
+  const page = title => () => new Response(`<html><head><title>x</title><meta property="og:title" content="${title}"></head>`);
+  const reply = (status, body = '') => () => new Response(body, { status });
+  sites['https://www.instagram.com/jane/'] = page('Jane &amp; Co (@jane) \u2022 Instagram photos and videos');
+  sites['https://www.threads.com/@jane'] = redirect('https://www.threads.com/login/?next=x');
+  sites['https://www.facebook.com/jane'] = redirect('https://www.facebook.com/Jane/');
+  sites['https://www.tiktok.com/oembed?url=https%3A%2F%2Fwww.tiktok.com%2F%40jane'] = () => Response.json({ author_name: 'Jane' });
+  sites['https://publish.x.com/oembed?url=https%3A%2F%2Fx.com%2Fjane'] = reply(404);
+  sites['https://www.youtube.com/@jane'] = reply(429);
+  sites['https://www.snapchat.com/@jane'] = reply(404);
+  sites['https://www.twitch.tv/jane'] = page('Twitch');
+  sites['https://t.me/jane'] = page('Telegram: Contact @jane');
+
+  const { platforms } = (await call(osint, { mode: 'username', target: 'jane' })).body.data;
+  assert.deepEqual([platforms.instagram.found, platforms.instagram.data.name], [true, 'Jane & Co']);
+  assert.equal(platforms.facebook.found, true);
+  assert.equal(platforms.tiktok.data.name, 'Jane');
+  for (const id of ['x', 'snapchat']) assert.deepEqual([platforms[id].found, platforms[id].error], [false, undefined], id);
+  // Login walls, generic pages, rate limits and network errors are not answers.
+  for (const id of ['threads', 'youtube', 'twitch', 'telegram', 'pinterest', 'linkedin', 'reddit']) {
+    assert.equal(platforms[id].found, false, id);
+    assert.ok(platforms[id].error, id);
+  }
+  assert.ok(!requested.some(url => /linkedin|reddit/.test(url)));
+});
+
+test('osint: a facebook login redirect is not a profile', async () => {
+  sites['https://www.facebook.com/jane'] = redirect('https://www.facebook.com/login/?next=x');
+  const { facebook } = (await call(osint, { mode: 'username', target: 'jane' })).body.data.platforms;
+  assert.deepEqual([facebook.found, Boolean(facebook.error)], [false, true]);
+});
+
 test('scan: reverse dns tells a failed lookup from no name (IPv4 and IPv6)', async () => {
   const reverse = async target => (await call(scan, { target })).body.network.reverseDns;
   const name = '4.3.2.1.in-addr.arpa PTR';

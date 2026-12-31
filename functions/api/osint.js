@@ -1,6 +1,7 @@
 /**
  * GET /api/osint
- * People & Email OSINT Lookup — kapadia.org
+ * Username and email lookup for kapadia.org
+ * People-search links are built in the browser (public/js/tools/osint/people.js), so names never reach this endpoint.
  *
  * Query params:
  *   mode   = username | email
@@ -10,12 +11,13 @@
 import { dohLookup } from '../lib/doh.js';
 import { cors, corsOptions } from '../lib/cors.js';
 import { enforceRateLimit } from '../lib/rate-limit.js';
+import { checkSocial } from '../lib/social-profiles.js';
 
 export const meta = {
   path: '/api/osint',
   tool: 'osint',
   mcpName: 'osint_lookup',
-  summary: 'Look up public intelligence for a username (GitHub, GitLab, Hacker News, Docker Hub, npm) or an email address (mail provider, accepts mail, free or disposable). For a domain\'s SPF, DKIM, and DMARC use security_scan.',
+  summary: 'Check a username on social and developer sites (Instagram, Facebook, TikTok, X, YouTube, Threads, Snapchat, Pinterest, Twitch, Telegram, Bluesky, Mastodon, GitHub and others) or an email address (mail provider, accepts mail, free or disposable). For a domain\'s SPF, DKIM, and DMARC use security_scan.',
   returns: 'username or email intel',
   rateLimit: '5/min',
   params: [
@@ -27,7 +29,7 @@ export const meta = {
 
 const DEFAULT_HEADERS = { 'User-Agent': 'kapadia.org-osint/1.0 (https://kapadia.org/osint/)' };
 
-const PLATFORM_TIMEOUT_MS = 5000;
+const PLATFORM_TIMEOUT_MS = 9000;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -160,6 +162,7 @@ export async function checkUsername(username) {
     },
   ];
 
+  const social = checkSocial(username);
   const results = await Promise.allSettled(
     platforms.map(async (p) => {
       const res = await fetch(p.apiUrl, { headers: DEFAULT_HEADERS, signal: AbortSignal.timeout(PLATFORM_TIMEOUT_MS) });
@@ -188,7 +191,7 @@ export async function checkUsername(username) {
 
   const isTimedOut = (r) => r?.name === 'TimeoutError' || r?.name === 'AbortError';
 
-  const output = {};
+  const output = await social;
   results.forEach((r, i) => {
     const { id, label, profileUrl } = platforms[i];
     if (r.status === 'fulfilled') {

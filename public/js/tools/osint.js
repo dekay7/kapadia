@@ -1,10 +1,12 @@
 import { $, api, el, kv, link, metricGrid, onArg, onRun, related, sec, verdictCard } from '../lib.js';
+import { brokerLinks, parsePerson, socialLinks } from './osint/people.js';
 
 /** What to look up: { mode, target }. mode "auto" works it out from the input. */
 export function detect(input, mode = 'auto') {
   let text = String(input ?? '').trim().replace(/^mailto:/i, '');
   if (mode === 'auto') {
-    mode = text.indexOf('@') > 0 ? 'email' : 'username';
+    if (text.indexOf('@') > 0) mode = 'email';
+    else mode = /[\s,]/.test(text) ? 'name' : 'username';
   }
   if (mode === 'username') text = text.replace(/^@/, '');
   return { mode, target: text };
@@ -21,31 +23,58 @@ export function sortPlatforms(platforms) {
 }
 
 const note = (text, cls = 'dim') => el('p', cls, text);
-function platformRows(data) {
-  return Object.entries(data ?? {}).map(([key, value]) => {
-    if (value === null || value === undefined || value === '') return null;
-    const label = key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase();
-    if (typeof value === 'boolean') return [label, value ? 'yes' : 'no'];
-    return [label, /^https?:\/\//i.test(value) ? link(String(value)) : String(value)];
-  });
+/** Profile details as one line: "name: jane, followers: 12". */
+export function details(data) {
+  return Object.entries(data ?? {})
+    .filter(([, value]) => value !== null && value !== undefined && value !== '')
+    .map(([key, value]) => `${key.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()}: ${typeof value === 'boolean' ? (value ? 'yes' : 'no') : value}`)
+    .join(', ');
 }
 
 function showUsername({ username, platforms = {} }) {
   const { found, missing, failed } = sortPlatforms(platforms);
   return [
     metricGrid([
-      { label: 'sites checked', value: String(Object.keys(platforms).length) },
+      { label: 'sites checked', value: String(found.length + missing.length) },
       { label: 'profiles found', value: String(found.length), tone: found.length ? 'ok' : '' },
       { label: 'not found', value: String(missing.length) },
-      failed.length ? { label: 'could not check', value: String(failed.length), tone: 'warn' } : null,
+      failed.length ? { label: 'check yourself', value: String(failed.length), tone: 'warn' } : null,
     ]),
-    ...found.map(p => sec(`${p.label.toLowerCase()} @${username}`,
-      kv([['profile', link(p.profileUrl)], ...platformRows(p.data)]))),
+    found.length ? sec('profiles found',
+      note('the same username can belong to different people.'),
+      kv(found.map(p => {
+      const about = details(p.data);
+      return [p.label, el('div', '', link(p.profileUrl), about ? note(about) : null)];
+    }))) : null,
+    failed.length ? sec('check these yourself',
+      note('these sites gave no clear answer. open the link to see.'),
+      kv(failed.map(p => [p.label, el('span', '', link(p.profileUrl), ` (${p.timedOut ? 'timed out' : p.error})`)]))) : null,
     missing.length ? el('details', '',
       el('summary', '', `not found on ${missing.length} site${missing.length === 1 ? '' : 's'}`),
       kv(missing.map(p => [p.label, el('span', '', link(p.profileUrl), p.note ? ` (${p.note})` : null)]))) : null,
-    failed.length ? sec('could not check', kv(failed.map(p =>
-      [p.label, p.timedOut ? 'timed out' : p.error, 'warn']))) : null,
+  ];
+}
+
+const brokerRow = b => [b.name, el('div', '',
+  el('div', 'broker-links', link(b.url, b.filled ? 'search' : 'open site'), link(b.optOut, 'opt out')),
+  note(b.note))];
+
+function showPerson(person) {
+  const brokers = brokerLinks(person);
+  const filled = brokers.filter(b => b.filled);
+  const byHand = brokers.filter(b => !b.filled);
+  const place = [person.city, person.state].filter(Boolean).join(', ');
+  return [
+    kv([['name', `${person.first} ${person.last}`], ['place', place || 'anywhere in the US']]),
+    sec('people-search sites',
+      note('open search to see if they are listed, then opt out. each site sees the search you open.'),
+      kv(filled.map(brokerRow))),
+    sec('search these by hand', kv(byHand.map(brokerRow))),
+    sec('social profiles by name', kv(socialLinks(person).map(([name, url]) => [name, link(url, 'search')]))),
+    sec('remove from many places at once', kv([
+      ['California residents', link('https://privacy.ca.gov/drop/', 'one request to every registered data broker')],
+      ['Google results', link('https://myactivity.google.com/results-about-you', 'remove pages showing your contact details')],
+    ])),
   ];
 }
 
@@ -95,7 +124,8 @@ if (typeof document !== 'undefined') {
 
   onRun(form, async () => {
     const { mode, target } = detect(input.value, form.elements.mode.value);
-    if (!target) throw new Error('enter a username or email address');
+    if (!target) throw new Error('enter a name, username or email address');
+    if (mode === 'name') return showPerson(parsePerson(target));
     const json = await api('/api/osint', { mode, target });
     return [
       kv([

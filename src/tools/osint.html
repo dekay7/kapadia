@@ -1,19 +1,20 @@
 ---
 title: OSINT lookup
-desc: public info on a username or email
+desc: find a person, username or email
 group: look something up
 order: 11
-note: looked up from our server, so outside services never see your ip. nothing is logged by me.
+note: names stay in your browser until you open a link. usernames and emails are looked up from our server.
 ---
 <form id="form" class="tool-panel">
-  <label for="target">username or email address</label>
+  <label for="target">name, username or email address</label>
   <div class="row">
-    <input id="target" type="text" placeholder="username or name@example.com" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <input id="target" type="text" placeholder="jane doe, chicago, il" autocomplete="off" autocapitalize="none" spellcheck="false">
     <button type="submit">look up</button>
   </div>
   <fieldset class="pick">
     <legend class="sr-only">look up as</legend>
     <label><input type="radio" name="mode" value="auto" checked>auto</label>
+    <label><input type="radio" name="mode" value="name">name</label>
     <label><input type="radio" name="mode" value="username">username</label>
     <label><input type="radio" name="mode" value="email">email</label>
   </fieldset>
