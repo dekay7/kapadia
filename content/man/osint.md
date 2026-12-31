@@ -18,7 +18,7 @@ Type one of these and click **look up**. The tool works out which one it is, or 
 
 You get a list of US people-search sites (data brokers), each with two links:
 
-- **search** opens that site's results with the name filled in. **open site** means you type the name there.
+- **search** opens that site's results with the name filled in. Social Catfish says **open site** instead, because its results cannot be linked to. BeenVerified does too unless you add a state.
 - **opt out** opens the site's own removal form.
 
 Open the search first. Many forms ask for the link to your listing. Use a separate email address for opt outs, and check again after a few months, because listings can come back.

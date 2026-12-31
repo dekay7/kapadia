@@ -191,7 +191,19 @@ test('osint: people-search links stay on the site they name', () => {
   assert.equal(chicago.USPhoneBook.url, 'https://www.usphonebook.com/john-smith/illinois/chicago');
   assert.equal(chicago.Spokeo.url, 'https://www.spokeo.com/John-Smith/Illinois/Chicago');
   assert.equal(chicago.TruePeopleSearch.url, 'https://www.truepeoplesearch.com/results?name=john%20smith&citystatezip=chicago%2C%20IL');
-  assert.equal(chicago.PeopleFinders.filled, false);
+  for (const [name, url] of Object.entries({
+    'USA People Search': 'https://www.usa-people-search.com/name/john-smith/chicago-il',
+    'PeopleFinders': 'https://www.peoplefinders.com/name/john-smith/il',
+    'FamilyTreeNow': 'https://www.familytreenow.com/search/people/results?first=john&last=smith&citystatezip=chicago%2C%20IL',
+    'Cyber Background Checks': 'https://www.cyberbackgroundchecks.com/people/john-smith/il/chicago',
+    'Smart Background Checks': 'https://www.smartbackgroundchecks.com/people/john-smith/chicago/il',
+    'SearchPeopleFree': 'https://www.searchpeoplefree.com/find/john-smith/il/chicago',
+    'PeopleSearchNow': 'https://www.peoplesearchnow.com/person/john-smith_chicago_il',
+    'CheckPeople': 'https://checkpeople.com/name/John-Smith',
+    'UnMask': 'https://unmask.com/John-Smith/IL-Chicago/',
+  })) assert.equal(chicago[name].url, url);
+  assert.equal(byName(parsePerson('john smith, silver spring, md')).UnMask.url, 'https://unmask.com/John-Smith/MD-Silver_Spring/');
+  assert.deepEqual(Object.values(chicago).filter(b => !b.filled).map(b => b.name), ['Social Catfish']);
   assert.equal(chicago.Radaris.url, 'https://radaris.com/p/John/Smith/');
   assert.equal(details({ fullName: 'Jane', bio: null, followers: 0 }), 'full name: Jane, followers: 0');
   // BeenVerified needs a state, so it falls back to its search page.

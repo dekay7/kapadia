@@ -51,7 +51,7 @@ const cityState = p => (p.city ? `${cap(p.city)}-${p.code}` : p.code);
 
 /**
  * People-search sites. search(person) opens results with the name filled in.
- * Sites without it have no link format we could confirm, so home is opened instead.
+ * Social Catfish has none, because its results need a one-time token, so its search page is opened instead.
  */
 export const BROKERS = [
   {
@@ -88,6 +88,7 @@ export const BROKERS = [
   },
   {
     name: 'USA People Search', home: 'https://www.usa-people-search.com/',
+    search: p => `https://www.usa-people-search.com/name/${lowName(p)}${p.code ? `/${[low(p.city), p.code.toLowerCase()].filter(Boolean).join('-')}` : ''}`,
     optOut: 'https://www.usa-people-search.com/removal', note: 'needs an email',
   },
   {
@@ -120,16 +121,54 @@ export const BROKERS = [
     search: p => `https://www.idcrawl.com/${lowName(p)}`,
     optOut: 'https://www.idcrawl.com/remove-my-information', note: 'collects social profiles',
   },
-  { name: 'PeopleFinders', home: 'https://www.peoplefinders.com/', optOut: 'https://www.peoplefinders.com/opt-out', note: 'asks for address, phone and date of birth' },
-  { name: 'FamilyTreeNow', home: 'https://www.familytreenow.com/', optOut: 'https://www.familytreenow.com/optout', note: 'shows relatives' },
-  { name: 'Cyber Background Checks', home: 'https://www.cyberbackgroundchecks.com/', optOut: 'https://www.cyberbackgroundchecks.com/removal', note: 'needs the listing link and an email' },
-  { name: 'Smart Background Checks', home: 'https://www.smartbackgroundchecks.com/', optOut: 'https://www.smartbackgroundchecks.com/optout', note: 'needs an email' },
-  { name: 'SearchPeopleFree', home: 'https://www.searchpeoplefree.com/', optOut: 'https://www.searchpeoplefree.com/opt-out', note: 'needs an email' },
-  { name: 'PeopleSearchNow', home: 'https://www.peoplesearchnow.com/', optOut: 'https://www.peoplesearchnow.com/opt-out', note: 'needs an email' },
-  { name: 'CheckPeople', home: 'https://checkpeople.com/', optOut: 'https://checkpeople.com/opt-out', note: 'asks for date of birth' },
-  { name: 'UnMask', home: 'https://unmask.com/', optOut: 'https://unmask.com/opt-out/', note: 'needs an email' },
-  { name: 'Social Catfish', home: 'https://socialcatfish.com/', optOut: 'https://socialcatfish.com/opt-out/', note: 'needs the listing link and an email' },
-  { name: 'MyLife', home: 'https://www.mylife.com/', optOut: 'https://www.mylife.com/privacyrequest', note: 'may ask for ID. privacy@mylife.com is the alternative' },
+  {
+    name: 'PeopleFinders', home: 'https://www.peoplefinders.com/',
+    search: p => `https://www.peoplefinders.com/name/${lowName(p)}${p.code ? `/${p.code.toLowerCase()}` : ''}`,
+    optOut: 'https://www.peoplefinders.com/opt-out', note: 'asks for address, phone and date of birth',
+  },
+  {
+    name: 'FamilyTreeNow', home: 'https://www.familytreenow.com/',
+    search: p => `https://www.familytreenow.com/search/people/results?first=${enc(p.first)}&last=${enc(p.last)}${p.code
+      ? `&citystatezip=${enc(p.city ? `${p.city}, ${p.code}` : p.state)}` : ''}`,
+    optOut: 'https://www.familytreenow.com/optout', note: 'shows relatives',
+  },
+  {
+    name: 'Cyber Background Checks', home: 'https://www.cyberbackgroundchecks.com/',
+    search: p => `https://www.cyberbackgroundchecks.com/people/${[lowName(p), p.code.toLowerCase(), low(p.city)].filter(Boolean).join('/')}`,
+    optOut: 'https://www.cyberbackgroundchecks.com/removal', note: 'needs the listing link and an email',
+  },
+  {
+    name: 'Smart Background Checks', home: 'https://www.smartbackgroundchecks.com/',
+    search: p => `https://www.smartbackgroundchecks.com/people/${[lowName(p), low(p.city), p.code.toLowerCase()].filter(Boolean).join('/')}`,
+    optOut: 'https://www.smartbackgroundchecks.com/optout', note: 'needs an email',
+  },
+  {
+    name: 'SearchPeopleFree', home: 'https://www.searchpeoplefree.com/',
+    search: p => `https://www.searchpeoplefree.com/find/${[lowName(p), p.code.toLowerCase(), low(p.city)].filter(Boolean).join('/')}`,
+    optOut: 'https://www.searchpeoplefree.com/opt-out', note: 'needs an email',
+  },
+  {
+    name: 'PeopleSearchNow', home: 'https://www.peoplesearchnow.com/',
+    search: p => `https://www.peoplesearchnow.com/person/${lowName(p)}${p.city ? `_${low(p.city)}_${p.code.toLowerCase()}` : ''}`,
+    optOut: 'https://www.peoplesearchnow.com/opt-out', note: 'needs an email',
+  },
+  {
+    name: 'CheckPeople', home: 'https://checkpeople.com/',
+    search: p => `https://checkpeople.com/name/${capName(p)}`,
+    optOut: 'https://checkpeople.com/opt-out', note: 'asks for date of birth',
+  },
+  {
+    name: 'UnMask', home: 'https://unmask.com/',
+    search: p => `https://unmask.com/${capName(p)}/${p.code ? `${[p.code, cap(p.city).replaceAll('-', '_')].filter(Boolean).join('-')}/` : ''}`,
+    optOut: 'https://unmask.com/opt-out/', note: 'needs an email',
+  },
+  { name: 'Social Catfish', home: 'https://socialcatfish.com/people-search/', optOut: 'https://socialcatfish.com/opt-out/', note: 'needs the listing link and an email' },
+  {
+    name: 'MyLife', home: 'https://www.mylife.com/',
+    search: p => `https://www.mylife.com/pub-multisearch.pubview?searchFirstName=${enc(p.first)}&searchLastName=${enc(p.last)}${p.code
+      ? `&searchLocation=${enc([p.city, p.code].filter(Boolean).join(', '))}` : ''}`,
+    optOut: 'https://www.mylife.com/privacyrequest', note: 'may ask for ID. privacy@mylife.com is the alternative',
+  },
 ];
 
 /** Where to look for one person: [{ name, url, filled, optOut, note }]. filled: the name is already in the link. */

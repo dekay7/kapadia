@@ -61,15 +61,12 @@ const brokerRow = b => [b.name, el('div', '',
 
 function showPerson(person) {
   const brokers = brokerLinks(person);
-  const filled = brokers.filter(b => b.filled);
-  const byHand = brokers.filter(b => !b.filled);
   const place = [person.city, person.state].filter(Boolean).join(', ');
   return [
     kv([['name', `${person.first} ${person.last}`], ['place', place || 'anywhere in the US']]),
     sec('people-search sites',
       note('open search to see if they are listed, then opt out. each site sees the search you open.'),
-      kv(filled.map(brokerRow))),
-    sec('search these by hand', kv(byHand.map(brokerRow))),
+      kv(brokers.map(brokerRow))),
     sec('social profiles by name', kv(socialLinks(person).map(([name, url]) => [name, link(url, 'search')]))),
     sec('remove from many places at once', kv([
       ['California residents', link('https://privacy.ca.gov/drop/', 'one request to every registered data broker')],
