@@ -2,6 +2,7 @@
  * Public profile checks on social sites, without a login.
  * Each check returns { found, data?, error? }. error means the site gave no
  * clear answer, so found: false must not be read as "no such account".
+ * Instagram and Facebook usually show Cloudflare's servers a generic page.
  */
 
 const HEADERS = {
@@ -11,7 +12,7 @@ const HEADERS = {
 const TIMEOUT_MS = 9000;
 const MAX_HEAD_BYTES = 64 * 1024;
 
-const UNCLEAR = 'no public profile shown';
+const UNCLEAR = 'no clear answer';
 const missing = { found: false };
 const unclear = (error = UNCLEAR) => ({ found: false, error });
 const found = (name) => ({ found: true, data: name ? { name } : null });

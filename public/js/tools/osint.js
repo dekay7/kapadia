@@ -47,7 +47,7 @@ function showUsername({ username, platforms = {} }) {
       return [p.label, el('div', '', link(p.profileUrl), about ? note(about) : null)];
     }))) : null,
     failed.length ? sec('check these yourself',
-      note('these sites gave no clear answer. open the link to see.'),
+      note('the account may exist. open the link to see.'),
       kv(failed.map(p => [p.label, el('span', '', link(p.profileUrl), ` (${p.timedOut ? 'timed out' : p.error})`)]))) : null,
     missing.length ? el('details', '',
       el('summary', '', `not found on ${missing.length} site${missing.length === 1 ? '' : 's'}`),

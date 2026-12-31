@@ -33,7 +33,7 @@ Checks social and developer sites for a public profile.
 
 - **found** means the site shows a public profile with that username. It may belong to someone else.
 - **not found** means the site said there is no such account.
-- **check yourself** means the site gave no clear answer. LinkedIn and Reddit always appear here because they block automated checks.
+- **check yourself** means the site gave no clear answer. The account may still exist. LinkedIn and Reddit always appear here because they block automated checks, and Instagram and Facebook usually do.
 
 ## Privacy
 
