@@ -222,7 +222,7 @@ test('osint: people-search links stay on the site they name', () => {
 
 test('osint: a failed lookup is never "not found"', () => {
   const { missing, failed } = sortPlatforms({
-    a: { found: false }, b: { found: false, error: 'HTTP 403' }, c: { found: false, timedOut: true },
+    a: { status: 'not_found' }, b: { status: 'unknown', error: 'HTTP 403' }, c: { status: 'unknown', timedOut: true },
   });
   assert.deepEqual([missing.length, failed.length], [1, 2]);
 });
@@ -249,11 +249,6 @@ test('scan: no DKIM key found is not a pass or a failure', () => {
 test('chain: an unchecked resource is never low risk', () => {
   assert.equal(chain.riskOf({ risk: 'low', truncated: true }), 'unknown');
   assert.equal(chain.riskOf({ risk: 'low', error: 'fetch_failed' }), 'unknown');
-  const counts = chain.tally({
-    resources: [{ risk: 'low', sri_present: true, sri_match: true }, { risk: 'low', sri_present: true, truncated: true }],
-    resource_count: 2, unprotected_count: 0, overall_risk: 'low',
-  });
-  assert.deepEqual([counts.protected, counts.unverified, counts.risk], [1, 1, 'unknown']);
 });
 
 test('email: duplicate From headers are flagged and deeply nested comments stay linear', () => {

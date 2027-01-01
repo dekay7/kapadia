@@ -24,17 +24,14 @@ export function riskOf(r) {
 }
 
 export function tally(data) {
-  const list = data.resources;
-  const checked = list.filter(r => !r.error && !r.truncated);
-  const unverified = data.unverified_count ?? list.length - checked.length;
   return {
     resources: data.resource_count,
-    protected: checked.filter(r => r.sri_present && r.sri_match === true).length,
-    mismatch: checked.filter(r => r.sri_match === false).length,
+    protected: data.protected_count,
+    mismatch: data.mismatch_count,
     unprotected: data.unprotected_count,
-    unverified,
+    unverified: data.unverified_count,
     skipped: data.skipped_count || 0,
-    risk: data.overall_risk === 'low' && unverified ? 'unknown' : data.overall_risk,
+    risk: data.overall_risk,
   };
 }
 

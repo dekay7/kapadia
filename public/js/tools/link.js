@@ -34,11 +34,8 @@ function summary(data) {
   const unverified = data.verified === false || data.score === null;
   const hops = data.hops?.length ?? 0;
   const redirects = data.hops?.filter(h => h.status >= 300 && h.status < 400).length ?? 0;
-  // Without a VirusTotal answer a good grade is only half a check, so it is not shown as a pass.
-  const vt = data.intel?.virustotal;
-  const partial = GRADE_TAG[data.grade] === 'PASS' && !(vt?.ok && vt.found && vt.total);
-  const cls = partial ? 'warn' : GRADE_CLASS[data.grade] || '';
-  const badge = partial ? 'PARTIAL' : GRADE_TAG[data.grade] || '';
+  const cls = data.partial ? 'warn' : GRADE_CLASS[data.grade] || '';
+  const badge = data.partial ? 'PARTIAL' : GRADE_TAG[data.grade] || '';
   const meta = `${hops} hop${hops === 1 ? '' : 's'}, ${redirects} redirect${redirects === 1 ? '' : 's'}`;
   if (unverified) {
     return verdictCard({

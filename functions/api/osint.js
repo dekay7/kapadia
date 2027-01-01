@@ -203,6 +203,11 @@ export async function checkUsername(username) {
     }
   });
 
+  // A failed lookup is "unknown", never "not_found".
+  for (const p of Object.values(output)) {
+    p.status = p.found ? 'found' : p.error || p.timedOut ? 'unknown' : 'not_found';
+  }
+
   return { username, platforms: output };
 }
 
@@ -257,7 +262,12 @@ export async function checkEmail(email) {
   ]);
   const isFreeProvider = freeProviders.has(domain);
 
+  // "0 ." is a null MX: the domain says it takes no mail.
+  let mailStatus = 'no_mx';
+  if (mx.length) mailStatus = mx.some(r => r.exchange) ? 'active' : 'refuses_all';
+
   return {
+    mailStatus,
     email,
     localPart,
     domain,

@@ -461,7 +461,7 @@ function computeScore({
   const unverified = unverifiedReason(hops);
   if (unverified) {
     if (finalHop?.error) signals.push({ level: 'high', reason: finalHop.error, deduction: 0 });
-    return { verified: false, score: null, grade: null, verdict: `${threat === 'malicious' ? 'Flagged as malicious. ' : ''}Unverified: ${unverified}`, signals };
+    return { verified: false, partial: false, score: null, grade: null, verdict: `${threat === 'malicious' ? 'Flagged as malicious. ' : ''}Unverified: ${unverified}`, signals };
   }
 
   score = Math.max(0, Math.min(100, score));
@@ -472,7 +472,9 @@ function computeScore({
   else if (score >= 30) { grade = 'D'; verdict = 'Suspicious'; }
   else                  { grade = 'F'; verdict = 'High risk'; }
 
-  return { verified: true, score, grade, verdict, signals };
+  // Without a VirusTotal answer a good grade is only half a check, not a pass.
+  const partial = score >= 70 && !(virustotal?.ok && virustotal.found && virustotal.total);
+  return { verified: true, partial, score, grade, verdict, signals };
 }
 
 // ── Handlers ──────────────────────────────────────────────────────────────────

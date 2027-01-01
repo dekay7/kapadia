@@ -428,6 +428,8 @@ export async function onRequestGet(context) {
     resource_count: resources.length,
     unprotected_count: unprotectedCount,
     unverified_count: unverifiedCount,
+    protected_count: resources.filter(r => r.sri_present && r.sri_match === true && !r.error && !r.truncated).length,
+    mismatch_count: resources.filter(r => r.sri_match === false && !r.error && !r.truncated).length,
     skipped_count: found.skipped,
     has_auth_form: sensitivity.hasAuthForm,
     has_payment_form: sensitivity.hasPaymentForm,

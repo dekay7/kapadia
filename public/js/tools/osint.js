@@ -16,9 +16,9 @@ export function detect(input, mode = 'auto') {
 export function sortPlatforms(platforms) {
   const all = Object.values(platforms);
   return {
-    found: all.filter(p => p.found),
-    missing: all.filter(p => !p.found && !p.timedOut && !p.error),
-    failed: all.filter(p => !p.found && (p.timedOut || p.error)),
+    found: all.filter(p => p.status === 'found'),
+    missing: all.filter(p => p.status === 'not_found'),
+    failed: all.filter(p => p.status === 'unknown'),
   };
 }
 
@@ -77,14 +77,13 @@ function showPerson(person) {
 
 function showEmail(data) {
   const mx = data.mx ?? [];
-  // "0 ." is a null MX: the domain says it takes no mail.
-  const nullMx = mx.length > 0 && mx.every(r => !r.exchange);
+  const nullMx = data.mailStatus === 'refuses_all';
   let website = ['website', data.domainHasWebsite ? 'has an a record' : 'no a record'];
   if (data.domainHasWebsite === null) website = ['website', 'could not check', 'warn'];
 
   let mailServer = data.acceptsMail ? 'no mx records, so mail goes to the website address' : 'no mx records';
   if (nullMx) mailServer = 'refuses all mail (null mx)';
-  else if (data.hasMailRecords) mailServer = 'configured';
+  else if (data.mailStatus === 'active') mailServer = 'configured';
 
   const tone = data.isDisposable || mailServer !== 'configured' ? 'warn' : 'ok';
   const badge = data.isDisposable ? 'DISPOSABLE' : mailServer === 'configured' ? 'ACTIVE' : 'WARN';

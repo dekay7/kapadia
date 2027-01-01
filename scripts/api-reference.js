@@ -49,7 +49,7 @@ export const API_REFERENCE = {
       finalUrl: 'https://example.com/', finalHostname: 'example.com', hasDowngrade: false, domainChanges: 0,
       domain: { registrar: 'RESERVED-Internet Assigned Numbers Authority', registered: '1995-08-14T04:00:00Z', expires: '2027-08-13T04:00:00Z' },
       dns: { a: ['104.20.23.154'], aaaa: ['2606:4700:10::ac42:93f3'] },
-      verified: true, score: 100, grade: 'A', verdict: 'Looks safe',
+      verified: true, partial: false, score: 100, grade: 'A', verdict: 'Looks safe',
       signals: [{ level: 'ok', reason: 'Not flagged by any of 92 security vendors (VirusTotal)', deduction: 0 }],
     },
     fields: [
@@ -61,6 +61,7 @@ export const API_REFERENCE = {
       ['intel', 'VirusTotal result, when available'],
       ['verified', 'false when the destination could not be checked. score and grade are then null'],
       ['score, grade, verdict', 'score from 0 to 100, grade A, B, C, D, or F, and a short summary'],
+      ['partial', 'true when a good grade comes without a threat check. do not treat it as a pass'],
       ['signals', 'reasons for the score, each with level (ok, info, low, medium, high, or critical), reason, and deduction'],
       ['input', 'the URL you sent'],
     ],
@@ -72,7 +73,7 @@ export const API_REFERENCE = {
     examples: ['?url=https%3A%2F%2Fgetbootstrap.com'],
     sample: {
       url: 'https://getbootstrap.com', fetched_url: 'https://getbootstrap.com', truncated: false,
-      resource_count: 2, unprotected_count: 2, unverified_count: 0, skipped_count: 0,
+      resource_count: 2, unprotected_count: 2, unverified_count: 0, protected_count: 0, mismatch_count: 0, skipped_count: 0,
       has_auth_form: false, has_payment_form: false, overall_score: 20, overall_risk: 'medium',
       resources: [{
         src: 'https://cdn.carbonads.com/carbon.js', sri_present: false, sri_match: null,
@@ -85,6 +86,7 @@ export const API_REFERENCE = {
       ['fetched_url', 'the page that was read, after redirects'],
       ['truncated, skipped_count', 'whether part of the page or some files were left out'],
       ['resource_count, unprotected_count, unverified_count', 'files checked, files without an integrity hash, and files that could not be checked'],
+      ['protected_count, mismatch_count', 'files that match their integrity hash, and files that do not'],
       ['has_auth_form, has_payment_form', 'sensitive forms on the page, which raise the overall score'],
       ['overall_score, overall_risk', 'higher is riskier. risk is low, medium, high, critical, or unknown'],
       ['resources', 'one entry per file, with its hashes, integrity check, risk, and any error. npm_match is only set for cdnjs files'],
@@ -101,22 +103,22 @@ export const API_REFERENCE = {
         data: {
           username: 'octocat',
           platforms: {
-            x: { label: 'X', found: true, data: null, profileUrl: 'https://x.com/octocat' },
-            tiktok: { label: 'TikTok', found: false, data: null, profileUrl: 'https://www.tiktok.com/@octocat' },
-            instagram: { label: 'Instagram', found: false, data: null, profileUrl: 'https://www.instagram.com/octocat/', error: 'no clear answer' },
+            x: { label: 'X', status: 'found', found: true, data: null, profileUrl: 'https://x.com/octocat' },
+            tiktok: { label: 'TikTok', status: 'not_found', found: false, data: null, profileUrl: 'https://www.tiktok.com/@octocat' },
+            instagram: { label: 'Instagram', status: 'unknown', found: false, data: null, profileUrl: 'https://www.instagram.com/octocat/', error: 'no clear answer' },
             github: {
-              label: 'GitHub', found: true,
+              label: 'GitHub', status: 'found', found: true,
               data: { name: 'The Octocat', repos: 8, followers: 26949, created: '2011-01-25', location: 'San Francisco' },
               profileUrl: 'https://github.com/octocat',
             },
-            npm: { label: 'npm', found: false, data: null, profileUrl: 'https://www.npmjs.com/~octocat', note: 'no public packages' },
+            npm: { label: 'npm', status: 'not_found', found: false, data: null, profileUrl: 'https://www.npmjs.com/~octocat', note: 'no public packages' },
           },
         },
       }],
       ['email', {
         mode: 'email', target: 'hello@github.com', timestamp: '2026-12-30T19:00:52.130Z',
         data: {
-          email: 'hello@github.com', localPart: 'hello', domain: 'github.com',
+          mailStatus: 'active', email: 'hello@github.com', localPart: 'hello', domain: 'github.com',
           mx: [{ priority: 0, exchange: 'github-com.mail.protection.outlook.com', ttl: 300 }],
           mailProvider: 'Microsoft 365 / Outlook', isDisposable: false, isFreeProvider: false,
           acceptsMail: true, hasMailRecords: true, domainHasWebsite: true,
@@ -127,6 +129,8 @@ export const API_REFERENCE = {
       ['mode, target, timestamp', 'what was looked up and when'],
       ['data.username', 'username mode: the name that was checked'],
       ['data.platforms', 'username mode: one entry for each of these 22 sites: instagram, facebook, tiktok, x, youtube, threads, snapchat, pinterest, linkedin, reddit, twitch, telegram, bluesky, mastodon, tumblr, soundcloud, steam, github, gitlab, hackernews, dockerhub, and npm'],
+      ['status', 'in each site entry: found, not_found, or unknown. use this to decide what to show'],
+      ['data.mailStatus', 'email mode: active, refuses_all, or no_mx'],
       ['label, found, data, profileUrl', 'in each site entry. data holds public profile details when the site gives any, such as a name or follower count, and is otherwise null'],
       ['error, note, timedOut', 'only on some entries. when error is present, found: false does not mean the account is missing. linkedin and reddit always return an error because they block automated checks. for npm, found: false means no public packages, not that there is no account'],
       ['data.email, data.localPart, data.domain', 'email mode: what was checked'],

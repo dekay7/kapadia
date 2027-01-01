@@ -65,6 +65,9 @@ test('osint: the api reference lists exactly the sites that are checked', async 
   const listed = text.split(':').pop().replace(' and ', ' ').split(',').map(s => s.trim()).filter(Boolean);
   assert.deepEqual(listed.sort(), Object.keys(platforms).sort());
   assert.ok(text.includes(`${listed.length} sites`));
+  for (const p of Object.values(platforms)) {
+    assert.equal(p.status, p.found ? 'found' : p.error || p.timedOut ? 'unknown' : 'not_found');
+  }
 });
 
 test('leak: credential headers are never echoed back', async () => {

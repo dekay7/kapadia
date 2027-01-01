@@ -796,6 +796,15 @@ export function scoreScan({ kind, exposure, intel, web, dns }) {
       }
     }
 
+    // Reported without points, so grades do not change.
+    if (dns.dmarc?.strong && dns.dmarc.parsed?.subdomainPolicy === 'none') {
+      add('low', 'DMARC does not protect subdomains (sp=none)', 'mail faking a subdomain is not blocked');
+    }
+    const weakKeys = (dns.dkim?.found ?? []).filter(k => !k.revoked && k.keyBits && k.keyBits < 2048);
+    if (weakKeys.length) {
+      add('low', 'weak DKIM signing key (under 2048 bits)', weakKeys.map(k => `${k.selector}: ${k.keyBits}-bit`).join(', '));
+    }
+
     if (dns.mtaSts?.present && dns.tlsRpt?.present) {
       add('ok', 'MTA-STS and TLS-RPT configured');
     } else if (dns.mtaSts?.present) {
