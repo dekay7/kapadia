@@ -58,6 +58,15 @@ const PRIVATE = [
   'http://metadata.google.internal./', 'file:///etc/passwd',
 ];
 
+test('leak: credential headers are never echoed back', async () => {
+  const headers = {
+    authorization: 'a', 'proxy-authorization': 'b', cookie: 'c', accept: '*/*',
+    'cf-access-client-secret': 'd', 'cf-access-jwt-assertion': 'e',
+  };
+  const res = await leak({ request: new Request('https://kapadia.org/api/leak', { headers }), env: {} });
+  assert.deepEqual(Object.keys((await res.json()).headers), ['accept']);
+});
+
 test('link and chain refuse private targets without requesting them', async () => {
   for (const handler of [link, chain]) {
     for (const url of PRIVATE) assert.equal((await call(handler, { url })).status, 400, url);

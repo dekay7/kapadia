@@ -14,7 +14,7 @@ export const API_REFERENCE = {
     },
     fields: [
       ['ipv4, ipv6', 'your public addresses. either can be null'],
-      ['country, countryName, city, region, regionCode, postalCode', 'approximate location. any can be null'],
+      ['country, countryName, city, region, regionCode, postalCode', 'approximate location. any can be null. countryName is currently always null, so use country'],
       ['timezone, latitude, longitude', 'approximate time zone and coordinates'],
       ['asn, asOrganization', 'number and name of your network'],
       ['colo', 'the Cloudflare data centre that answered'],
@@ -32,7 +32,7 @@ export const API_REFERENCE = {
       TXT: [{ name: 'example.com', ttl: 300, data: '"v=spf1 -all"' }],
       CNAME: [],
       NS: [{ name: 'example.com', ttl: 75641, data: 'hera.ns.cloudflare.com.' }],
-      SOA: [],
+      SOA: [{ name: 'example.com', ttl: 1800, data: 'elliott.ns.cloudflare.com. dns.cloudflare.com. 2424224917 10000 2400 604800 1800' }],
     },
     fields: [
       ['A, AAAA, MX, TXT, CNAME, NS, SOA', 'lists of records, each with name, ttl (seconds), and data'],
@@ -42,7 +42,7 @@ export const API_REFERENCE = {
   },
   '/api/link': {
     title: 'Link inspector',
-    about: 'Follows a URL through up to 10 redirects and grades how risky it looks. The final hostname, never the full URL, may be checked with VirusTotal.',
+    about: 'Follows a URL through up to 10 addresses, including the first, and grades how risky it looks. The final hostname, never the full URL, may be checked with VirusTotal.',
     examples: ['?url=https%3A%2F%2Fexample.com'],
     sample: {
       input: 'https://example.com', hops: [{ url: 'https://example.com/', status: 200 }],
@@ -61,9 +61,10 @@ export const API_REFERENCE = {
       ['intel', 'VirusTotal result, when available'],
       ['verified', 'false when the destination could not be checked. score and grade are then null'],
       ['score, grade, verdict', 'score from 0 to 100, grade A, B, C, D, or F, and a short summary'],
-      ['signals', 'reasons for the score, each with level, reason and deduction'],
+      ['signals', 'reasons for the score, each with level (ok, info, low, medium, high, or critical), reason, and deduction'],
+      ['input', 'the URL you sent'],
     ],
-    errors: [[400, 'missing, invalid or private URL'], [429, 'too many requests']],
+    errors: [[400, 'missing or invalid URL, or a private address or internal name written in the URL. a name that only resolves to a private address returns 200 with verified set to false'], [429, 'too many requests']],
   },
   '/api/chain': {
     title: 'Supply chain audit',
@@ -80,14 +81,15 @@ export const API_REFERENCE = {
       timestamp: '2026-12-30T19:00:50.663Z',
     },
     fields: [
+      ['url, timestamp', 'the URL you sent and when it was checked'],
       ['fetched_url', 'the page that was read, after redirects'],
       ['truncated, skipped_count', 'whether part of the page or some files were left out'],
       ['resource_count, unprotected_count, unverified_count', 'files checked, files without an integrity hash, and files that could not be checked'],
       ['has_auth_form, has_payment_form', 'sensitive forms on the page, which raise the overall score'],
       ['overall_score, overall_risk', 'higher is riskier. risk is low, medium, high, critical, or unknown'],
-      ['resources', 'one entry per file, with its hashes, integrity and npm checks, risk, and any error'],
+      ['resources', 'one entry per file, with its hashes, integrity check, risk, and any error. npm_match is only set for cdnjs files'],
     ],
-    errors: [[400, 'missing, invalid or private URL'], [429, 'too many requests'], [502, 'the page could not be fetched']],
+    errors: [[400, 'missing, invalid, or private URL, too many redirects, or a name that could not be checked'], [429, 'too many requests'], [502, 'the page could not be fetched']],
   },
   '/api/osint': {
     title: 'Username and email lookup',
@@ -104,8 +106,9 @@ export const API_REFERENCE = {
     },
     fields: [
       ['mode, target, timestamp', 'what was looked up and when'],
-      ['data.platforms', 'username mode: one entry per site, such as instagram, tiktok, x, youtube, or github, each with found, data, profileUrl, and sometimes error or note. when error is present, found: false does not mean the account is missing. linkedin and reddit always return an error because they block automated checks'],
-      ['data.mx, data.mailProvider', 'email mode: mail servers and the likely provider'],
+      ['data.platforms', 'username mode: one entry per site, such as instagram, tiktok, x, youtube, or github, each with found, data, profileUrl, label, and sometimes error, note, or timedOut. when error is present, found: false does not mean the account is missing. linkedin and reddit always return an error because they block automated checks. for npm, found: false means no public packages, not that there is no account'],
+      ['data.username, data.email, data.localPart, data.domain', 'what was checked'],
+      ['data.mx, data.mailProvider', 'email mode: mail servers (priority, exchange, ttl) and the likely provider, which can be null'],
       ['data.isDisposable, data.isFreeProvider', 'email mode: throwaway or free consumer domain'],
       ['data.acceptsMail, data.hasMailRecords, data.domainHasWebsite', 'email mode: what the domain is set up for'],
     ],
@@ -113,7 +116,7 @@ export const API_REFERENCE = {
   },
   '/api/leak': {
     title: 'Connection details',
-    about: 'Shows what your client reveals. Cookies and authorization headers are never returned.',
+    about: 'Shows what your client reveals. Cookie, authorization, and Cloudflare Access headers are never returned.',
     examples: [''],
     sample: {
       httpProtocol: 'HTTP/2', tlsCipher: 'AEAD-AES256-GCM-SHA384', tlsVersion: 'TLSv1.3', clientTcpRtt: 18,
@@ -121,15 +124,15 @@ export const API_REFERENCE = {
     },
     fields: [
       ['httpProtocol, tlsVersion, tlsCipher', 'how you connected'],
-      ['clientTcpRtt', 'round trip time in milliseconds'],
-      ['headers', 'the request headers received'],
+      ['clientTcpRtt', 'round trip time in milliseconds. can be null'],
+      ['headers', 'the request headers received, including ones Cloudflare adds'],
       ['ip, colo', 'your address and the data centre that answered'],
     ],
     errors: [[429, 'too many requests']],
   },
   '/api/scan': {
     title: 'Security scan',
-    about: 'Grades the public security setup of a domain or IP address. It reads public data and does not probe ports. Use self to scan your own address. The target may be sent to Shodan, VirusTotal and other lookup services.',
+    about: 'Grades the public security setup of a domain or IP address. It reads public data and does not probe ports. Use self to scan your own address. The target may be sent to Shodan, VirusTotal, and other lookup services. For a domain it also requests the home page and security.txt.',
     examples: ['?target=example.com', '?target=1.1.1.1', '?target=self'],
     sample: {
       kind: 'domain', target: 'example.com', verified: true, score: 52, grade: 'D', verdict: 'notable security gaps',
@@ -140,12 +143,12 @@ export const API_REFERENCE = {
     fields: [
       ['kind, target', 'domain or ip, and what was scanned. IP results add self'],
       ['verified, score, grade, verdict', 'score from 0 to 100 (higher is better) and grade A, B, C, D, or F. null when nothing could be checked'],
-      ['findings', 'each with level, text, and sometimes detail and deduction'],
+      ['findings', 'each with level (critical, high, medium, low, info, or ok), text, and sometimes detail and deduction'],
       ['exposure', 'open ports and known vulnerabilities from Shodan InternetDB'],
       ['intel', 'results from threat intelligence services, when available'],
-      ['web, dns, rdap, certs', 'domains only: headers, DNS and mail records, registration, and certificates'],
-      ['network', 'IP addresses only: location, owner, and reverse DNS'],
+      ['web, dns, rdap, certs', 'domains only: headers, DNS and mail records, registration, and certificates. ok: false means that check failed, so an empty list proves nothing'],
+      ['network', 'IP addresses only: location, owner, and reverse DNS (null for self)'],
     ],
-    errors: [[400, 'missing, invalid or private target'], [404, 'domain does not exist'], [429, 'too many requests']],
+    errors: [[400, 'missing, invalid, or private target'], [404, 'domain does not exist'], [429, 'too many requests']],
   },
 };

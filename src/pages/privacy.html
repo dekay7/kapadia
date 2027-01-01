@@ -7,11 +7,11 @@ desc: what this site does with your data
 <h2>What is processed</h2>
 <ul>
   <li>Your IP address and request headers, to answer the request. The home page, <code>curl kapadia.org</code>, and some tools show them back to you.</li>
-  <li>A short-lived rate limit counter in Cloudflare edge memory and cache, keyed on your IPv4 address (or IPv6 /64 prefix, plus the /48 prefix for file drop codes) and the endpoint. It expires within about a minute.</li>
-  <li>For the security scan and link inspector, third-party threat-intelligence responses for public domains and IPs (never <code>scan my ip</code>) are cached in Cloudflare KV for 6 hours under a SHA-256 hash of the target to stay within free-tier API quotas.</li>
+  <li>A short-lived rate limit counter in Cloudflare edge memory and cache, keyed on your IPv4 address (or IPv6 /64 prefix, plus the /48 prefix for file drop codes) and the endpoint. The cached copy expires within a minute. A copy in memory can last longer, until it is cleared or the server process restarts.</li>
+  <li>For the security scan, link inspector, and email background check, answers from threat-intelligence services about public domains and IP addresses (never <code>scan my ip</code>) are kept in Cloudflare KV for 6 hours to stay within free usage limits. Each entry is filed under a scrambled form (SHA-256 hash) of the target, but the answer itself can name it.</li>
   <li>Cloudflare hosts the site and keeps its own edge logs under its <a href="https://www.cloudflare.com/privacypolicy/">privacy policy</a>.</li>
 </ul>
-<p>The site's code does not log or save what you enter.</p>
+<p>Apart from that cache, the site's code does not log or save what you enter.</p>
 
 <h2>What stays in your browser</h2>
 <p>The encoder, hash, JWT, subnet, metadata, email header, and command quarantine tools work in the page. So does the OSINT tool when you enter a person's name: it only builds links, and each site sees your search when you open one. The email tool sends the originating IP address, the sender's domain, and a mail server name only if you run its background check. The file drop tool transfers encrypted files directly between your devices over WebRTC; kapadia.org only relays temporary connection handshakes at <code>/ws/drop</code> (hashing your IP in memory to group nearby devices) and never stores or sees your files. In browsers that cannot write straight to disk, a received file over 64 MB is kept unencrypted in that browser's private storage on your device until you press delete or done, cancel, or accept another file. If the page closes first, a complete file is offered again for one hour when you reopen the file drop page. After that it is deleted the next time you open the page. The phone webcam tool sends video the same way, directly from your phone to your own browser source, and is the only page that can ask for your camera. Because these connections are direct, the other device can learn your public IP address.</p>
@@ -21,17 +21,18 @@ desc: what this site does with your data
   <li>This site, served by Cloudflare.</li>
   <li><code>speed.cloudflare.com</code>, in the speed test. Cloudflare sees your IP address and that you came from kapadia.org.</li>
   <li><code>stun.cloudflare.com</code>, in the file drop and phone webcam tools, to help two browsers find a direct peer-to-peer route across NAT.</li>
+  <li><code>b.nel.cloudflare.com</code>, only if a page fails to load. Cloudflare asks your browser to report the network error.</li>
   <li>OpenStreetMap, only if you click a map link.</li>
 </ul>
 <p>Other links you click go straight to the site they name.</p>
 
 <h2>What the edge contacts for you</h2>
-<p>The DNS, link, supply chain, OSINT, and security scan tools send what you enter to this site, which looks it up from Cloudflare's network. These services see what is looked up, not your IP address (unless the IP address is what you look up):</p>
+<p>The DNS, link, supply chain, OSINT, and security scan tools, and the email tool's background check, send what you enter to this site, which looks it up from Cloudflare's network. These services see what is looked up, not your IP address (unless the IP address is what you look up):</p>
 <ul>
   <li>Cloudflare DNS (<code>cloudflare-dns.com</code>)</li>
   <li>Shodan InternetDB (<code>internetdb.shodan.io</code>)</li>
   <li>VirusTotal (<code>virustotal.com</code>), AbuseIPDB (<code>api.abuseipdb.com</code>), GreyNoise (<code>api.greynoise.io</code>), and <code>urlscan.io</code> (when threat-intelligence keys are configured for the security scan tool). The link inspector asks VirusTotal only, and sends it the final hostname, never the full link</li>
-  <li>official domain registries (RDAP), <code>data.iana.org</code>, and <code>rdap.org</code></li>
+  <li>official domain registries (RDAP), <code>data.iana.org</code>, <code>rdap.org</code>, and <code>rdap.cloudflare.com</code></li>
   <li><code>crt.sh</code> (certificate logs)</li>
   <li><code>ipwho.is</code>, <code>ipapi.co</code>, and <code>get.geojs.io</code></li>
   <li>GitHub, GitLab, Hacker News, Docker Hub, and npm</li>
@@ -43,4 +44,4 @@ desc: what this site does with your data
 <h2>Source</h2>
 <p><a href="https://github.com/dekay7/kapadia">github.com/dekay7/kapadia</a></p>
 
-<p class="note">Last updated December 2026.</p>
+<p class="note">Last updated January 2027.</p>

@@ -12,13 +12,10 @@ export async function onRequestGet(context) {
   const limited = await enforceRateLimit(env, 'leak', ip);
   if (limited) return limited;
 
-  const HIDDEN = new Set([
-    'cf-access-jwt-assertion', 'cf-access-token',
-    'authorization', 'cookie',
-  ]);
+  const HIDDEN = new Set(['authorization', 'proxy-authorization', 'cookie']);
   const headers = {};
   for (const [key, value] of request.headers.entries()) {
-    if (!HIDDEN.has(key)) headers[key] = value;
+    if (!HIDDEN.has(key) && !key.startsWith('cf-access-')) headers[key] = value;
   }
 
   const cf = request.cf || {};

@@ -300,7 +300,7 @@ ${params}
 <h3>Example request</h3>
 ${examples}
 <h3>Example response (shortened)</h3>
-<pre tabindex="0"><code>${esc(JSON.stringify(doc.sample, null, 2))}</code></pre>
+<!--email_off--><pre tabindex="0"><code>${esc(JSON.stringify(doc.sample, null, 2))}</code></pre><!--/email_off-->
 <h3>Response fields</h3>
 ${rows(['Field', 'Meaning'], doc.fields.map(([name, text]) => [name.split(', ').map(n => `<code>${esc(n)}</code>`).join(' '), esc(text)]))}
 <h3>Errors</h3>
@@ -344,7 +344,7 @@ const llmsApiRows = API_ENDPOINTS.map(({ meta }) => {
 
 const llmsTxt = `# kapadia.org
 
-> Privacy-first security and network tools by Darsh Kapadia. Most tools run in the browser; server-side lookups are available via JSON API and remote MCP. Nothing is logged by kapadia.org.
+> Privacy-first security and network tools by Darsh Kapadia. Many tools run in the browser; server-side lookups are available via JSON API and remote MCP. Nothing is logged by kapadia.org.
 
 ## Quick agent access
 
@@ -352,7 +352,7 @@ const llmsTxt = `# kapadia.org
 - MCP discovery manifest: ${SITE}/.well-known/mcp.json
 - OpenAPI 3.1 schema: ${SITE}/openapi.json
 - Full documentation in one file: ${SITE}/llms-full.txt
-- Token-efficient Markdown: send \`Accept: text/markdown\` to any page or doc URL, or fetch \`/docs/<name>.md\` directly.
+- Token-efficient Markdown: send \`Accept: text/markdown\` to the home page, /api/, or any tool or doc URL, or fetch \`/docs/<name>.md\` directly.
 - Plain-text IP (CLI): \`curl ${SITE.replace('https://', '')}\`
 
 ## JSON API & MCP tools

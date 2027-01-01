@@ -59,7 +59,7 @@ export const BROKERS = [
   {
     name: 'Whitepages', home: 'https://www.whitepages.com/',
     search: p => `https://www.whitepages.com/name/${capName(p)}${p.code ? `/${cityState(p)}` : ''}`,
-    optOut: 'https://www.whitepages.com/suppression_requests', note: 'needs the listing link and a phone call with a code',
+    optOut: 'https://www.whitepages.com/suppression-requests', note: 'needs the listing link and a phone call with a code',
   },
   {
     name: 'Spokeo', home: 'https://www.spokeo.com/',
@@ -67,9 +67,9 @@ export const BROKERS = [
     optOut: 'https://www.spokeo.com/optout', note: 'needs the listing link and an email. one request per listing',
   },
   {
-    name: 'BeenVerified', home: 'https://www.beenverified.com/app/optout/search',
+    name: 'BeenVerified', home: 'https://www.beenverified.com/svc/optout/search/',
     search: p => (p.code ? `https://www.beenverified.com/people/${lowName(p)}/${p.code.toLowerCase()}/` : null),
-    optOut: 'https://www.beenverified.com/app/optout/search', note: 'needs an email. also covers PeopleLooker and PeopleSmart',
+    optOut: 'https://www.beenverified.com/svc/optout/search/', note: 'needs an email. also covers PeopleLooker and PeopleSmart',
   },
   {
     name: 'Intelius', home: 'https://www.intelius.com/',
@@ -86,17 +86,17 @@ export const BROKERS = [
   {
     name: 'FastPeopleSearch', home: 'https://www.fastpeoplesearch.com/',
     search: p => `https://www.fastpeoplesearch.com/name/${lowName(p)}${p.city ? `_${low(p.city)}-${p.code.toLowerCase()}` : ''}`,
-    optOut: 'https://www.fastpeoplesearch.com/removal', note: 'needs an email',
+    optOut: 'https://privacy.fastpeoplesearch.com/optout', note: 'needs an email',
   },
   {
     name: 'USA People Search', home: 'https://www.usa-people-search.com/',
     search: p => `https://www.usa-people-search.com/name/${lowName(p)}${p.code ? `/${[low(p.city), p.code.toLowerCase()].filter(Boolean).join('-')}` : ''}`,
-    optOut: 'https://www.usa-people-search.com/removal', note: 'needs an email',
+    optOut: 'https://privacy.usa-people-search.com/optout', note: 'needs an email',
   },
   {
     name: 'USPhoneBook', home: 'https://www.usphonebook.com/',
     search: p => `https://www.usphonebook.com/${[lowName(p), low(p.state), low(p.city)].filter(Boolean).join('/')}`,
-    optOut: 'https://www.usphonebook.com/opt-out', note: 'needs an email',
+    optOut: 'https://privacy.usphonebook.com/optout', note: 'needs an email',
   },
   {
     name: "That's Them", home: 'https://thatsthem.com/',
@@ -110,8 +110,8 @@ export const BROKERS = [
   },
   {
     name: 'Advanced Background Checks', home: 'https://www.advancedbackgroundchecks.com/',
-    search: p => `https://www.advancedbackgroundchecks.com/name/${lowName(p)}${p.code ? `/in/${p.code}` : ''}`,
-    optOut: 'https://www.advancedbackgroundchecks.com/opt-out', note: 'needs an email',
+    search: p => `https://www.advancedbackgroundchecks.com/find/name/${lowName(p)}${p.code ? `/in/${p.code}` : ''}`,
+    optOut: 'https://privacy.advancedbackgroundchecks.com/optout', note: 'needs an email',
   },
   {
     name: 'Veripages', home: 'https://veripages.com/',
@@ -126,7 +126,7 @@ export const BROKERS = [
   {
     name: 'PeopleFinders', home: 'https://www.peoplefinders.com/',
     search: p => `https://www.peoplefinders.com/name/${lowName(p)}${p.code ? `/${p.code.toLowerCase()}` : ''}`,
-    optOut: 'https://www.peoplefinders.com/opt-out', note: 'asks for address, phone, and date of birth',
+    optOut: 'https://privacy.peoplefinders.com/optout', note: 'asks for address, phone, and date of birth',
   },
   {
     name: 'FamilyTreeNow', home: 'https://www.familytreenow.com/',
@@ -137,22 +137,22 @@ export const BROKERS = [
   {
     name: 'Cyber Background Checks', home: 'https://www.cyberbackgroundchecks.com/',
     search: p => `https://www.cyberbackgroundchecks.com/people/${[lowName(p), p.code.toLowerCase(), low(p.city)].filter(Boolean).join('/')}`,
-    optOut: 'https://www.cyberbackgroundchecks.com/removal', note: 'needs the listing link and an email',
+    optOut: 'https://privacy.cyberbackgroundchecks.com/optout', note: 'needs the listing link and an email',
   },
   {
     name: 'Smart Background Checks', home: 'https://www.smartbackgroundchecks.com/',
     search: p => `https://www.smartbackgroundchecks.com/people/${[lowName(p), low(p.city), p.code.toLowerCase()].filter(Boolean).join('/')}`,
-    optOut: 'https://www.smartbackgroundchecks.com/optout', note: 'needs an email',
+    optOut: 'https://privacy.smartbackgroundchecks.com/optout', note: 'needs an email',
   },
   {
     name: 'SearchPeopleFree', home: 'https://www.searchpeoplefree.com/',
     search: p => `https://www.searchpeoplefree.com/find/${[lowName(p), p.code.toLowerCase(), low(p.city)].filter(Boolean).join('/')}`,
-    optOut: 'https://www.searchpeoplefree.com/opt-out', note: 'needs an email',
+    optOut: 'https://privacy.searchpeoplefree.com/optout', note: 'needs an email',
   },
   {
     name: 'PeopleSearchNow', home: 'https://www.peoplesearchnow.com/',
     search: p => `https://www.peoplesearchnow.com/person/${lowName(p)}${p.city ? `_${low(p.city)}_${p.code.toLowerCase()}` : ''}`,
-    optOut: 'https://www.peoplesearchnow.com/opt-out', note: 'needs an email',
+    optOut: 'https://privacy.peoplesearchnow.com/optout', note: 'needs an email',
   },
   {
     name: 'CheckPeople', home: 'https://checkpeople.com/',

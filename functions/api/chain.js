@@ -19,13 +19,13 @@ export const meta = {
   path: '/api/chain',
   tool: 'chain',
   mcpName: 'audit_chain',
-  summary: 'Audit external scripts and stylesheets loaded by a public web page for SRI hashes, npm matches, and supply-chain risk. Covers third-party files only, not the site\'s own security.',
+  summary: 'Audit external scripts and stylesheets loaded by a public web page for SRI hashes, matches with cdnjs hashes, and supply-chain risk. Covers third-party files only, not the site\'s own security.',
   returns: 'external scripts, SRI/npm hashes, risk',
   rateLimit: '5/min',
   params: [
-    { name: 'url', description: 'Public http(s) web page URL to audit', required: true, format: 'uri' },
+    { name: 'url', description: 'Public http(s) web page URL to audit. Only ports 80 and 443, with no username or password', required: true, format: 'uri' },
   ],
-  responses: { 400: 'Invalid or private/internal URL', 429: 'Rate limit exceeded', 502: 'Target page unreachable' },
+  responses: { 400: 'Invalid or private/internal URL, too many redirects, or a name that could not be checked', 429: 'Rate limit exceeded', 502: 'Target page unreachable' },
 };
 
 import { cors, corsOptions } from '../lib/cors.js';
@@ -33,7 +33,7 @@ import { enforceRateLimit } from '../lib/rate-limit.js';
 import { BlockedError, safeFetch, validateUrl } from '../lib/safe-fetch.js';
 import { baseUrlOf, parseTags } from '../lib/html.js';
 
-const SERVICE_UA     = 'kapadia.org-chain/1.0 (https://kapadia.org/tools/chain/)';
+const SERVICE_UA     = 'kapadia.org-chain/1.0 (https://kapadia.org/chain/)';
 
 const MAX_RESOURCES  = 20;
 const MAX_PER_ORIGIN = 4;

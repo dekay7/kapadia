@@ -22,9 +22,9 @@ export const meta = {
   rateLimit: '5/min',
   params: [
     { name: 'mode', description: 'Lookup type', required: true, enum: ['username', 'email'] },
-    { name: 'target', description: 'Username or email address', required: true },
+    { name: 'target', description: 'Email address, or a username of 1 to 64 letters, numbers, dots, hyphens, or underscores', required: true },
   ],
-  responses: { 400: 'Invalid mode or target', 429: 'Rate limit exceeded', 502: 'Essential upstream lookup failed' },
+  responses: { 400: 'Invalid mode or target', 429: 'Rate limit exceeded', 500: 'The check failed', 502: 'Essential upstream lookup failed' },
 };
 
 const DEFAULT_HEADERS = { 'User-Agent': 'kapadia.org-osint/1.0 (https://kapadia.org/osint/)' };

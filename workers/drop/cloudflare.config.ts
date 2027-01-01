@@ -1,4 +1,4 @@
-// Ephemeral WebRTC signaling for kapadia.org/drop and /stream.
+// Ephemeral WebRTC signaling for kapadia.org/drop and /webcam.
 // Matches peers by hashed IP (same network), 6-digit pairing code or stream link.
 // Deploy with `npm run deploy:drop`. No KV here: join limits must not depend on a daily quota.
 import { bindings, defineConfig, exports, triggers } from 'cf/config';

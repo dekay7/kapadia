@@ -8,7 +8,7 @@ Converts text back and forth between everyday text and four common web formats: 
 
 ## How to use it
 
-Pick a format, choose **encode** or **decode**, and type or paste into the input box. The converted text appears live on the right. Use **swap** to flip the output back into the input, or **copy** to grab the result.
+Pick a format, choose **encode** or **decode**, and type or paste into the input box. The converted text appears as you type. Use **swap** to flip the output back into the input, or **copy** to grab the result.
 
 ## Privacy
 

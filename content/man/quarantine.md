@@ -14,4 +14,4 @@ No tool can guarantee a command is safe, so always make sure you trust the sourc
 
 ## Privacy
 
-Runs completely in your browser. Your command is never executed, sent over the network, or stored.
+Runs completely in your browser. Your command is never executed or sent over the network, and the site does not store it. If you type it after `quarantine` on the home page, it stays in your browser history.

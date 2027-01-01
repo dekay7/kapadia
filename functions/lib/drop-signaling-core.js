@@ -1,4 +1,4 @@
-// Ephemeral WebRTC signaling logic + Durable Object class for kapadia.org/drop and /stream.
+// Ephemeral WebRTC signaling logic + Durable Object class for kapadia.org/drop and /webcam.
 // Imported by drop-signaling.js (Worker entrypoint) and tests/drop.test.js.
 // No files, metadata, or signaling payloads are ever stored or logged.
 

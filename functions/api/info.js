@@ -4,7 +4,7 @@ import { enforceRateLimit } from '../lib/rate-limit.js';
 /**
  * GET /api/info
  * Returns visitor IP (split into ipv4 / ipv6) and Cloudflare geo data as JSON.
- * Used by the homepage terminal widget.
+ * Used by the speed test.
  *
  * Cloudflare headers used:
  *  CF-Connecting-IP    - the actual connecting address (v4 or v6)

@@ -12,4 +12,4 @@ Enter a website name (like `example.com`) or an IP address, or click **scan my I
 
 ## Privacy
 
-All checks run from our server using public records, so external services do not see your IP address (unless you scan your own). kapadia.org does not log your scans.
+All checks run from our server, which reads public records and visits the website, so nobody else sees your IP address (unless you scan your own). kapadia.org does not log your scans.

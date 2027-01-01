@@ -5,7 +5,7 @@ order: 12
 was: tool-exif
 ---
 
-Shows hidden details stored inside your files, such as GPS location, camera model, author name, and dates. It also lets you download a clean copy with that data removed.
+Shows hidden details stored inside your files, such as GPS location, camera model, author name, and dates. It can also save a clean copy with that data removed, and says if something could not be removed. Some browsers cannot clean HEIC or TIFF pictures.
 
 ## How to use it
 

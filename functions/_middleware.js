@@ -6,6 +6,7 @@
  *   • Connecting via IPv6  → returns IPv6 address  (curl -6 kapadia.org)
  * - Browsers hitting / get their IP and location written into the page here, so
  *   the home page needs no JavaScript or second request for it.
+ * - Requests for text/markdown get Markdown where there is a Markdown page.
  * - All other requests pass through normally.
  */
 import { visitor } from './lib/visitor.js';

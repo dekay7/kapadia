@@ -4,7 +4,7 @@ desc: find a person, username, or email
 order: 11
 ---
 
-Finds where a person is listed on people-search sites and how to opt out, or which social sites have a username.
+Helps you check people-search sites for a person and opt out, finds accounts with a username, or checks an email address.
 
 ## How to use it
 

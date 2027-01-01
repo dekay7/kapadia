@@ -16,8 +16,8 @@ curl "https://kapadia.org/api/info"
 curl "https://kapadia.org/api/dns?domain=example.com"
 ```
 
-See the [API reference](/api/) for every endpoint, parameter, response field, and error, or connect an AI assistant to `https://kapadia.org/mcp`.
+See the [API reference](/api/) for every endpoint, parameter, response field, and error. Programs can read [openapi.json](/openapi.json). You can also connect an AI assistant to `https://kapadia.org/mcp`.
 
 ## Privacy
 
-Requests are processed on the fly and are not logged or stored by kapadia.org.
+To answer a request, kapadia.org may ask outside services about what you look up. The site does not log your requests. Threat results for scans and links are cached for 6 hours. Scans of your own address are not cached.

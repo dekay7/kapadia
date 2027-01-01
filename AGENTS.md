@@ -72,10 +72,10 @@ One exception: file drop may hold a received file over 64 MB in the origin priva
 
 ### Content Security Policy
 
-Set in `public/_headers`: everything is `'self'`, plus `data:` images and `connect-src https://speed.cloudflare.com`. `form-action`, `base-uri`, and `frame-ancestors` are `'none'`.
+Set in `public/_headers`: nothing is allowed by default. Scripts, styles, fonts, images, and connections are `'self'`, plus `data:` images and `connect-src https://speed.cloudflare.com`. `form-action`, `base-uri`, and `frame-ancestors` are `'none'`.
 
 - No inline scripts, `style` attributes, `unsafe-inline`, or third-party requests.
-- Vendor libraries live in `public/js/vendor/`, pinned to a version. No CDN tags.
+- Vendor libraries live in `public/js/vendor/`, pinned to a version (`spark-md5.min.js` is 3.0.2). No CDN tags.
 - `blob:` images are blocked. Decode image files with `createImageBitmap(file)` and call `close()` in `finally`.
 - Data from elsewhere comes through a function under `/api/`, not the browser.
 - Do not weaken `Referrer-Policy` or `Permissions-Policy`. The one exception is the camera on `/webcam/`, which cannot work without it. The speed test needs the origin referrer.

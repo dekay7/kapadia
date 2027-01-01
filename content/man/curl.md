@@ -22,7 +22,7 @@ curl -4 kapadia.org
 curl -6 kapadia.org
 ```
 
-Works with `curl`, `wget`, and `http` (HTTPie).
+Works with `curl`, `wget`, `http` (HTTPie), and PowerShell. `curl -6` only works if your network has IPv6.
 
 ## Privacy
 

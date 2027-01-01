@@ -22,9 +22,9 @@ export const meta = {
   returns: 'redirects, safety grade, known threats, registration',
   rateLimit: '10/min',
   params: [
-    { name: 'url', description: 'Public http(s) URL to inspect', required: true, format: 'uri' },
+    { name: 'url', description: 'Public http(s) URL to inspect. Only ports 80 and 443, with no username or password', required: true, format: 'uri' },
   ],
-  responses: { 400: 'Invalid or private/internal URL', 429: 'Rate limit exceeded' },
+  responses: { 400: 'Invalid URL, or a private address or internal name', 429: 'Rate limit exceeded' },
 };
 
 import { getBaseDomain, normalizeHost } from '../lib/ip.js';
@@ -40,8 +40,8 @@ const RDAP_BASE  = 'https://rdap.org/domain/';
 
 // Mimics a real browser to defeat trivial bot-detection and anti-forensics by threat actors
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';
-// Used for internal service lookups (DoH, RDAP), not for the URL under inspection
-const SERVICE_UA = 'kapadia.org-link/1.0 (https://kapadia.org/tools/link/)';
+// Used for RDAP lookups, not for the URL under inspection
+const SERVICE_UA = 'kapadia.org-link/1.0 (https://kapadia.org/link/)';
 
 const MAX_HOPS        = 10;
 const HOP_TIMEOUT_MS  = 8000;

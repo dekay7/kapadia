@@ -248,7 +248,7 @@ export function onRun(form, work) {
   });
 }
 
-/** Input passed from the prompt: "dns example.com" opens /tools/dns/#example.com */
+/** Input passed from the prompt: "dns example.com" opens /dns/#example.com */
 export function onArg(use) {
   const read = () => {
     if (location.hash.length < 2) return;
