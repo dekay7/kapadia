@@ -14,4 +14,4 @@ Note: this tool only reads the token. It cannot check whether the token's crypto
 
 ## Privacy
 
-Runs completely in your browser. Your token is never sent anywhere. If you type it after `jwt` on the home page, it stays in your browser history.
+Runs completely in your browser. Your token is never sent anywhere.
