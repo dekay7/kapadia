@@ -152,7 +152,10 @@ test('link: a threat check that did not answer is never "looks safe"', async () 
   for (const body of [unasked, failed, unknown]) {
     assert.equal(body.grade, 'A');
     assert.match(body.verdict, /known threats were not checked/);
+    assert.equal(body.partial, true);
   }
+  sites[VT] = vtSays({ harmless: 90, malicious: 0, suspicious: 0 });
+  assert.equal((await inspect()).partial, false);
 });
 
 test('link: a malicious destination that is down still says so', async () => {

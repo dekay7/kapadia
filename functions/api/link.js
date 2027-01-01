@@ -565,7 +565,7 @@ export async function onRequestGet(context) {
 
   const virustotal = await threatLookup;
 
-  const { verified, score, grade, verdict, signals } = computeScore({
+  const { verified, partial, score, grade, verdict, signals } = computeScore({
     inputScheme, inputIsIP, finalIsIP, hasPunycode: punycodeFlag, isShortener,
     hops, hasDowngrade, domainChanges, domainAge, daysUntilExpiry,
     rdapError, suspiciousTld, finalTld, hasMetaRefresh, hasJsRedirect, virustotal,
@@ -592,6 +592,7 @@ export async function onRequestGet(context) {
     dns: dnsData,
     ...(virustotal ? { intel: { virustotal } } : {}),
     verified,
+    partial,
     score,
     grade,
     verdict,
