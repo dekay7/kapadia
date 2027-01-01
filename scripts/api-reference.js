@@ -93,21 +93,43 @@ export const API_REFERENCE = {
   },
   '/api/osint': {
     title: 'Username and email lookup',
-    about: 'Checks social and developer sites for a username, or checks the mail setup behind an email address.',
+    about: 'Checks social and developer sites for a username, or checks the mail setup behind an email address. It returns the same results the OSINT page shows for those. Name searches are not part of the API: the page builds those links in your browser, so names never reach the server.',
     examples: ['?mode=username&target=octocat', '?mode=email&target=hello%40github.com'],
-    sample: {
-      mode: 'email', target: 'hello@github.com', timestamp: '2026-12-30T19:00:52.130Z',
-      data: {
-        email: 'hello@github.com', localPart: 'hello', domain: 'github.com',
-        mx: [{ priority: 0, exchange: 'github-com.mail.protection.outlook.com', ttl: 300 }],
-        mailProvider: 'Microsoft 365 / Outlook', isDisposable: false, isFreeProvider: false,
-        acceptsMail: true, hasMailRecords: true, domainHasWebsite: true,
-      },
-    },
+    samples: [
+      ['username', {
+        mode: 'username', target: 'octocat', timestamp: '2027-01-01T09:13:07.828Z',
+        data: {
+          username: 'octocat',
+          platforms: {
+            x: { label: 'X', found: true, data: null, profileUrl: 'https://x.com/octocat' },
+            tiktok: { label: 'TikTok', found: false, data: null, profileUrl: 'https://www.tiktok.com/@octocat' },
+            instagram: { label: 'Instagram', found: false, data: null, profileUrl: 'https://www.instagram.com/octocat/', error: 'no clear answer' },
+            github: {
+              label: 'GitHub', found: true,
+              data: { name: 'The Octocat', repos: 8, followers: 26949, created: '2011-01-25', location: 'San Francisco' },
+              profileUrl: 'https://github.com/octocat',
+            },
+            npm: { label: 'npm', found: false, data: null, profileUrl: 'https://www.npmjs.com/~octocat', note: 'no public packages' },
+          },
+        },
+      }],
+      ['email', {
+        mode: 'email', target: 'hello@github.com', timestamp: '2026-12-30T19:00:52.130Z',
+        data: {
+          email: 'hello@github.com', localPart: 'hello', domain: 'github.com',
+          mx: [{ priority: 0, exchange: 'github-com.mail.protection.outlook.com', ttl: 300 }],
+          mailProvider: 'Microsoft 365 / Outlook', isDisposable: false, isFreeProvider: false,
+          acceptsMail: true, hasMailRecords: true, domainHasWebsite: true,
+        },
+      }],
+    ],
     fields: [
       ['mode, target, timestamp', 'what was looked up and when'],
-      ['data.platforms', 'username mode: one entry per site, such as instagram, tiktok, x, youtube, or github, each with found, data, profileUrl, label, and sometimes error, note, or timedOut. when error is present, found: false does not mean the account is missing. linkedin and reddit always return an error because they block automated checks. for npm, found: false means no public packages, not that there is no account'],
-      ['data.username, data.email, data.localPart, data.domain', 'what was checked'],
+      ['data.username', 'username mode: the name that was checked'],
+      ['data.platforms', 'username mode: one entry for each of these 23 sites: instagram, facebook, tiktok, x, youtube, threads, snapchat, pinterest, linkedin, reddit, twitch, telegram, bluesky, mastodon, tumblr, soundcloud, steam, github, gitlab, hackernews, dockerhub, and npm'],
+      ['label, found, data, profileUrl', 'in each site entry. data holds public profile details when the site gives any, such as a name or follower count, and is otherwise null'],
+      ['error, note, timedOut', 'only on some entries. when error is present, found: false does not mean the account is missing. linkedin and reddit always return an error because they block automated checks. for npm, found: false means no public packages, not that there is no account'],
+      ['data.email, data.localPart, data.domain', 'email mode: what was checked'],
       ['data.mx, data.mailProvider', 'email mode: mail servers (priority, exchange, ttl) and the likely provider, which can be null'],
       ['data.isDisposable, data.isFreeProvider', 'email mode: throwaway or free consumer domain'],
       ['data.acceptsMail, data.hasMailRecords, data.domainHasWebsite', 'email mode: what the domain is set up for'],

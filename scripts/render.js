@@ -299,8 +299,8 @@ const apiSections = API_ENDPOINTS.map(({ meta }) => {
 ${params}
 <h3>Example request</h3>
 ${examples}
-<h3>Example response (shortened)</h3>
-<!--email_off--><pre tabindex="0"><code>${esc(JSON.stringify(doc.sample, null, 2))}</code></pre><!--/email_off-->
+${(doc.samples ?? [[null, doc.sample]]).map(([label, sample]) => `<h3>Example response${label ? `, ${label}` : ''} (shortened)</h3>
+<!--email_off--><pre tabindex="0"><code>${esc(JSON.stringify(sample, null, 2))}</code></pre><!--/email_off-->`).join('\n')}
 <h3>Response fields</h3>
 ${rows(['Field', 'Meaning'], doc.fields.map(([name, text]) => [name.split(', ').map(n => `<code>${esc(n)}</code>`).join(' '), esc(text)]))}
 <h3>Errors</h3>

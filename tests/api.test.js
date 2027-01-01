@@ -8,7 +8,8 @@ import { onRequestGet as dns } from '../functions/api/dns.js';
 import { onRequestGet as info } from '../functions/api/info.js';
 import { onRequestGet as leak } from '../functions/api/leak.js';
 import { onRequestGet as link } from '../functions/api/link.js';
-import { onRequestGet as osint } from '../functions/api/osint.js';
+import { checkUsername, onRequestGet as osint } from '../functions/api/osint.js';
+import { API_REFERENCE } from '../scripts/api-reference.js';
 import { onRequestGet as scan } from '../functions/api/scan.js';
 import { enforceRateLimit, resetRateLimitState } from '../functions/lib/rate-limit.js';
 import { fetchRdapJson } from '../functions/lib/rdap.js';
@@ -57,6 +58,14 @@ const PRIVATE = [
   'http://[::1]/', 'http://[::ffff:7f00:1]/', 'http://169.254.169.254/latest/meta-data/', 'http://10.0.0.1/',
   'http://metadata.google.internal./', 'file:///etc/passwd',
 ];
+
+test('osint: the api reference lists exactly the sites that are checked', async () => {
+  const { platforms } = await checkUsername('octocat');
+  const [, text] = API_REFERENCE['/api/osint'].fields.find(([name]) => name === 'data.platforms');
+  const listed = text.split(':').pop().replace(' and ', ' ').split(',').map(s => s.trim()).filter(Boolean);
+  assert.deepEqual(listed.sort(), Object.keys(platforms).sort());
+  assert.ok(text.includes(`${listed.length} sites`));
+});
 
 test('leak: credential headers are never echoed back', async () => {
   const headers = {
