@@ -126,7 +126,7 @@ export const API_REFERENCE = {
     fields: [
       ['mode, target, timestamp', 'what was looked up and when'],
       ['data.username', 'username mode: the name that was checked'],
-      ['data.platforms', 'username mode: one entry for each of these 23 sites: instagram, facebook, tiktok, x, youtube, threads, snapchat, pinterest, linkedin, reddit, twitch, telegram, bluesky, mastodon, tumblr, soundcloud, steam, github, gitlab, hackernews, dockerhub, and npm'],
+      ['data.platforms', 'username mode: one entry for each of these 22 sites: instagram, facebook, tiktok, x, youtube, threads, snapchat, pinterest, linkedin, reddit, twitch, telegram, bluesky, mastodon, tumblr, soundcloud, steam, github, gitlab, hackernews, dockerhub, and npm'],
       ['label, found, data, profileUrl', 'in each site entry. data holds public profile details when the site gives any, such as a name or follower count, and is otherwise null'],
       ['error, note, timedOut', 'only on some entries. when error is present, found: false does not mean the account is missing. linkedin and reddit always return an error because they block automated checks. for npm, found: false means no public packages, not that there is no account'],
       ['data.email, data.localPart, data.domain', 'email mode: what was checked'],
