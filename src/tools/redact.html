@@ -1,0 +1,124 @@
+---
+title: File redactor
+desc: permanently redact images, pdfs, and text
+group: files and text
+order: 16
+note: runs in your browser. files never leave your device.
+---
+<label class="drop drop-visual" id="drop">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v6h6"/><rect x="7.5" y="12.5" width="9" height="3.5" rx="0.5"/><path d="M8 19h5"/></svg>
+  <strong>drop a file to redact</strong>
+  <span>images (png, jpeg, webp, gif, avif, bmp), pdfs, or plain text files up to 50 MB</span>
+  <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp,application/pdf,text/*,.txt,.csv,.tsv,.json,.md,.log,.xml,.yaml,.yml,.env,.ini,.conf,.sql,.eml,.svg">
+</label>
+<p id="status" role="status"></p>
+
+<div id="visual-panel" class="redact-panel" hidden>
+  <div class="redact-head">
+    <p id="visual-meta" class="redact-meta"></p>
+    <p id="box-count" class="dim"></p>
+  </div>
+
+  <div id="pdf-bar" class="redact-pdf-bar" hidden>
+    <div class="row redact-pager">
+      <button type="button" id="prev-page">prev page</button>
+      <span id="page-info" class="redact-page-info">page 1 of 1</span>
+      <button type="button" id="next-page">next page</button>
+    </div>
+    <details id="pdf-find">
+      <summary>find and box text across all pages</summary>
+      <div class="redact-find-body">
+        <label for="pdf-query">word or phrase to black out</label>
+        <div class="row">
+          <input id="pdf-query" type="text" placeholder="name, account number, or email" autocomplete="off" autocapitalize="none" spellcheck="false">
+          <button type="button" id="pdf-search-btn">box matches</button>
+        </div>
+        <div class="row">
+          <button type="button" id="pdf-auto-btn">auto-box sensitive text</button>
+        </div>
+        <p class="plain-hint">finds emails, phone numbers, SSNs, payment cards, and API keys. it blacks out the whole run of text around a match. it can miss things, such as names split across columns or some non-latin text, so check every page.</p>
+      </div>
+    </details>
+  </div>
+
+  <div class="row redact-toolbar">
+    <fieldset class="pick">
+      <legend class="sr-only">redaction fill color</legend>
+      <label><input type="radio" name="fill-color" value="#000000" checked>black fill</label>
+      <label><input type="radio" name="fill-color" value="#ffffff">white fill</label>
+    </fieldset>
+    <fieldset class="pick" id="img-format-wrap" hidden>
+      <legend class="sr-only">output image format</legend>
+      <label><input type="radio" name="img-format" value="image/png" checked>png</label>
+      <label><input type="radio" name="img-format" value="image/jpeg">jpeg</label>
+    </fieldset>
+    <button type="button" id="undo-box" disabled>undo</button>
+    <button type="button" id="del-box" disabled>remove selected</button>
+    <button type="button" id="clear-page" disabled>clear boxes</button>
+  </div>
+
+  <p class="plain-hint" id="canvas-hint">drag across the file to draw solid redaction boxes. click a box to select it, then remove it or press delete. large files are shown smaller here, so check small print in the original.</p>
+
+  <div class="redact-stage-wrap">
+    <canvas id="stage" class="redact-stage" aria-label="redaction preview canvas"></canvas>
+  </div>
+
+  <div class="row">
+    <button type="button" class="button" id="visual-export">download redacted file</button>
+    <button type="button" id="visual-clear">clear</button>
+  </div>
+  <p id="visual-status" class="note" role="status"></p>
+</div>
+
+<div id="text-panel" class="redact-panel" hidden>
+  <div class="redact-head">
+    <p id="text-meta" class="redact-meta"></p>
+    <p id="text-count" class="dim"></p>
+  </div>
+
+  <fieldset class="redact-checks" id="text-cats">
+    <legend>auto-detect sensitive text (it can miss things, so read the result)</legend>
+    <div class="redact-check-grid">
+      <label><input type="checkbox" name="cat" value="email" checked>emails</label>
+      <label><input type="checkbox" name="cat" value="phone" checked>phone numbers</label>
+      <label><input type="checkbox" name="cat" value="ssn" checked>SSNs</label>
+      <label><input type="checkbox" name="cat" value="card" checked>payment cards</label>
+      <label><input type="checkbox" name="cat" value="ip">IP addresses</label>
+      <label><input type="checkbox" name="cat" value="secret" checked>keys and secrets</label>
+    </div>
+  </fieldset>
+
+  <div class="redact-custom">
+    <label for="custom-terms">custom words or phrases to redact (one per line)</label>
+    <textarea id="custom-terms" class="redact-terms" placeholder="Jane Doe&#10;Project Apollo&#10;123 Main St" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+    <div class="row redact-opts">
+      <label class="redact-inline-check"><input type="checkbox" id="opt-case">case sensitive</label>
+      <label class="redact-inline-check"><input type="checkbox" id="opt-regex">regular expression</label>
+      <fieldset class="pick">
+        <legend class="sr-only">replacement style</legend>
+        <label><input type="radio" name="text-style" value="redacted" checked>[REDACTED]</label>
+        <label><input type="radio" name="text-style" value="label">[CATEGORY]</label>
+        <label><input type="radio" name="text-style" value="blocks">blocks</label>
+      </fieldset>
+    </div>
+  </div>
+
+  <p id="text-err" class="err" role="status" hidden></p>
+
+  <details id="match-details" hidden>
+    <summary id="match-summary">review matched items</summary>
+    <ul id="match-list" class="redact-matches"></ul>
+  </details>
+
+  <section class="sec">
+    <h2>redacted preview</h2>
+    <pre id="text-preview" class="redact-preview" tabindex="0"></pre>
+  </section>
+
+  <div class="row">
+    <button type="button" class="button" id="text-export">download redacted file</button>
+    <button type="button" id="text-copy">copy redacted text</button>
+    <button type="button" id="text-clear">clear</button>
+  </div>
+  <p id="text-status" class="note" role="status"></p>
+</div>

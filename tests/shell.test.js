@@ -55,7 +55,7 @@ test('every generated page, tool and doc is reachable and autocompleted', () => 
 
 test('input is passed to the tool in the fragment', () => {
   assert.deepEqual(parse('dns example.com'), { go: '/dns/#example.com' });
-  for (const tool of ['encode', 'hash', 'jwt', 'quarantine']) {
+  for (const tool of ['encode', 'hash', 'jwt', 'quarantine', 'redact']) {
     assert.deepEqual(parse(`${tool} a secret`), { go: `/${tool}/` }, tool);
   }
   const url = 'https://a.example/?q=1#x';

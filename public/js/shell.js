@@ -48,7 +48,7 @@ export function complete(line) {
 /** Turn a line into { go: url }, { print: lines } or { clear: true }. */
 const ALIASES = { exif: 'meta', stream: 'webcam' };
 // Their input can be secret, so it never goes into the address, where browser history would keep it.
-const NO_ARG = ['encode', 'hash', 'jwt', 'quarantine'];
+const NO_ARG = ['encode', 'hash', 'jwt', 'quarantine', 'redact'];
 
 export function parse(line) {
   const [, word = '', arg = ''] = line.trim().match(/^(\S+)\s*([\s\S]*)$/) ?? [];

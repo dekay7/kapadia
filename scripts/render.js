@@ -163,6 +163,7 @@ const ICONS = {
   hash: '<path d="M5 9h14"/><path d="M5 15h14"/><path d="M10 4 8 20"/><path d="M16 4l-2 16"/>',
   encode: '<path d="m7 4-4 4 4 4"/><path d="M3 8h15"/><path d="m17 20 4-4-4-4"/><path d="M21 16H6"/>',
   jwt: '<circle cx="8" cy="15" r="4"/><path d="m11 12 8-8"/><path d="m16 7 2 2"/><path d="m18.5 4.5 2 2"/>',
+  redact: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v6h6"/><rect x="7.5" y="12.5" width="9" height="3.5" rx="0.5"/><path d="M8 19h5"/>',
 };
 
 function toolIcon(name) {
